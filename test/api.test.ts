@@ -99,7 +99,23 @@ describe('app files', () => {
       // The shared Yondr people picker loads from, and asks, the sign-in host.
       expect(r.headers.get('content-security-policy')).toContain("script-src 'self' https://auth.overyondrdev.com");
       expect(r.headers.get('content-security-policy')).toContain("connect-src 'self' https://auth.overyondrdev.com");
+      // The Yondr feedback widget: script, API, logo/screenshots and brand fonts from feedback.overyondrdev.com only.
+      const csp = r.headers.get('content-security-policy')!;
+      const directive = (name: string) =>
+        csp
+          .split(';')
+          .map((d) => d.trim())
+          .find((d) => d.startsWith(name + ' '))!;
+      expect(directive('script-src')).toBe("script-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com");
+      expect(directive('connect-src')).toBe("connect-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com");
+      expect(directive('img-src')).toBe("img-src 'self' data: blob: https://feedback.overyondrdev.com");
+      expect(directive('font-src')).toBe("font-src 'self' https://feedback.overyondrdev.com");
+      expect(directive('default-src')).toBe("default-src 'self'");
+      expect(directive('frame-ancestors')).toBe("frame-ancestors 'none'");
     }
+    const shell = await (await get('/')).text();
+    expect(shell).toContain('<script src="https://feedback.overyondrdev.com/widget.js" data-project="requests" defer></script>');
+    expect(shell).not.toContain('data-toolbar');
     expect((await get('/css/base.css')).headers.get('content-type')).toContain('text/css');
     expect((await get('/js/app.js')).headers.get('content-type')).toContain('javascript');
     expect((await get('/brand/fonts/inter-tight-latin-400-normal.woff2')).headers.get('content-type')).toBe('font/woff2');

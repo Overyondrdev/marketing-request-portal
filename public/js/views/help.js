@@ -112,6 +112,11 @@ export default async function help(main) {
         Start a request with <a href="/new/other" data-link>Something else</a> and describe what you need, or ask in a comment on any
         request. ${icon('message', 16)}
       </p>
+      <p>
+        Something wrong with the portal itself, or an idea to make it better? Use the <strong>Give feedback</strong> tab at the edge of the
+        screen. Pick what kind of feedback it is and which part of the portal it's about, and add a screenshot if it helps. It goes to the
+        team that builds the portal, and you can follow replies under <em>My feedback</em>. Please don't put client details in bug reports.
+      </p>
     </div>`,
   );
 }

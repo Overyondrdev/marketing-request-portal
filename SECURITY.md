@@ -29,7 +29,9 @@ private behind the Yondr Google sign-in, so any way in without a valid sign-in i
 - **CSRF:** state-changing calls need the `X-Requested-With: mrp` header and a same-origin `Origin`.
 - **Files:** private R2 bucket, served only through the Worker after a permission check; anything a browser could run
   is downloaded rather than shown, with a sandboxing CSP.
-- **Headers:** strict CSP (scripts from this origin only), `X-Frame-Options: DENY`, HSTS, `nosniff`, `noindex`.
+- **Headers:** strict CSP (scripts from this origin, plus the Yondr sign-in host for the people picker and
+  `feedback.overyondrdev.com` for the feedback widget, which may also load its logo, fonts and screenshots and call its
+  API), `X-Frame-Options: DENY`, HSTS, `nosniff`, `noindex`.
 - **Secrets** (`OWNER_EMAILS`, `RESEND_API_KEY`, `SLACK_WEBHOOK_URL`) are Worker secrets, never committed; CI fails if a tracked file looks like it holds
   an API key, token or private key (`scripts/secret-scan.mjs`). `DEV_EMAIL` is for local
   `.dev.vars` only and must never be set in production.
