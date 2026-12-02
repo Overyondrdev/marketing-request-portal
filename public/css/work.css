@@ -16,7 +16,7 @@
 .filters .select {
   width: auto;
   min-width: 150px;
-  min-height: 42px;
+  min-height: var(--control-h);
   padding-top: 8px;
   padding-bottom: 8px;
   font-size: 15px;
@@ -35,8 +35,9 @@
   pointer-events: none;
 }
 .filter-search .input {
-  min-height: 42px;
+  min-height: var(--control-h);
   padding: 8px 12px 8px 40px;
+  border-radius: var(--pill);
   font-size: 15px;
 }
 .result-count {

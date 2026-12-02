@@ -61,7 +61,11 @@
   --review: #1c300b;
   --muted: #5c6152;
   --line: #e2e6d9;
-  --line-strong: #c9cebc;
+  --line-strong: #d3d6c8;
+  /* Yondr UI (overyondr-website-v1 docs/handbook/13-design-system.md): one set for every portal. */
+  --danger: #a3311f;
+  --danger-bg: #fbe4df;
+  --control-h: 40px;
 
   --font-display: 'Fraunces', Georgia, serif;
   --font-text: 'Inter Tight', Arial, sans-serif;
@@ -149,7 +153,7 @@ p {
 }
 :focus-visible {
   outline: 3px solid var(--forest);
-  outline-offset: 3px;
+  outline-offset: 2px;
   border-radius: 6px;
 }
 .side :focus-visible,
@@ -249,7 +253,7 @@ svg.i {
   color: var(--offwhite);
 }
 .brand .brand-app {
-  font: 600 11px/1.25 var(--font-text);
+  font: 600 12px/1.25 var(--font-text);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--sage);
@@ -279,7 +283,7 @@ svg.i {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 42px;
+  min-height: var(--control-h);
   padding: 8px 12px;
   border-radius: var(--r);
   color: var(--offwhite);
@@ -371,9 +375,9 @@ svg.i {
 }
 .search input {
   width: 100%;
-  height: 42px;
+  height: var(--control-h);
   padding: 0 40px 0 42px;
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--line-strong);
   border-radius: var(--pill);
   background: var(--white);
   transition:
@@ -408,8 +412,8 @@ svg.i {
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: var(--control-h);
+  height: var(--control-h);
   border-radius: var(--pill);
   border: 0;
   background: transparent;
@@ -440,9 +444,9 @@ svg.i {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  height: 42px;
+  height: var(--control-h);
   padding: 0 14px 0 4px;
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--line-strong);
   border-radius: var(--pill);
   background: var(--white);
   cursor: pointer;
@@ -504,7 +508,7 @@ main {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
+  min-height: var(--control-h);
   padding: 0 20px;
   border-radius: var(--pill);
   border: 1.5px solid transparent;
@@ -560,13 +564,13 @@ main {
   background: var(--mist);
 }
 .btn.danger {
-  color: var(--bad);
+  color: var(--danger);
   border-color: #e9b8b1;
   background: var(--white);
 }
 .btn.danger:hover {
-  border-color: var(--bad);
-  background: var(--bad-bg);
+  border-color: var(--danger);
+  background: var(--danger-bg);
 }
 .btn.sm {
   min-height: 36px;
@@ -574,7 +578,7 @@ main {
   font-size: 14px;
 }
 .btn.lg {
-  min-height: 52px;
+  min-height: 48px;
   padding: 0 26px;
   font-size: 16px;
 }
@@ -643,10 +647,10 @@ main {
 .select,
 .textarea {
   width: 100%;
-  min-height: 46px;
-  padding: 11px 14px;
+  min-height: var(--control-h);
+  padding: 8px 12px;
   border: 1.5px solid var(--line-strong);
-  border-radius: var(--r);
+  border-radius: 10px;
   background: var(--white);
   color: var(--ink);
   transition:
@@ -1325,7 +1329,7 @@ dialog.modal {
   max-height: calc(100dvh - 48px);
   padding: 0;
   border: 0;
-  border-radius: var(--r-xl);
+  border-radius: 20px;
   box-shadow: var(--shadow-lg);
   color: var(--ink);
   background: var(--white);
@@ -1334,8 +1338,8 @@ dialog.modal[open] {
   animation: pop 0.18s var(--ease);
 }
 dialog.modal::backdrop {
-  background: rgba(20, 30, 10, 0.5);
-  backdrop-filter: blur(2px);
+  background: rgba(20, 30, 10, 0.55);
+  backdrop-filter: blur(3px);
 }
 .modal-head {
   padding: 24px 26px 0;
@@ -1376,7 +1380,7 @@ dialog.modal::backdrop {
   align-items: center;
   gap: 12px;
   padding: 12px 14px 12px 16px;
-  border-radius: var(--r-lg);
+  border-radius: 12px;
   background: var(--forest);
   color: var(--offwhite);
   box-shadow: var(--shadow-lg);
@@ -1659,8 +1663,14 @@ details.faq p {
   .search kbd {
     display: none;
   }
+  /* Hidden visually but still the button's name for screen readers (only the avatar shows). */
   .me-name {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .me-btn {
     padding: 0 4px;
