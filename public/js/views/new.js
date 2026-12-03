@@ -1,5 +1,5 @@
 // New request: pick what you need, then a five-step brief that asks only the questions that matter for that kind of
-// work. Drafts autosave as you type. Routes: /new (picker, ?q= ?category= ?duplicate=), /new/:type (start a draft),
+// work. Drafts autosave as you type. Routes: /new (picker, ?q= ?category= ?duplicate=), /new/:type (start a draft, ?title=),
 // /requests/:ref/edit (continue a draft, or edit a request that hasn't started yet).
 
 import { api, upload, MAX_UPLOAD, ApiError } from '../lib/api.js';
@@ -74,7 +74,11 @@ export default async function newRequest(main, ctx) {
     }
     main.innerHTML = String(spinner());
     try {
-      const d = await api.post('/api/requests', { type_id: params.type });
+      // ?title= pre-fills the draft's name (the Asset Library's "Can't find it?" links use it).
+      const title = String(query.title || '')
+        .trim()
+        .slice(0, 160);
+      const d = await api.post('/api/requests', { type_id: params.type, ...(title ? { title } : {}) });
       return ctx.navigate(`/requests/${d.request.ref}/edit`, { replace: true });
     } catch (e) {
       toast(e.message, { error: true });
