@@ -29,15 +29,15 @@ const act = (page, ref, action, data = {}) => page.context().request.post(`/api/
 test('only people marked as approvers can be chosen to approve', async ({ browser }) => {
   const sam = await pageAs(browser, P.sam);
   // Kai is a requester, not an approver: refused. Riley is an approver: fine.
-  const { ref, res } = await presentation(sam, { approver_email: P.kai });
+  const { ref } = await presentation(sam);
+  const res = await sam.context().request.patch(`/api/requests/${ref}`, { headers: H, data: { approver_email: P.kai } });
   expect(res.status()).toBe(400);
   expect((await res.json()).error).toMatch(/isn’t set up to approve/);
   const ok = await sam.context().request.patch(`/api/requests/${ref}`, { headers: H, data: { approver_email: P.riley } });
   expect(ok.status()).toBe(200);
   // The wizard says so too, before anything is saved.
   await sam.goto(`/requests/${ref}/edit`);
-  await sam.getByRole('button', { name: 'Continue' }).click();
-  await sam.getByRole('button', { name: 'Continue' }).click();
+  await sam.getByRole('button', { name: /Timing & people/ }).click();
   await sam.locator('#f-approver_email').fill(P.kai);
   await sam.locator('#f-due_date').focus();
   await expect(sam.locator('#e-approver_email')).toContainText('aren’t set up to approve');
@@ -86,7 +86,7 @@ test('process settings: leads see them, admins change them, and they take effect
   await owner.goto('/admin/process');
   const sw = owner.getByRole('switch', { name: /mark work delivered/ });
   await expect(sw).toBeChecked();
-  await sw.click();
+  await sw.locator('xpath=..').click(); // the visible switch (its label) over the checkbox
   await expect(sw).not.toBeChecked();
   const dana = await pageAs(browser, P.dana);
   const mine = await (await dana.context().request.get('/api/requests?scope=assigned&status=in_progress')).json();
