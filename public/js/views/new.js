@@ -296,7 +296,8 @@ async function wizard(main, ctx, ref) {
 
   const s = {
     step: 0,
-    title: r.title || '',
+    // A link may suggest a title (e.g. the Asset Library's "Can't find it?" → /new/<type>?title=…); a saved title wins.
+    title: r.title || (new URLSearchParams(location.search).get('title') || '').trim().slice(0, 120),
     brief: { ...(r.brief || {}) },
     due_date: r.due_date || '',
     priority: r.priority || 'normal',
