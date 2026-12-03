@@ -851,7 +851,8 @@ fieldset.fgroup > .choices {
 /* Review */
 .review-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  /* Side by side only when both fit (the form column is narrow at ~1024 px with the side panel open). */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 16px;
   margin-bottom: 26px;
 }
@@ -863,6 +864,9 @@ fieldset.fgroup > .choices {
   border-radius: var(--r-lg);
   background: var(--forest);
   color: var(--offwhite);
+}
+.meter-card > * {
+  min-width: 0;
 }
 .meter-card .muted {
   color: var(--sage);
@@ -1123,10 +1127,9 @@ fieldset.fgroup > .choices {
     flex-wrap: nowrap;
     overflow-x: auto;
     padding-bottom: 4px;
+    /* Bleeds to the left edge only: on the right it stops at the page edge, clear of the feedback tab. */
     margin-left: calc(-1 * var(--gutter));
-    margin-right: calc(-1 * var(--gutter));
     padding-left: var(--gutter);
-    padding-right: var(--gutter);
     scrollbar-width: none;
   }
   .cat-chips .chip {
@@ -1204,6 +1207,19 @@ fieldset.fgroup > .choices {
   }
   .wiz-foot .btn-row {
     flex-wrap: nowrap;
+  }
+  /* Back and the main button share one row inside the card: Back stays compact, the main button wraps its words
+     before it would stick out of the card (e.g. "Submit for approval" at 375 px). */
+  .wiz-foot .btn-row > .btn {
+    min-width: 0;
+  }
+  .wiz-foot .btn.ghost {
+    padding: 0 10px;
+  }
+  .wiz-foot .btn-row > .btn:last-child {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
   }
   .upload {
     grid-template-columns: auto minmax(0, 1fr);

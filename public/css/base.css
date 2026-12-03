@@ -81,6 +81,8 @@
   --side-w: 248px;
   --top-h: 64px;
   --gutter: clamp(16px, 3vw, 40px);
+  /* Room the feedback tab (fixed to the right edge, ~40 px wide) needs: page content never sits under it. */
+  --tab-room: 52px;
 }
 
 *,
@@ -466,6 +468,8 @@ svg.i {
 main {
   flex: 1;
   padding: 28px var(--gutter) 64px;
+  /* Right: the gutter, or more where the page (max 1240 px, centred) comes close enough for the feedback tab to cover it. */
+  padding-right: max(var(--gutter), calc(var(--tab-room) - max(0px, (100% - 1240px) / 2 - var(--gutter))));
   outline: none;
   min-width: 0;
 }
@@ -1881,4 +1885,9 @@ details.faq p {
 }
 .est.late {
   color: var(--warn);
+}
+@media (max-width: 480px) {
+  :root {
+    --tab-room: 40px; /* the feedback tab is narrower on phones */
+  }
 }

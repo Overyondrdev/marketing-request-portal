@@ -264,6 +264,7 @@
 }
 .col-cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* cards keep to their column, never onto the next one */
   gap: 10px;
 }
 .col-empty {
@@ -344,8 +345,9 @@
 }
 .qcard-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
 }
 .qcard-who {
   margin-left: auto;
