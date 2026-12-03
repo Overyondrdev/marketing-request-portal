@@ -3,7 +3,7 @@
 // /requests/:ref/edit (continue a draft, or edit a request that hasn't started yet).
 
 import { api, upload, MAX_UPLOAD, ApiError } from '../lib/api.js';
-import { store, loadPeople, loadSettings, isLead } from '../lib/store.js';
+import { store, loadPeople, loadSettings, skipsMyApproval, canApprove } from '../lib/store.js';
 import {
   html,
   icon,
@@ -282,7 +282,15 @@ async function wizard(main, ctx, ref) {
   const me = store.me;
   const settings = settingsMap[type.id] || { enabled: true, requiresApproval: type.requiresApproval };
   const isDraft = r.status === 'draft';
-  const needsApproval = settings.requiresApproval && !isLead();
+  const needsApproval = settings.requiresApproval && !skipsMyApproval();
+  // Only people set up as approvers (or marketing leads and admins) can approve; the Worker enforces it. If the
+  // directory didn't load, leave the check to the Worker.
+  const approverNotAllowed = (email) => {
+    if (!people.length || !EMAIL_RE.test(email || '') || email === r.approver_email) return false;
+    return !canApprove(people.find((p) => p.email === email));
+  };
+  const NOT_APPROVER =
+    'They aren’t set up to approve requests. Choose someone marked as an approver (usually your manager), or ask a marketing lead to mark them as one.';
   const today = todayYmd();
   const names = { ...Object.fromEntries(people.map((p) => [p.email, p.name])), ...payload.names };
 
@@ -293,7 +301,12 @@ async function wizard(main, ctx, ref) {
     due_date: r.due_date || '',
     priority: r.priority || 'normal',
     department: r.department || me.department || '',
-    approver: r.approver_email || (me.manager_email !== me.email ? me.manager_email : '') || '',
+    approver:
+      r.approver_email ||
+      (me.manager_email && me.manager_email !== me.email && canApprove(people.find((p) => p.email === me.manager_email))
+        ? me.manager_email
+        : '') ||
+      '',
     files: payload.files.filter((f) => f.kind === 'reference'),
     watchers: payload.watchers || [],
     errors: {},
@@ -363,7 +376,7 @@ async function wizard(main, ctx, ref) {
   const side = main.querySelector('[data-side]');
 
   // ----------------------------------------------------------------- derived
-  const approverValid = () => !s.approver || (EMAIL_RE.test(s.approver) && s.approver !== me.email);
+  const approverValid = () => !s.approver || (EMAIL_RE.test(s.approver) && s.approver !== me.email && !approverNotAllowed(s.approver));
   const linkFieldIds = () => allFields.filter((f) => f.type === 'links').map((f) => f.id);
   function cleanBriefForSave() {
     const out = {};
@@ -397,6 +410,7 @@ async function wizard(main, ctx, ref) {
       if (needsApproval && !s.approver) e.approver_email = 'Choose who approves this (usually your manager).';
       else if (s.approver && !EMAIL_RE.test(s.approver)) e.approver_email = 'Enter a full email address.';
       else if (s.approver === me.email) e.approver_email = 'Someone else needs to approve your request.';
+      else if (approverNotAllowed(s.approver)) e.approver_email = NOT_APPROVER;
     } else if (i === 3 && refLinkField) {
       const m = fieldError(refLinkField, s.brief.reference_links);
       if (m) e.reference_links = m;
@@ -860,7 +874,7 @@ ${v ?? ''}</textarea>
 
   // ----------------------------------------------------------------- timing step
   function approverChip() {
-    return s.approver && EMAIL_RE.test(s.approver)
+    return s.approver && EMAIL_RE.test(s.approver) && !approverNotAllowed(s.approver)
       ? html`<div class="approver-chip">
           ${avatar(s.approver, nameOf(s.approver, names), 'sm')}<span
             ><strong>${nameOf(s.approver, names)}</strong> will be asked to approve.</span
@@ -939,7 +953,7 @@ ${v ?? ''}</textarea>
             : html`<div class="turnaround ok">
                 ${icon('zap', 18)}
                 <p>
-                  ${isLead() ? 'You’re a marketing lead, so this goes straight to the marketing queue.' : `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`}
+                  ${settings.requiresApproval ? 'You’re a marketing lead, so this goes straight to the marketing queue.' : `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`}
                 </p>
               </div>`
         }
@@ -1310,6 +1324,7 @@ ${v ?? ''}</textarea>
     if (email && name && !names[email]) names[email] = name;
     if (e.target.id === 'f-approver_email') {
       form.querySelector('[data-approver-chip]').innerHTML = String(approverChip());
+      if (approverNotAllowed(email)) setFieldError('approver_email', NOT_APPROVER);
       renderSide();
     } else if (e.target.id === 'f-watch') addWatcher();
   });
@@ -1325,6 +1340,7 @@ ${v ?? ''}</textarea>
     } else if (t.dataset.top === 'title' && s.title && s.title.trim().length < 3) setFieldError('title', 'Give the request a short name.');
     else if (t.dataset.top === 'approver' && s.approver && !EMAIL_RE.test(s.approver))
       setFieldError('approver_email', 'Type their name and pick them from the list, or enter their full email address.');
+    else if (t.dataset.top === 'approver' && approverNotAllowed(s.approver)) setFieldError('approver_email', NOT_APPROVER);
   });
 
   form.addEventListener('click', async (e) => {

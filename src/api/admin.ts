@@ -1,11 +1,11 @@
 // Admin: people and roles (admins), request-type settings and routing (leads and admins), audit log.
 
 import { TYPES, TYPE_BY_ID } from '../../public/js/shared/catalog.js';
-import { ROLES } from '../../public/js/shared/workflow.js';
+import { PROCESS_SETTINGS, ROLES } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { notify } from '../lib/notify';
-import { typeSettings } from '../lib/requests';
+import { processConfig, typeSettings } from '../lib/requests';
 import { audit, ensureUser, isAdmin, isLead, nameFromEmail, owners, type Me } from '../lib/users';
 
 const ROLE_NAMES: Record<string, string> = {
@@ -73,9 +73,17 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
     if (m) await ensureUser(env, m, me.email);
     set('manager_email', m);
   }
-  if ('active' in b) {
+  if ('active' in b && (b.active ? 1 : 0) !== before.active) {
     if (email === me.email) fail(400, 'You can’t deactivate yourself.');
+    if (own && !b.active) fail(400, 'Owners are set in the portal’s configuration and can’t be deactivated.');
+    if (!b.active && before.role !== 'requester' && !isAdmin(me)) fail(403, 'Only admins can deactivate someone with a marketing role.');
     set('active', b.active ? 1 : 0);
+    // Deactivating removes their roles and approver flag (recorded in the audit log); their requests and open
+    // items stay, for a lead to reassign. Reactivating gives them back plain access: set roles again if needed.
+    if (!b.active) {
+      if (before.role !== 'requester' && !('role' in changes)) set('role', 'requester');
+      if (before.is_approver && !('is_approver' in changes)) set('is_approver', 0);
+    }
   }
   if (sets.length) {
     await env.DB.prepare(`UPDATE users SET ${sets.join(', ')}, added_by = COALESCE(added_by, ?), updated_at = ? WHERE email = ?`)
@@ -117,8 +125,8 @@ export async function saveType(env: Env, me: Me, typeId: string, request: Reques
   if ('default_assignee' in b) {
     const a = b.default_assignee ? String(b.default_assignee).trim().toLowerCase() : null;
     if (a) {
-      const u = await env.DB.prepare('SELECT role FROM users WHERE email = ?').bind(a).first<{ role: string }>();
-      if (!owners(env).includes(a) && (!u || u.role === 'requester')) fail(400, 'Choose someone on the marketing team.');
+      const u = await env.DB.prepare('SELECT role, active FROM users WHERE email = ?').bind(a).first<{ role: string; active: number }>();
+      if (!owners(env).includes(a) && (!u || u.role === 'requester' || u.active === 0)) fail(400, 'Choose someone on the marketing team.');
     }
     next.default_assignee = a;
   }
@@ -133,4 +141,50 @@ export async function saveType(env: Env, me: Me, typeId: string, request: Reques
   const { lead_days: _unused, ...logged } = next as any;
   await audit(env, me.email, 'type_updated', typeId, logged);
   return types(env, me);
+}
+
+// ------------------------------------------------------------------ process settings
+/** The process settings (PROCESS_SETTINGS in workflow.js): leads and admins see them, admins change them. */
+export async function getProcess(env: Env, me: Me) {
+  if (!isLead(me)) fail(403, 'Only marketing leads and admins can see the process settings.');
+  const values = await processConfig(env);
+  const { results } = await env.DB.prepare('SELECT key, updated_by, updated_at FROM settings').all<{
+    key: string;
+    updated_by: string | null;
+    updated_at: string | null;
+  }>();
+  const meta = Object.fromEntries(results.map((r) => [r.key, r]));
+  return json({
+    settings: Object.entries(PROCESS_SETTINGS).map(([key, def]) => ({
+      key,
+      label: def.label,
+      help: def.help,
+      default: def.default,
+      value: values[key],
+      updated_by: meta[key]?.updated_by || null,
+      updated_at: meta[key]?.updated_at || null,
+    })),
+    can_edit: isAdmin(me),
+  });
+}
+
+export async function saveProcess(env: Env, me: Me, request: Request) {
+  if (!isAdmin(me)) fail(403, 'Only admins can change how the process works.');
+  const b = await body(request);
+  const before = await processConfig(env);
+  const changes: Record<string, boolean> = {};
+  for (const [key, v] of Object.entries(b)) {
+    if (!(key in PROCESS_SETTINGS)) fail(400, 'Unknown setting.');
+    if (typeof v !== 'boolean') fail(400, 'Settings are on or off.');
+    if (v !== before[key]) changes[key] = v;
+  }
+  for (const [key, v] of Object.entries(changes))
+    await env.DB.prepare(
+      `INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    )
+      .bind(key, v ? '1' : '0', me.email, now())
+      .run();
+  if (Object.keys(changes).length) await audit(env, me.email, 'process_updated', null, changes);
+  return getProcess(env, me);
 }

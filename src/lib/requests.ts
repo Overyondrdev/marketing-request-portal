@@ -1,7 +1,7 @@
 // Shared request helpers: loading, permission checks, participants, the event log and per-type settings.
 
 import { TYPE_BY_ID } from '../../public/js/shared/catalog.js';
-import { canView, OPEN_STATUSES } from '../../public/js/shared/workflow.js';
+import { canView, OPEN_STATUSES, processSettings } from '../../public/js/shared/workflow.js';
 import { fail, now, today } from './http';
 import type { Me } from './users';
 
@@ -114,6 +114,12 @@ export function effective(typeId: string, s?: TypeSetting) {
     requiresApproval: s && s.requires_approval !== null ? !!s.requires_approval : !!t?.requiresApproval,
     defaultAssignee: s?.default_assignee || null,
   };
+}
+
+/** The process settings (PROCESS_SETTINGS in workflow.js): what admins stored in D1 `settings`, over the defaults. */
+export async function processConfig(env: Env): Promise<Record<string, boolean>> {
+  const { results } = await env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
+  return processSettings(Object.fromEntries(results.map((s) => [s.key, s.value])));
 }
 
 /** Overdue: still with marketing (or waiting on approval or an answer) after the due date. */

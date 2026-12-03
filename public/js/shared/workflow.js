@@ -51,18 +51,57 @@ const RANK = { requester: 0, marketing: 1, lead: 2, admin: 3 };
 export const atLeast = (role, needed) => (RANK[role] ?? -1) >= RANK[needed];
 
 /**
- * How a person relates to a request.
- * @param {{ email: string, role: string }} me
+ * How a person relates to a request. A deactivated person (`active: false`) keeps only their own requests: their
+ * role, approver flag and any approver or assignee relation stop counting (their open items stay, for a lead to
+ * reassign).
+ * @param {{ email: string, role: string, active?: boolean }} me
  * @param {any} req
  */
 export function relation(me, req) {
+  const on = me.active !== false;
   return {
     requester: req.requester_email === me.email,
-    approver: req.approver_email === me.email,
-    assignee: req.assignee_email === me.email,
-    marketing: atLeast(me.role, 'marketing'),
-    lead: atLeast(me.role, 'lead'),
+    approver: on && req.approver_email === me.email,
+    assignee: on && req.assignee_email === me.email,
+    marketing: on && atLeast(me.role, 'marketing'),
+    lead: on && atLeast(me.role, 'lead'),
   };
+}
+
+// Process choices the owner can change without a code change (People & routing → Process; stored in D1 `settings`).
+// Each default is how the portal worked before the setting existed, so nothing changes until someone flips it.
+export const PROCESS_SETTINGS = {
+  leads_skip_approval: {
+    label: 'Marketing leads and admins skip approval on their own requests',
+    help:
+      'On: a request from a marketing lead or admin goes straight to the marketing queue, and an admin may approve their own request. ' +
+      'Off: their requests need approval from someone else, like everyone’s.',
+    default: true,
+  },
+  complete_without_acceptance: {
+    label: 'The assignee or a lead can mark work delivered without the requester accepting',
+    help:
+      'On: “Mark delivered” closes a request from In production or In review, for work delivered outside the portal or a requester who doesn’t respond. ' +
+      'Off: only the requester closes it by accepting the work (a lead can still cancel it).',
+    default: true,
+  },
+};
+
+/** Stored process settings (key → boolean or '1'/'0') merged over the defaults. */
+export function processSettings(stored = {}) {
+  /** @type {Record<string, boolean>} */
+  const out = {};
+  for (const [k, def] of Object.entries(PROCESS_SETTINGS)) {
+    const v = /** @type {any} */ (stored)[k];
+    out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
+  }
+  return out;
+}
+export const DEFAULT_PROCESS = processSettings();
+
+/** Does a request of a type that needs approval skip it because of who submits it? */
+export function skipsApproval(me, process = DEFAULT_PROCESS) {
+  return me.active !== false && atLeast(me.role, 'lead') && !!process.leads_skip_approval;
 }
 
 // Actions on a request. `from`: statuses it applies to; `who`: which relations may take it; `to`: the new status
@@ -80,6 +119,8 @@ export const ACTIONS = {
     needs: ['assignee'],
   },
   // Starting work means estimating when it will be ready; the estimate can be updated any time after.
+  // Unassigned work can be started by anyone in marketing (they become the assignee); assigned work only by its
+  // assignee or a lead (see can()).
   start: { label: 'Start work', from: ['approved'], who: ['marketing'], to: 'in_progress', needs: ['estimate'] },
   estimate: {
     label: 'Update estimate',
@@ -105,19 +146,34 @@ export const ACTIONS = {
   rate: { label: 'Rate this request', from: ['completed'], who: ['requester'], to: null },
 };
 
-/** Can this person take this action on this request now? */
-export function can(me, req, action) {
-  const a = ACTIONS[action];
+/**
+ * Can this person take this action on this request now?
+ * @param {any} me  { email, role, is_approver?, active? }
+ * @param {any} req
+ * @param {string} action
+ * @param {Record<string, boolean>} [process]  processSettings(); defaults to today's process
+ */
+export function can(me, req, action, process = DEFAULT_PROCESS) {
+  const a = /** @type {any} */ (ACTIONS)[action];
   if (!a || !a.from.includes(req.status)) return false;
+  // Deactivated people can't act on requests (their own included); a lead reassigns or closes their open items.
+  if (me.active === false) return false;
   const rel = relation(me, req);
-  // Nobody approves their own request, even a lead.
-  if ((action === 'approve' || action === 'reject') && rel.requester && !atLeast(me.role, 'admin')) return false;
-  return a.who.some((w) => rel[w]);
+  if (action === 'approve' || action === 'reject') {
+    // Nobody approves their own request; admins only while leads and admins skip approval anyway.
+    if (rel.requester && !(atLeast(me.role, 'admin') && process.leads_skip_approval)) return false;
+    // The named approver must still be allowed to approve (approver flag); leads approve on anyone's behalf.
+    return rel.lead || (rel.approver && !!me.is_approver);
+  }
+  // Work that belongs to someone: only they or a lead start it or send it for review.
+  if ((action === 'start' || action === 'deliver') && req.assignee_email) return rel.assignee || rel.lead;
+  if (action === 'complete' && !process.complete_without_acceptance) return false;
+  return a.who.some((/** @type {string} */ w) => /** @type {any} */ (rel)[w]);
 }
 
 /** Every action this person can take now, in display order. */
-export function availableActions(me, req) {
-  return Object.keys(ACTIONS).filter((a) => can(me, req, a));
+export function availableActions(me, req, process = DEFAULT_PROCESS) {
+  return Object.keys(ACTIONS).filter((a) => can(me, req, a, process));
 }
 
 /** Who the request is waiting on right now: an email, 'marketing' (the queue), or null when closed. */
@@ -143,6 +199,7 @@ export function waitingOn(req) {
 
 /** Can this person edit the brief? Requesters until work starts; marketing while it's open. */
 export function canEditBrief(me, req) {
+  if (me.active === false) return false;
   const rel = relation(me, req);
   if (rel.requester && ['draft', 'pending_approval', 'needs_info', 'rejected'].includes(req.status)) return true;
   return rel.marketing && STATUSES[req.status]?.open && req.status !== 'draft';

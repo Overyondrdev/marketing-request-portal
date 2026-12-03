@@ -17,7 +17,7 @@ const ROUTES = [
   [/^\/approvals$/, 'list', { scope: 'approvals' }],
   [/^\/queue$/, 'queue'],
   [/^\/reports$/, 'reports'],
-  [/^\/admin(?:\/(?<tab>people|types|audit))?$/, 'admin'],
+  [/^\/admin(?:\/(?<tab>people|types|process|audit))?$/, 'admin'],
   [/^\/settings$/, 'settings'],
   [/^\/help$/, 'help'],
 ];

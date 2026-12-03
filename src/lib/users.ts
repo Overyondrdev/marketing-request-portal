@@ -3,8 +3,10 @@
 //   marketing  + see every request, pick up and produce work, ask questions, deliver, internal notes
 //   lead       + approve on anyone's behalf, assign and reassign, routing per request type, reports
 //   admin      + people and roles, request-type settings
-// Approval is not a role: anyone marked as an approver (managers) can be chosen to approve a request.
-// Owners (OWNER_EMAILS secret) are always admins and approvers, and can't be changed from the portal.
+// Approval is not a role: anyone marked as an approver (managers), and marketing leads and admins, can be chosen to
+// approve a request (allowedApprover). Owners (OWNER_EMAILS secret) are always admins and approvers, and can't be
+// changed or deactivated from the portal. A deactivated person keeps only their own requests (read-only): no role,
+// no approver flag, no actions.
 
 import { atLeast } from '../../public/js/shared/workflow.js';
 import { now } from './http';
@@ -16,6 +18,7 @@ export interface Me {
   role: Role;
   owner: boolean;
   is_approver: boolean;
+  active: boolean;
   department: string | null;
   manager_email: string | null;
   title: string | null;
@@ -59,12 +62,15 @@ export async function signIn(env: Env, email: string): Promise<Me> {
 
 function toMe(env: Env, row: any): Me {
   const own = owners(env).includes(row.email);
+  // Deactivated: the stored role and approver flag no longer count (deactivating also resets them; see savePerson).
+  const active = own || row.active !== 0;
   return {
     email: row.email,
     name: row.name,
-    role: own ? 'admin' : row.role,
+    role: own ? 'admin' : active ? row.role : 'requester',
     owner: own,
-    is_approver: own || !!row.is_approver,
+    is_approver: own || (active && !!row.is_approver),
+    active,
     department: row.department,
     manager_email: row.manager_email,
     title: row.title,
@@ -117,4 +123,26 @@ export async function audit(env: Env, actor: string, action: string, target: str
   await env.DB.prepare('INSERT INTO audit (actor_email, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)')
     .bind(actor, action, target, JSON.stringify(detail).slice(0, 8000), now())
     .run();
+}
+
+/**
+ * Why this person can't be chosen as a request's approver, or null if they can: they must be active and marked as an
+ * approver, or a marketing lead or admin (who approve on anyone's behalf), or an owner.
+ */
+export async function approverProblem(env: Env, email: string): Promise<string | null> {
+  if (owners(env).includes(email)) return null;
+  const u = await env.DB.prepare('SELECT name, role, is_approver, active FROM users WHERE email = ?')
+    .bind(email)
+    .first<{ name: string | null; role: string; is_approver: number; active: number }>();
+  const who = u?.name || nameFromEmail(email);
+  if (u && u.active === 0) return `${who} no longer uses the portal. Choose someone else to approve this.`;
+  if (u && (u.is_approver || atLeast(u.role, 'lead'))) return null;
+  return `${who} isn’t set up to approve requests. Choose someone marked as an approver (usually your manager), or ask a marketing lead to mark them as one.`;
+}
+
+/** Is this person active (or an owner)? Unknown people count as inactive. */
+export async function isActivePerson(env: Env, email: string): Promise<boolean> {
+  if (owners(env).includes(email)) return true;
+  const u = await env.DB.prepare('SELECT active FROM users WHERE email = ?').bind(email).first<{ active: number }>();
+  return !!u && u.active !== 0;
 }

@@ -43,6 +43,7 @@ vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL
 beforeAll(async () => {
   for (const e of [SAM, MGR, DANA, OWNER]) await call(e, 'GET', '/api/me');
   await call(OWNER, 'PUT', `/api/admin/people/${DANA}`, { role: 'marketing' });
+  await call(OWNER, 'PUT', `/api/admin/people/${MGR}`, { is_approver: true });
   await call(OWNER, 'PUT', '/api/admin/types/presentation', { default_assignee: DANA });
 });
 

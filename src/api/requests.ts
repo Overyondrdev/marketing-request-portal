@@ -1,7 +1,16 @@
 // Requests: list, home summary, create (draft), read, edit, and every workflow action.
 
 import { TYPE_BY_ID, validateBrief, cleanBrief, briefScore, visibleFields, formatAnswer } from '../../public/js/shared/catalog.js';
-import { ACTIONS, STATUSES, availableActions, can, canEditBrief, waitingOn, relation } from '../../public/js/shared/workflow.js';
+import {
+  ACTIONS,
+  STATUSES,
+  availableActions,
+  can,
+  canEditBrief,
+  skipsApproval,
+  waitingOn,
+  relation,
+} from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, parse, str, today, ymd } from '../lib/http';
 import { notify, type Note } from '../lib/notify';
@@ -13,12 +22,13 @@ import {
   loadVisible,
   logEvent,
   participants,
+  processConfig,
   refOf,
   touchFirstResponse,
   typeSettings,
   type Req,
 } from '../lib/requests';
-import { ensureUser, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
+import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
@@ -46,6 +56,8 @@ export async function list(env: Env, me: Me, url: URL) {
     args.push(...v);
   };
 
+  // Deactivated people keep only their own requests and ones they follow.
+  if (!me.active && ['approvals', 'assigned'].includes(scope)) return json({ items: [], names: {} });
   switch (scope) {
     case 'mine':
       add('requester_email = ?', me.email);
@@ -61,6 +73,10 @@ export async function list(env: Env, me: Me, url: URL) {
       add('id IN (SELECT request_id FROM watchers WHERE email = ?)', me.email);
       break;
     case 'involved':
+      if (!me.active) {
+        add('(requester_email = ? OR id IN (SELECT request_id FROM watchers WHERE email = ?))', me.email, me.email);
+        break;
+      }
       add(
         '(requester_email = ? OR approver_email = ? OR assignee_email = ? OR id IN (SELECT request_id FROM watchers WHERE email = ?))',
         me.email,
@@ -165,7 +181,7 @@ export async function home(env: Env, me: Me) {
     );
   }
   const res = await env.DB.batch(stmts);
-  const waiting = res[0].results.map(summary);
+  const waiting = res[0].results.filter((r: any) => me.active || r.requester_email === me.email).map(summary);
   const mine = res[1].results.map(summary);
   const watching = res[2].results.map(summary);
   const names = await namesFor(
@@ -193,11 +209,13 @@ export async function create(env: Env, me: Me, request: Request) {
   const settings = effective(typeId, (await typeSettings(env))[typeId]);
   if (!settings.enabled) fail(400, 'That kind of request isn’t available right now. Choose another or “Something else”.');
   const ts = now();
+  // The requester's manager is the default approver, if they may approve.
+  const approver = me.manager_email && !(await approverProblem(env, me.manager_email)) ? me.manager_email : null;
   const row = await env.DB.prepare(
     `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(typeId, type.category, title, me.email, me.manager_email, me.department, JSON.stringify(brief), ts, ts)
+    .bind(typeId, type.category, title, me.email, approver, me.department, JSON.stringify(brief), ts, ts)
     .first<{ id: number }>();
   const id = row!.id;
   await env.DB.prepare('UPDATE requests SET ref = ? WHERE id = ?').bind(refOf(id), id).run();
@@ -218,6 +236,10 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
     env.DB.prepare('SELECT email, added_by, created_at FROM watchers WHERE request_id = ? ORDER BY created_at').bind(r.id),
   ]);
   const settings = effective(r.type_id, (await typeSettings(env))[r.type_id]);
+  const process = await processConfig(env);
+  // An approver chosen before approvers were enforced (or since deactivated or unmarked) can't approve: leads see
+  // a warning and change the approver.
+  const approverOk = !r.approver_email || !(await approverProblem(env, r.approver_email));
   const people = [
     r.requester_email,
     r.approver_email,
@@ -232,7 +254,7 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
   const watching = (watchers.results as any[]).some((w) => w.email === me.email);
   return json(
     {
-      request: { ...summary(r), brief: parse(r.brief, {}), links: parse(r.links, []) },
+      request: { ...summary(r), brief: parse(r.brief, {}), links: parse(r.links, []), approver_ok: approverOk },
       comments: comments.results,
       files: files.results,
       events: (events.results as any[]).map((e) => ({ ...e, detail: parse(e.detail, {}) })),
@@ -240,7 +262,7 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
       names,
       settings,
       me: {
-        actions: availableActions(me, r),
+        actions: availableActions(me, r, process),
         can_edit: canEditBrief(me, r),
         can_manage: mk && r.status !== 'draft',
         watching,
@@ -293,8 +315,11 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
     const a = b.approver_email ? String(b.approver_email).trim().toLowerCase() : null;
     if (a && (!isEmail(a) || !allowedDomain(env, a))) fail(400, 'Choose an approver with a Yondr email address.');
     if (a && a === r.requester_email) fail(400, 'Someone else needs to approve your request. Choose your manager.');
-    if (a) await ensureUser(env, a, me.email);
-    set('approver_email', a);
+    if (a && a !== r.approver_email) {
+      const problem = await approverProblem(env, a);
+      if (problem) fail(400, problem, { errors: { approver_email: problem } });
+    }
+    if (a !== r.approver_email) set('approver_email', a);
   }
   if ('links' in b && mk) {
     const links = Array.isArray(b.links) ? b.links : [];
@@ -324,6 +349,18 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
       });
     await touchFirstResponse(env, me, r);
   }
+  // A new approver on a request that is waiting for approval: they have something to do now.
+  const newApprover = changed.includes('approver_email') ? (args[changed.indexOf('approver_email')] as string | null) : null;
+  if (newApprover && newApprover !== me.email && (r.status === 'pending_approval' || r.prior_status === 'pending_approval'))
+    await notify(env, undefined, [newApprover], {
+      kind: 'approval_requested',
+      actor: me.email,
+      request: { id: r.id, ref: r.ref, title: r.title, type_name: type?.name },
+      actionNeeded: true,
+      subject: `Approval needed: ${r.title} (${r.ref})`,
+      text: `${me.name || me.email.split('@')[0]} asked you to approve this marketing request.`,
+      cta: 'Review and approve',
+    });
   return get(env, me, r.ref);
 }
 
@@ -343,7 +380,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
   const r = await loadVisible(env, me, ref);
   const def = (ACTIONS as Record<string, any>)[action];
   if (!def) fail(404, 'Unknown action.');
-  if (!can(me, r, action)) {
+  const process = await processConfig(env);
+  if (!can(me, r, action, process)) {
     fail(
       r.status === 'pending_approval' && (action === 'approve' || action === 'reject') && r.requester_email === me.email ? 403 : 409,
       r.status in STATUSES && !def.from.includes(r.status)
@@ -375,9 +413,13 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (str(r.title).length < 3) errors.title = 'Give the request a short name.';
       if (!r.due_date) errors.due_date = 'When do you need it?';
       else if (r.due_date < today()) errors.due_date = 'The due date is in the past.';
-      const needsApproval = settings.requiresApproval && !isLead(me);
+      const needsApproval = settings.requiresApproval && !skipsApproval(me, process);
       if (needsApproval && !r.approver_email) errors.approver_email = 'Choose who approves this (usually your manager).';
-      if (needsApproval && r.approver_email === me.email) errors.approver_email = 'Someone else needs to approve your request.';
+      else if (needsApproval && r.approver_email === me.email) errors.approver_email = 'Someone else needs to approve your request.';
+      else if (needsApproval) {
+        const problem = await approverProblem(env, r.approver_email!);
+        if (problem) errors.approver_email = problem;
+      }
       if (Object.keys(errors).length) {
         return json({ error: 'A few answers are missing or need a look.', errors }, 422);
       }
@@ -458,7 +500,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         .toLowerCase()
         .split(',')
         .map((s) => s.trim());
-      if (!ownerList.includes(a) && (!target || target.role === 'requester'))
+      if (!ownerList.includes(a) && (!target || target.role === 'requester' || !(await isActivePerson(env, a))))
         fail(400, 'Only people on the marketing team can be assigned.');
       if (a !== me.email && !isLead(me)) fail(403, 'Only marketing leads can assign work to someone else. You can take it yourself.');
       if (a === r.assignee_email) return get(env, me, r.ref);
@@ -713,6 +755,8 @@ async function routeApproved(env: Env, ctx: ExecutionContext, me: Me, r: Req, de
     { label: 'Due', value: r.due_date || '' },
     { label: 'Priority', value: r.priority },
   ];
+  // A default owner who has since been deactivated doesn't get work: it goes to the queue for a lead instead.
+  if (defaultAssignee && !(await isActivePerson(env, defaultAssignee))) defaultAssignee = null;
   if (defaultAssignee && !r.assignee_email) {
     await env.DB.prepare('UPDATE requests SET assignee_email = ?, assigned_at = ? WHERE id = ? AND assignee_email IS NULL')
       .bind(defaultAssignee, now(), r.id)

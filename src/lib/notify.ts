@@ -56,16 +56,14 @@ export async function notify(env: Env, ctx: ExecutionContext | undefined, to: (s
 }
 
 async function sendEmails(env: Env, people: string[], n: Note) {
-  let recipients = people;
-  if (!n.actionNeeded) {
-    const { results } = await env.DB.prepare(
-      `SELECT email FROM users WHERE email IN (${people.map(() => '?').join(',')}) AND (email_updates = 0 OR active = 0)`,
-    )
-      .bind(...people)
-      .all<{ email: string }>();
-    const off = new Set(results.map((r) => r.email));
-    recipients = people.filter((e) => !off.has(e));
-  }
+  // Deactivated people get no email; people who turned updates off still get the ones that need them to act.
+  const { results } = await env.DB.prepare(
+    `SELECT email FROM users WHERE email IN (${people.map(() => '?').join(',')}) AND (active = 0 ${n.actionNeeded ? '' : 'OR email_updates = 0'})`,
+  )
+    .bind(...people)
+    .all<{ email: string }>();
+  const off = new Set(results.map((r) => r.email));
+  const recipients = people.filter((e) => !off.has(e));
   const { results: named } = await env.DB.prepare(
     `SELECT email, name FROM users WHERE email IN (${[n.actor, ...recipients].map(() => '?').join(',')})`,
   )

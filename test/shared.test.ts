@@ -14,7 +14,19 @@ import {
   fieldError,
   cleanBrief,
 } from '../public/js/shared/catalog.js';
-import { ACTIONS, can, waitingOn, canView, availableActions, stageOf } from '../public/js/shared/workflow.js';
+import {
+  ACTIONS,
+  can,
+  waitingOn,
+  canView,
+  canEditBrief,
+  availableActions,
+  stageOf,
+  processSettings,
+  skipsApproval,
+  PROCESS_SETTINGS,
+  DEFAULT_PROCESS,
+} from '../public/js/shared/workflow.js';
 
 describe('catalog', () => {
   it('has unique ids, known categories and well-formed fields', () => {
@@ -104,7 +116,7 @@ describe('catalog', () => {
 
 describe('workflow', () => {
   const sam = { email: 's@overyondr.com', role: 'requester' };
-  const mgr = { email: 'm@overyondr.com', role: 'requester' };
+  const mgr = { email: 'm@overyondr.com', role: 'requester', is_approver: true };
   const mk = { email: 'd@overyondr.com', role: 'marketing' };
   const lead = { email: 'l@overyondr.com', role: 'lead' };
   const req = (status: string, extra = {}) => ({
@@ -140,6 +152,74 @@ describe('workflow', () => {
     expect(canView(mk, req('approved'))).toBe(true);
     expect(canView({ email: 'x@overyondr.com', role: 'requester' }, req('approved'))).toBe(false);
     expect(canView({ email: 'x@overyondr.com', role: 'requester' }, req('approved'), true)).toBe(true);
+  });
+
+  it('lets only people still marked as approvers approve as the named approver', () => {
+    const unflagged = { ...mgr, is_approver: false };
+    expect(can(unflagged, req('pending_approval'), 'approve')).toBe(false);
+    expect(can(unflagged, req('pending_approval'), 'reject')).toBe(false);
+    // ...but they can still see it, and a lead can still approve on their behalf.
+    expect(canView(unflagged, req('pending_approval'))).toBe(true);
+    expect(can(lead, req('pending_approval'), 'approve')).toBe(true);
+  });
+
+  it('process settings default to how the portal always worked', () => {
+    expect(DEFAULT_PROCESS).toEqual({ leads_skip_approval: true, complete_without_acceptance: true });
+    for (const def of Object.values(PROCESS_SETTINGS)) expect(def.label && def.help).toBeTruthy();
+    expect(processSettings({ leads_skip_approval: '0' })).toEqual({ leads_skip_approval: false, complete_without_acceptance: true });
+    expect(processSettings({ complete_without_acceptance: '1', unknown: '0' })).toEqual(DEFAULT_PROCESS);
+  });
+
+  it('leads and admins skip approval, and admins approve their own, only while the setting allows it', () => {
+    const admin = { email: sam.email, role: 'admin' };
+    const off = processSettings({ leads_skip_approval: '0' });
+    expect(skipsApproval(lead)).toBe(true);
+    expect(skipsApproval(lead, off)).toBe(false);
+    expect(skipsApproval(mk)).toBe(false);
+    expect(can(admin, req('pending_approval'), 'approve')).toBe(true);
+    expect(can(admin, req('pending_approval'), 'approve', off)).toBe(false);
+    expect(can({ ...lead, email: sam.email }, req('pending_approval'), 'approve', off)).toBe(false);
+  });
+
+  it('“Mark delivered” without the requester accepting is a setting', () => {
+    const off = processSettings({ complete_without_acceptance: '0' });
+    const r = req('in_review', { assignee_email: mk.email });
+    expect(can(mk, r, 'complete')).toBe(true);
+    expect(can(lead, r, 'complete')).toBe(true);
+    expect(can(mk, r, 'complete', off)).toBe(false);
+    expect(can(lead, r, 'complete', off)).toBe(false);
+    expect(can(sam, r, 'accept', off)).toBe(true);
+  });
+
+  it('only the assignee or a lead starts or sends for review work assigned to someone', () => {
+    const other = { email: 'c@overyondr.com', role: 'marketing' };
+    const queued = req('approved', { assignee_email: mk.email });
+    const making = req('in_progress', { assignee_email: mk.email });
+    expect(can(other, queued, 'start')).toBe(false);
+    expect(can(other, making, 'deliver')).toBe(false);
+    expect(can(mk, queued, 'start')).toBe(true);
+    expect(can(mk, making, 'deliver')).toBe(true);
+    expect(can(lead, queued, 'start')).toBe(true);
+    expect(can(lead, making, 'deliver')).toBe(true);
+    // Unassigned work: anyone in marketing can pick it up (and becomes the assignee).
+    expect(can(other, req('approved'), 'start')).toBe(true);
+    expect(can(other, req('in_progress'), 'deliver')).toBe(true);
+    expect(can(sam, req('approved'), 'start')).toBe(false);
+  });
+
+  it('a deactivated person keeps only their own requests, read-only', () => {
+    const gone = (p: any) => ({ ...p, active: false });
+    const assigned = req('in_progress', { assignee_email: mk.email });
+    expect(canView(gone(mk), assigned)).toBe(false);
+    expect(can(gone(mk), assigned, 'deliver')).toBe(false);
+    expect(can(gone(mk), assigned, 'hold')).toBe(false);
+    expect(can(gone(mgr), req('pending_approval'), 'approve')).toBe(false);
+    expect(canView(gone(mgr), req('pending_approval'))).toBe(false);
+    expect(can(gone(lead), req('pending_approval'), 'approve')).toBe(false);
+    expect(canView(gone(sam), req('in_review'))).toBe(true);
+    expect(availableActions(gone(sam), req('in_review'))).toEqual([]);
+    expect(canEditBrief(gone(sam), req('draft'))).toBe(false);
+    expect(skipsApproval(gone(lead))).toBe(false);
   });
 
   it('offers the requester the right moves at review time', () => {

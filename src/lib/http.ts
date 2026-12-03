@@ -20,8 +20,8 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   });
 }
 
-export function fail(status: number, message: string): never {
-  throw new HttpError(status, message);
+export function fail(status: number, message: string, extra: Record<string, unknown> = {}): never {
+  throw new HttpError(status, message, extra);
 }
 
 export async function body<T = Record<string, any>>(request: Request): Promise<T> {
