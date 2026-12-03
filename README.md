@@ -135,9 +135,18 @@ Every change goes to staging first: deploy it there, run the end-to-end tests, t
 
 ```sh
 npm run deploy:staging                # migrations to the staging database, the staging Worker, then starts the e2e run
-STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: main journey + permission checks (empties staging first)
+STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journey, permissions, rules, layout (empties staging first)
 STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and fill it with the sample requests
 ```
+
+**Layout check** (`e2e/layout.spec.mjs`, helper `e2e/layout.mjs`): the key pages for a requester and the owner (home,
+new request, every step of the brief, my and all requests, approvals, work queue, reports, People & routing, settings,
+help, a request) at 375, 768 and 1280 px, measured for five problems: horizontal scroll; text on an image or preview
+inside the same card; a heading, label, button or link clipped without an ellipsis; anything to read or press in the
+strip at the right edge where the feedback tab sits; something sticking out of its card or board column. It measures
+boxes, not pixels, so it is deterministic. The rule behind it (overyondr-website-v1 handbook 13): previews and text
+never overlap, and pages leave room for the feedback tab (`--tab-room` in `public/css/base.css`: 52 px, 40 px on
+phones). The helper has no app imports (a copy of the Asset Library's, with the hub's fixes).
 
 **How the test sign-in stays out of production.** A test session is an ordinary Yondr session token in its own
 cookie, `yondr_test_session` (staging host only), signed with a staging-only key pair: the public key is the
