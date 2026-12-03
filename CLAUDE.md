@@ -15,8 +15,9 @@ overyondr-website-v1) before changing sign-in, deploys or Cloudflare settings.
 1. Branch from `main` (`feature/<name>`, `fix/<thing>`, `content/<type>`).
 2. `npm ci` (first time), make the change, then `npm run check` — it must pass (types, browser JS syntax, Prettier,
    Vitest, dry-run bundle). Run `npm run format` before committing.
-3. Try it in `npm run dev` (with `.dev.vars` from `.dev.vars.example`; `npm run seed:local` for sample data) as every
-   role it affects, at 1280px and 375px.
+3. **Staging first:** `npm run deploy:staging`, then `npm run e2e:staging` (README "Staging"); the owner tries it on
+   https://staging-requests.overyondrdev.com before it goes live. Also try it in `npm run dev` (with `.dev.vars` from
+   `.dev.vars.example`; `npm run seed:local` for sample data) as every role it affects, at 1280px and 375px.
 4. Push and open a PR into `main` with `.github/pull_request_template.md`. Merging deploys (Workers Builds).
    Never force-push `main`. Never commit `.dev.vars`, `.env*`, `dist/`, `.wrangler/`, `node_modules/` or secrets.
 
@@ -42,6 +43,10 @@ overyondr-website-v1) before changing sign-in, deploys or Cloudflare settings.
   `script-src`/`connect-src`. No `<datalist>`s or staff dropdowns. Assignee selects stay limited to the marketing team.
 - **Notifications** go through `notify()` in `src/lib/notify.ts`. Mark ones that need the recipient to act
   `actionNeeded` (always emailed); plain updates respect the person's email setting.
+- **Staging** (`src/lib/staging.ts`): everything staging-only is behind `STAGING = "1"`, which only `env.staging` in
+  `wrangler.jsonc` may set; `npm run check:staging` fails if `STAGING`/`STAGING_TEST_JWK` reach the production config.
+  Staging never sends email (Outbox) and holds fictional people only (`src/lib/test-people.js`). Never copy production
+  data to staging.
 - Ask before adding a runtime dependency. Dev dependencies need a reason in the PR.
 - Deploy with `npm run deploy` (migrations, then the Worker). The app's files are bundled into the Worker, so this
   works from Claude cloud sessions, which can't upload Workers static assets.

@@ -19,5 +19,6 @@ export default defineConfig({
       },
     })),
   ],
-  test: { setupFiles: ['./test/apply-migrations.ts'] },
+  // e2e/ is Playwright against staging (npm run e2e:staging), not Vitest.
+  test: { include: ['test/**/*.test.ts'], setupFiles: ['./test/apply-migrations.ts'] },
 });

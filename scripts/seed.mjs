@@ -1,27 +1,58 @@
 #!/usr/bin/env node
-// Fill a LOCAL portal with sample people and requests in every state, through the real API.
-// Needs `npm run dev` running with DEV_EMAIL set in .dev.vars (local only; never in production).
+// Fill a portal with sample people and requests in every state, through the real API. Fictional people only.
+//
+// Local (needs `npm run dev` with DEV_EMAIL set in .dev.vars; local only, never in production):
 //   npm run seed:local                 # http://localhost:8787
 //   BASE=http://localhost:8788 npm run seed:local
-// The people below are fictional test identities.
+//
+// Staging (https://staging-requests.overyondrdev.com): EMPTIES the staging portal first, then seeds it. Signs in as each
+// test person with the staging test sign-in, which needs a CI key (see README "Staging"):
+//   STAGING_TEST_SESSION_KEY=... npm run seed:staging
+// It refuses any other host, so it can never touch the live portal.
+import { TEST_PEOPLE, TEST_ROUTING } from '../src/lib/test-people.js';
 
-const BASE = process.env.BASE || 'http://localhost:8787';
-const P = {
-  owner: 'alex.owner@overyondr.com', // set OWNER_EMAILS="alex.owner@overyondr.com" in .dev.vars
-  lead: 'lee.lead@overyondr.com',
-  dana: 'dana.designer@overyondr.com',
-  casey: 'casey.copy@overyondr.com',
-  morgan: 'morgan.manager@overyondr.com',
-  riley: 'riley.director@overyondr.com',
-  sam: 'sam.requester@overyondr.com',
-  jo: 'jo.sales@overyondr.com',
-  kai: 'kai.partnerships@overyondr.com',
-};
+const STAGING = process.argv.includes('--staging');
+const BASE = process.env.BASE || (STAGING ? 'https://staging-requests.overyondrdev.com' : 'http://localhost:8787');
+if (STAGING && !/^https:\/\/staging-[\w-]+\.overyondrdev\.com$|^http:\/\/localhost:\d+$/.test(BASE)) {
+  console.error(`seed: --staging only runs against a staging host, not ${BASE}`);
+  process.exit(1);
+}
+const KEY = process.env.STAGING_TEST_SESSION_KEY || '';
+if (STAGING && !KEY) {
+  console.error('seed: set STAGING_TEST_SESSION_KEY (a staging CI key) to seed staging');
+  process.exit(1);
+}
+const P = Object.fromEntries(Object.entries(TEST_PEOPLE).map(([k, p]) => [k, p.email]));
+
+// Staging: one test session cookie per person.
+const cookies = new Map();
+async function cookieFor(who) {
+  if (!cookies.has(who)) {
+    const res = await fetch(BASE + '/__staging/test-login', {
+      method: 'POST',
+      headers: { 'x-staging-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ as: who }),
+    });
+    if (!res.ok) throw new Error(`test sign-in as ${who}: ${res.status} ${await res.text()}`);
+    cookies.set(who, res.headers.get('set-cookie').split(';')[0]);
+  }
+  return cookies.get(who);
+}
+
+/** Staging: empty the portal and recreate the test people (POST /__staging/reset). */
+export async function resetStaging() {
+  const res = await fetch(BASE + '/__staging/reset', { method: 'POST', headers: { 'x-staging-key': KEY } });
+  if (!res.ok) throw new Error(`reset: ${res.status} ${await res.text()}`);
+}
 
 async function call(who, method, path, body, file) {
   const res = await fetch(BASE + path, {
     method,
-    headers: { 'x-dev-email': who, 'x-requested-with': 'mrp', 'content-type': file ? file.type : 'application/json' },
+    headers: {
+      ...(STAGING ? { cookie: await cookieFor(who) } : { 'x-dev-email': who }),
+      'x-requested-with': 'mrp',
+      'content-type': file ? file.type : 'application/json',
+    },
     body: file ? file.data : body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -36,18 +67,20 @@ const png = {
 
 async function people() {
   for (const e of Object.values(P)) await call(e, 'GET', '/api/me');
-  const set = (e, b) => call(P.owner, 'PUT', `/api/admin/people/${encodeURIComponent(e)}`, b);
-  await set(P.lead, { role: 'lead', name: 'Lee Lead', title: 'Head of Marketing', department: 'Marketing', is_approver: true });
-  await set(P.dana, { role: 'marketing', name: 'Dana Designer', title: 'Senior Designer', department: 'Marketing' });
-  await set(P.casey, { role: 'marketing', name: 'Casey Copy', title: 'Content Lead', department: 'Marketing' });
-  await set(P.morgan, { name: 'Morgan Manager', title: 'VP Sales', department: 'Sales', is_approver: true });
-  await set(P.riley, { name: 'Riley Director', title: 'Director of Partnerships', department: 'Partnerships', is_approver: true });
-  await set(P.sam, { name: 'Sam Requester', title: 'Account Executive', department: 'Sales', manager_email: P.morgan });
-  await set(P.jo, { name: 'Jo Sales', title: 'Sales Manager', department: 'Sales', manager_email: P.morgan });
-  await set(P.kai, { name: 'Kai Partnerships', title: 'Partnerships Manager', department: 'Partnerships', manager_email: P.riley });
-  await call(P.owner, 'PUT', '/api/admin/types/presentation', { default_assignee: P.dana });
-  await call(P.owner, 'PUT', '/api/admin/types/copywriting', { default_assignee: P.casey });
-  await call(P.owner, 'PUT', '/api/admin/types/blog_article', { default_assignee: P.casey });
+  // Locally, P.owner is an admin because .dev.vars has OWNER_EMAILS="alex.owner@overyondr.com"; on staging the reset
+  // already made them one.
+  for (const [k, p] of Object.entries(TEST_PEOPLE)) {
+    if (k === 'owner') continue;
+    await call(P.owner, 'PUT', `/api/admin/people/${encodeURIComponent(p.email)}`, {
+      role: p.role,
+      name: p.name,
+      title: p.title,
+      department: p.department,
+      ...(p.is_approver ? { is_approver: true } : {}),
+      ...(p.manager ? { manager_email: p.manager } : {}),
+    });
+  }
+  for (const [type, who] of Object.entries(TEST_ROUTING)) await call(P.owner, 'PUT', `/api/admin/types/${type}`, { default_assignee: who });
 }
 
 const base = (objective, audience) => ({ objective, audience, region: ['United States'] });
@@ -320,9 +353,15 @@ async function advance(s) {
   return ref;
 }
 
+if (STAGING) {
+  await resetStaging();
+  console.log(`Emptied ${BASE} and recreated the test people.`);
+}
 await people();
 for (const s of SAMPLES) {
   const ref = await advance(s);
   console.log(`${s.to.padEnd(17)} ${s.title}${ref ? ` (${ref})` : ''}`);
 }
-console.log(`\nSeeded ${SAMPLES.length} requests. Try X-Dev-Email (or DEV_EMAIL) as any of:\n  ${Object.values(P).join('\n  ')}`);
+console.log(
+  `\nSeeded ${SAMPLES.length} requests. ${STAGING ? 'Sign in on staging as' : 'Try X-Dev-Email (or DEV_EMAIL) as'} any of:\n  ${Object.values(P).join('\n  ')}`,
+);

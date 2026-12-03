@@ -9,8 +9,12 @@
     "dev": "wrangler dev",
     "migrate:local": "wrangler d1 migrations apply yondr-marketing-requests-db --local",
     "migrate:remote": "wrangler d1 migrations apply yondr-marketing-requests-db --remote",
-    "seed:local": "node scripts/seed-local.mjs",
+    "seed:local": "node scripts/seed.mjs",
+    "seed:staging": "node scripts/seed.mjs --staging",
     "deploy": "wrangler d1 migrations apply yondr-marketing-requests-db --remote && wrangler deploy",
+    "migrate:staging": "wrangler d1 migrations apply yondr-marketing-requests-staging --remote --env staging",
+    "deploy:staging": "wrangler d1 migrations apply yondr-marketing-requests-staging --remote --env staging && wrangler deploy --env staging && node scripts/after-staging-deploy.mjs",
+    "e2e:staging": "playwright test --config e2e/playwright.config.mjs",
     "build:static": "node scripts/build-static.mjs",
     "typecheck": "node scripts/build-static.mjs && tsc -p tsconfig.json && tsc -p test/tsconfig.json",
     "lint:js": "node scripts/check-js.mjs",
@@ -19,7 +23,8 @@
     "test": "node scripts/build-static.mjs && vitest run",
     "test:watch": "vitest",
     "check:secrets": "node scripts/secret-scan.mjs",
-    "check": "npm run typecheck && npm run lint:js && npm run check:secrets && npm run format:check && npm test && wrangler deploy --dry-run --outdir dist",
+    "check:staging": "node scripts/check-staging.mjs",
+    "check": "npm run typecheck && npm run lint:js && npm run check:secrets && npm run check:staging && npm run format:check && npm test && wrangler deploy --dry-run --outdir dist",
     "cf-typegen": "wrangler types --env-interface Env --strict-vars=false src/worker-configuration.d.ts"
   },
   "engines": {
@@ -27,6 +32,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.9.2",
+    "@playwright/test": "^1.63.0",
     "prettier": "^3.10.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",

@@ -55,4 +55,41 @@
 
   "observability": { "enabled": true },
   "upload_source_maps": true,
+
+  // ---------------------------------------------------------------- the staging twin
+  // `npm run deploy:staging` → Worker yondr-marketing-requests-staging on https://staging-requests.overyondrdev.com, with
+  // its own database and bucket and fictional people only. Same code, same sign-in check, plus src/lib/staging.ts
+  // (test sign-in for the fictional people, reset, Outbox instead of email, ribbon). STAGING and STAGING_TEST_JWK must
+  // only ever appear in this block: scripts/check-staging.mjs fails the build otherwise.
+  // Secrets (staging only): STAGING_TEST_PRIVATE_JWK (signs test sessions), OWNER_EMAILS (owners, who may create CI keys).
+  "env": {
+    "staging": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "staging-requests.overyondrdev.com", "custom_domain": true }],
+      "vars": {
+        "STAGING": "1",
+        "APP_URL": "https://staging-requests.overyondrdev.com",
+        "YONDR_AUTH_PUBLIC_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"BpCjLJMykOsJbtPTm63rdbw2BzRUTNTz3jj9LWqK6AM\",\"y\":\"RyW0y7Dki1BQ6GnYdD-4FPovGYfoaMmDgr21lNU7xXQ\",\"kid\":\"yondr-2026-11-26-a3a7e6\"}",
+        // Public key of the staging-only test sign-in (its private key is the STAGING_TEST_PRIVATE_JWK secret).
+        "STAGING_TEST_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"QPQ6gEevk6UiRjCw-YpJu7fcmQQPNCnF_EtH396gjFg\",\"y\":\"Aj_vjK38LsAMKGxfcA-lTxu6P8EN0jhX2rMfG_-QG-M\",\"kid\":\"yondr-staging-test-2026-12-03-ecdd49\"}",
+        "ALLOWED_EMAIL_DOMAINS": "overyondr.com",
+        "MAIL_FROM": "marketing@overyondrdev.com",
+        "MAIL_FROM_NAME": "Yondr Marketing (staging)",
+        // Never "on" here, and no RESEND_API_KEY: staging writes every email to its Outbox instead.
+        "EMAIL_ENABLED": "off",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "yondr-marketing-requests-staging",
+          "database_id": "27d5bee0-3de2-4d8c-bc4f-589980b24220",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-staging-files" }],
+      // No reminder emails on staging.
+      "triggers": { "crons": [] },
+    },
+  },
 }
