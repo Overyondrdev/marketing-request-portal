@@ -1,17 +1,33 @@
 // People & routing (marketing leads and admins):
 //   People   roles (admins only; owners locked), approvers, managers, departments, active
 //   Routing  per request type: on/off, who gets approved work, whether approval is needed
+//   Process  process settings (PROCESS_SETTINGS in shared/workflow.js): admins change them, leads see them
 //   Audit    who changed what
 
 import { api } from '../lib/api.js';
-import { store, isLead } from '../lib/store.js';
-import { html, icon, avatar, dialog, toast, empty, spinner, debounce, setTitle, ago, nameOf, fmtDateTime } from '../lib/ui.js';
-import { ROLES, ROLE_LABELS } from '../shared/workflow.js';
+import { store, isLead, loadMe } from '../lib/store.js';
+import {
+  html,
+  icon,
+  avatar,
+  dialog,
+  confirmDialog,
+  toast,
+  empty,
+  spinner,
+  debounce,
+  setTitle,
+  ago,
+  nameOf,
+  fmtDateTime,
+} from '../lib/ui.js';
+import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
 import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID } from '../shared/catalog.js';
 
 const TABS = [
   ['people', 'People', 'users'],
   ['types', 'Routing', 'route'],
+  ['process', 'Process', 'settings'],
   ['audit', 'Audit log', 'clipboard'],
 ];
 const ROLE_HINT = {
@@ -49,6 +65,7 @@ export default async function (main, ctx) {
   );
   const out = main.querySelector('[data-out]');
   if (tab === 'types') return routing(out);
+  if (tab === 'process') return processTab(out);
   return peopleTab(out, tab === 'audit');
 }
 
@@ -202,12 +219,20 @@ async function peopleTab(out, auditOnly) {
     }
   }
 
-  tbody.addEventListener('change', (e) => {
+  tbody.addEventListener('change', async (e) => {
     const f = e.target.dataset.field;
     if (!f) return;
     const tr = e.target.closest('tr');
     const p = d.people.find((x) => x.email === tr.dataset.email);
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (f === 'active' && !v) {
+      const ok = await confirmDialog(
+        `Deactivate ${p.name}?`,
+        `They lose their role${p.is_approver ? ' and approver flag' : ''} and can no longer act on requests. Their requests stay, and anything waiting on them can be reassigned. Reactivating gives them plain access back.`,
+        'Deactivate',
+      );
+      if (!ok) return rows();
+    }
     const msg =
       f === 'role'
         ? `${p.name} is now ${ROLE_LABELS[v].toLowerCase()}.`
@@ -363,6 +388,10 @@ function auditTab(out, audit, people) {
       return html`changed routing for <strong>${typeName(a.target)}</strong>: ${det.enabled ? 'on' : 'off'},
         ${det.default_assignee ? `goes to ${nameOf(det.default_assignee, names)}` : 'lead triages'}${det.requires_approval === null || det.requires_approval === undefined ? '' : det.requires_approval ? ', approval required' : ', no approval'}`;
     }
+    if (a.action === 'process_updated') {
+      const parts = Object.entries(det).map(([k, v]) => `“${PROCESS_SETTINGS[k]?.label || k}” ${v ? 'on' : 'off'}`);
+      return html`changed the process: ${parts.join(', ')}`;
+    }
     return html`${a.action} ${a.target || ''}`;
   };
   out.innerHTML = String(
@@ -481,6 +510,69 @@ async function routing(out) {
       );
       const row = out.querySelector(`tr[data-type="${id}"]`);
       if (f === 'enabled') row.classList.toggle('inactive', !v);
+    } catch (err) {
+      toast(err.message, { error: true });
+      draw();
+    }
+  });
+}
+
+// ------------------------------------------------------------------ process settings
+async function processTab(out) {
+  let d;
+  const names = {};
+  try {
+    d = await api.get('/api/admin/process');
+  } catch (e) {
+    out.innerHTML = String(empty('We couldn’t load the process settings', e.message, { art: 'alert' }));
+    return;
+  }
+  const draw = () => {
+    out.innerHTML = String(
+      html`<p class="lede small muted routing-lede">
+          Choices about how requests move through the process. Each starts as the portal has always worked; the owner decides changes.
+          ${d.can_edit ? '' : 'Only admins can change them.'}
+        </p>
+        <section class="card">
+          <ul class="process-list">
+            ${d.settings.map(
+              (x) =>
+                html`<li class="process-item">
+                  <div class="process-text">
+                    <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
+                    <p class="small muted" id="ph-${x.key}">${x.help}</p>
+                    <p class="tiny muted">
+                      ${x.value === x.default ? 'As the portal has always worked (the default).' : `Changed from the default (${x.default ? 'on' : 'off'}).`}
+                      ${x.updated_by ? ` Last changed by ${nameOf(x.updated_by, names)} ${ago(x.updated_at)}.` : ''}
+                    </p>
+                  </div>
+                  <label class="switch"
+                    ><input
+                      type="checkbox"
+                      role="switch"
+                      data-key="${x.key}"
+                      aria-labelledby="pl-${x.key}"
+                      aria-describedby="ph-${x.key}"
+                      ${x.value ? 'checked' : ''}
+                      ${d.can_edit ? '' : 'disabled'} /><span></span
+                  ></label>
+                </li>`,
+            )}
+          </ul>
+        </section>`,
+    );
+  };
+  draw();
+  out.addEventListener('change', async (e) => {
+    const key = e.target.dataset.key;
+    if (!key) return;
+    const v = e.target.checked;
+    try {
+      d = await api.put('/api/admin/process', { [key]: v });
+      draw();
+      toast(`${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${v ? 'on' : 'off'}.`);
+      loadMe().catch(() => {});
+      out.querySelector(`[data-key="${key}"]`)?.focus();
     } catch (err) {
       toast(err.message, { error: true });
       draw();

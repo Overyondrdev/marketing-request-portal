@@ -2,7 +2,7 @@
 // on demand. Views import { store } and call the loaders they need.
 
 import { api } from './api.js';
-import { atLeast } from '../shared/workflow.js';
+import { atLeast, DEFAULT_PROCESS, skipsApproval } from '../shared/workflow.js';
 
 export const store = {
   me: null,
@@ -10,6 +10,8 @@ export const store = {
   emailEnabled: false,
   people: null,
   settings: null,
+  // Process settings (PROCESS_SETTINGS in shared/workflow.js), from /api/me.
+  process: null,
 };
 
 export async function loadMe() {
@@ -17,6 +19,7 @@ export async function loadMe() {
   store.me = d.me;
   store.counts = d.counts;
   store.emailEnabled = d.email_enabled;
+  store.process = d.process || null;
   return d.me;
 }
 export async function loadPeople(force = false) {
@@ -30,6 +33,10 @@ export async function loadSettings(force = false) {
 export const isMarketing = () => atLeast(store.me?.role, 'marketing');
 export const isLead = () => atLeast(store.me?.role, 'lead');
 export const isAdmin = () => atLeast(store.me?.role, 'admin');
+/** Do my own requests skip approval (a lead or admin, while the process setting allows it)? */
+export const skipsMyApproval = () => !!store.me && skipsApproval(store.me, store.process || DEFAULT_PROCESS);
+/** Can this person (a /api/people entry) be chosen as an approver? The Worker checks it again. */
+export const canApprove = (p) => !!p && (p.is_approver || atLeast(p.role, 'lead'));
 /** Names for every known person, for nameOf(). */
 export function peopleNames() {
   const out = {};

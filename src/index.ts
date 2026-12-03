@@ -5,7 +5,7 @@ import { act, create, get, home, list, patch, removeDraft, watch } from './api/r
 import { changeComment, postComment } from './api/conversation';
 import { download, removeFile, upload } from './api/files';
 import { exportCsv, report } from './api/reports';
-import { people, savePerson, saveType, types } from './api/admin';
+import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { reminders } from './cron';
 import { identify } from './lib/access';
@@ -52,6 +52,8 @@ const routes: [string, RegExp, Handler][] = [
   ['PUT', /^\/api\/admin\/people\/([^/]+)$/, (env, ctx, me, req, _u, [email]) => savePerson(env, ctx, me, email, req)],
   ['GET', /^\/api\/admin\/types$/, (env, _c, me) => types(env, me)],
   ['PUT', /^\/api\/admin\/types\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => saveType(env, me, id, req)],
+  ['GET', /^\/api\/admin\/process$/, (env, _c, me) => getProcess(env, me)],
+  ['PUT', /^\/api\/admin\/process$/, (env, _c, me, req) => saveProcess(env, me, req)],
 ];
 
 function denied(kind: 'unauthenticated' | 'forbidden_domain', api: boolean, appUrl = 'https://requests.overyondrdev.com'): Response {
@@ -102,6 +104,10 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   }
 
   const me = await signIn(env, who.email);
+  // Deactivated people can still sign in and read their own requests, but can't change anything except their own
+  // profile and notifications.
+  if (!me.active && !['GET', 'HEAD'].includes(request.method) && !['/api/me', '/api/notifications/read'].includes(url.pathname))
+    return json({ error: 'Your access to the marketing request portal was turned off. Ask a marketing lead if you need it back.' }, 403);
   for (const [method, re, fn] of routes) {
     if (method !== request.method && !(method === 'GET' && request.method === 'HEAD')) continue;
     const m = url.pathname.match(re);

@@ -8,7 +8,7 @@ import { STATUSES } from '../shared/workflow.js';
 const FAQ = [
   [
     'Who approves my request?',
-    'Your manager, by default (set them in Settings). You can choose another approver on any request: type their name and pick them from the Yondr directory. Some quick requests, like brand files and internal communications, don’t need approval.',
+    'Your manager, by default (set them in Settings). You can choose another approver on any request: type their name and pick them from the Yondr directory. Approvers have to be set up in the portal (usually managers); if the person you pick isn’t, ask a marketing lead to mark them as an approver. Some quick requests, like brand files and internal communications, don’t need approval.',
   ],
   [
     'How do I know when my request will be ready?',
@@ -72,8 +72,14 @@ export default async function help(main) {
       <h2>Who does what</h2>
       <ul>
         <li><strong>Everyone at Yondr</strong> can request work, follow requests, answer questions and review deliverables.</li>
-        <li><strong>Approvers</strong> (usually managers) approve or decline requests from their team, or ask questions first.</li>
-        <li><strong>Marketing team</strong> members pick up work, ask questions, keep internal notes and deliver.</li>
+        <li>
+          <strong>Approvers</strong> (usually managers, marked as approvers by a marketing lead) approve or decline requests from their
+          team, or ask questions first.
+        </li>
+        <li>
+          <strong>Marketing team</strong> members pick up unassigned work, ask questions, keep internal notes and deliver the work assigned
+          to them.
+        </li>
         <li><strong>Marketing leads</strong> also assign work, set who receives each type of request, and see every report.</li>
         <li><strong>Admins</strong> manage people and roles.</li>
       </ul>

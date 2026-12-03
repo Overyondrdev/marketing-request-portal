@@ -6,7 +6,7 @@ import { atLeast } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { emailEnabled } from '../lib/notify';
-import { effective, typeSettings } from '../lib/requests';
+import { effective, processConfig, typeSettings } from '../lib/requests';
 import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
 
 export async function whoami(env: Env, me: Me) {
@@ -21,11 +21,12 @@ export async function whoami(env: Env, me: Me) {
   return json({
     me,
     counts: {
-      approvals: counts?.approvals || 0,
+      approvals: me.active ? counts?.approvals || 0 : 0,
       unread: counts?.unread || 0,
       unassigned: atLeast(me.role, 'marketing') ? counts?.unassigned || 0 : 0,
     },
     email_enabled: emailEnabled(env),
+    process: await processConfig(env),
   });
 }
 

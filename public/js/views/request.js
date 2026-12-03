@@ -2,7 +2,7 @@
 // Every change re-renders from the payload the API returns (GET /api/requests/:ref shape).
 
 import { api, upload, ApiError, MAX_UPLOAD } from '../lib/api.js';
-import { store, loadPeople, isMarketing, isLead } from '../lib/store.js';
+import { store, loadPeople, isMarketing, isLead, canApprove } from '../lib/store.js';
 import {
   html,
   raw,
@@ -1156,6 +1156,15 @@ ${composer.text}</textarea>
           <dt>Approver</dt>
           <dd>
             ${r.approver_email ? person(r.approver_email, names(), { you: me().email }) : html`<span class="muted">${r.approved_at ? 'Not needed' : 'None'}</span>`}
+            ${canChangeApprover(r) ? html`<button type="button" class="link-btn small" data-act="change-approver">${r.approver_email ? 'Change' : 'Choose'}</button>` : ''}
+            ${
+              r.approver_email && r.approver_ok === false && !r.approved_at && STATUSES[r.status]?.open
+                ? html`<span class="tiny rq-sub warn-text"
+                    >${icon('alert', 13)} Not set up to approve
+                    requests.${isLead() ? ' Choose another approver, or approve it on their behalf.' : ' A marketing lead can choose another approver.'}</span
+                  >`
+                : ''
+            }
           </dd>
         </div>
         <div>
@@ -1311,12 +1320,38 @@ ${composer.text}</textarea>
     }
   }
 
+  // Leads (and admins) change the approver of a request that hasn't been approved yet, e.g. when the one chosen
+  // can't approve or has left. The requester does it while editing their request.
+  function canChangeApprover(r) {
+    return isLead() && !r.approved_at && ['pending_approval', 'needs_info', 'rejected'].includes(r.status);
+  }
+  async function changeApprover() {
+    const r = d.request;
+    const people = (await loadPeople().catch(() => [])).filter((p) => canApprove(p) && p.email !== r.requester_email);
+    const v = await dialog({
+      title: 'Change the approver',
+      text: 'They get the request to approve straight away. Only people set up as approvers (and marketing leads) are listed.',
+      body: html`<div class="field">
+        <label class="label" for="dlg-approver">Approver</label>
+        <select class="select" id="dlg-approver" name="approver" required>
+          <option value="">Choose someone…</option>
+          ${people.map((p) => html`<option value="${p.email}" ${p.email === r.approver_email ? 'selected' : ''}>${p.name || p.email}${p.title ? ` · ${p.title}` : ''}</option>`)}
+        </select>
+      </div>`,
+      confirm: 'Change approver',
+    });
+    if (v && v.approver && v.approver !== r.approver_email)
+      patch({ approver_email: v.approver }, `${first(nm(v.approver)) || v.approver} is now the approver.`);
+  }
+
   async function onClick(e) {
     const b = e.target.closest('[data-act]');
     if (!b || !main.contains(b) || b.disabled) return;
     const a = b.dataset.act;
     if (ACTIONS[a] || a === 'take') return doAction(a);
     switch (a) {
+      case 'change-approver':
+        return changeApprover();
       case 'ask':
         composer.mode = 'question';
         composer.to = d.request.requester_email !== me().email ? d.request.requester_email : '';

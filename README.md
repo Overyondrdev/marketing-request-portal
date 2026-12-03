@@ -7,7 +7,9 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   reveal follow-up questions only when they apply. A live _brief strength_ meter and tips show what would save a round
   of questions. Requesters say when they need it; whoever picks the work up gives an estimated delivery date.
 - **Approval.** Requests go to the requester's manager (set once in Settings, changeable per request) by email and
-  in the portal. Approvers approve, decline with a reason, or ask a question first.
+  in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
+  it on every save, submission and approval. Approvers approve, decline with a reason, or ask a question first. A lead
+  can change the approver of a request that is still waiting (for example when the approver has left).
 - **Routing.** Once approved, the request goes to the type's default creator (set by leads under _People & routing_),
   who is alerted straight away; otherwise it lands in the queue and leads are alerted to assign it.
 - **Questions in the system.** Ask a question in the request; _pause work until answered_ puts the request in
@@ -39,12 +41,27 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
 | Role                                | Can                                                                                                                                          |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Requester (everyone)                | Create requests, answer questions, follow requests, review and accept deliverables. Sees their own requests and ones they approve or follow. |
-| Approver (a flag, usually managers) | Approve, decline or question requests sent to them.                                                                                          |
-| Marketing team                      | See every request; pick up, produce and deliver work; ask questions; internal notes; work queue and reports (own workload).                  |
+| Approver (a flag, usually managers) | Approve, decline or question requests sent to them. Only flagged people (and leads/admins) can be chosen or approve.                         |
+| Marketing team                      | See every request; pick up unassigned work; produce and deliver their own; ask questions; internal notes; work queue and reports (own).      |
 | Marketing lead                      | + approve on anyone's behalf, assign and reassign, routing per request type, everyone's workload in reports, manage approvers and managers.  |
 | Admin                               | + change roles. Owners (the `OWNER_EMAILS` secret) are always admins.                                                                        |
 
 Every rule is defined once in `public/js/shared/workflow.js` and enforced by the API; the UI only hides what you can't do.
+
+**Deactivated people** (People & routing → Active off) lose their role and approver flag (recorded in the audit log):
+they can still sign in and read their own requests, but can't act on any request or create one, get no email, and
+can't be chosen as approver, assignee or default owner. Nothing is deleted; whatever waits on them stays visible to
+leads, who reassign it (approver: _Change_ next to Approver; work: _Reassign_). Only admins can deactivate someone with
+a marketing role; owners can't be deactivated.
+
+**Process settings** (People & routing → _Process_; leads see them, admins change them, every change is audited;
+stored in D1 `settings`, defined in `PROCESS_SETTINGS` in `workflow.js`). The owner decides changes to them. Defaults
+are how the portal has always worked:
+
+| Setting                       | Default | On                                                                                        | Off                                                                   |
+| ----------------------------- | ------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `leads_skip_approval`         | On      | Leads' and admins' own requests go straight to the queue; an admin may approve their own. | Their requests need someone else's approval, like everyone's.         |
+| `complete_without_acceptance` | On      | The assignee or a lead can _Mark delivered_ from In production or In review.              | Only the requester closes a request, by accepting (leads can cancel). |
 
 ## How it's built
 
