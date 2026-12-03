@@ -1,29 +1,37 @@
 // Layout check: "previews and text never overlap; leave room for the feedback tab" (Yondr UI, handbook 13).
-// Self-contained so other portals can copy this file as it is: only @playwright/test, no app imports. From the Asset
-// Library's e2e/layout.mjs, with the fixes in overyondr-website-v1 scripts/layout.mjs (visually hidden text inside a
-// heading or link is not counted; a box is "clipped" only when its text is cut, not when a decorative ::after bleeds out),
-// visually hidden also by `clip-path: inset(50%)`, and check 5 (spill).
 //
-//   import { expectCleanLayout } from './layout.mjs';
-//   await expectCleanLayout(page, 'home at 375');           // fails with a readable list of problems
+// CANONICAL COPY. This file (overyondr-website-v1 scripts/layout.mjs) is the one to change. The other repositories
+// keep byte-identical copies: yondr-ops scripts/layout.mjs; asset-library, digital-ads-portal, yondr-feedback,
+// marketing-request-portal and christmass-cards e2e/layout.mjs. Change it here first, then copy it unchanged.
+// No app imports and no dependencies: it takes a Playwright `page` (from @playwright/test or a global Playwright).
+//
+//   import { expectCleanLayout, layoutProblems, LAYOUT_DEFAULTS } from './layout.mjs';
+//   await expectCleanLayout(page, 'home at 375');           // throws a readable list of problems
+//   const problems = await layoutProblems(page, { cards: `${LAYOUT_DEFAULTS.cards}, .col` });
 //
 // It looks at the page as rendered right now and reports five kinds of problem:
 //   1. horizontal scroll (the page is wider than the viewport);
 //   2. overlap: text inside a card/tile whose glyphs intersect an image, canvas, svg, video or preview region
 //      ([data-preview]) of that same card. Text *inside* a preview region is the preview itself and is not counted;
+//      text cut off by its own box (a line clamp) counts only as far as it is shown;
 //   3. clipping: a visible heading, label, button, link or pill whose text is cut off (wider than its box, or outside
-//      an `overflow: hidden` ancestor) without `text-overflow: ellipsis`;
+//      an `overflow: hidden` ancestor) without `text-overflow: ellipsis`. Only text counts (a decorative ::after
+//      bleeding out of a tile is fine), and text inside a scroll box is reachable by scrolling, so not clipped;
 //   4. the feedback tab: a heading, link, button, field or label reaching into the strip at the right edge where the
 //      feedback widget's tab sits. Content in normal flow is checked horizontally only (scrolling can bring anything
 //      level with the tab), fixed/sticky content against the tab's real position. Modal dialogs are above the tab.
+//      Text cut by its own ellipsis counts only as far as it is shown.
 //      Pass `tabStrip: { wide: 0, narrow: 0 }` on a page without the widget;
 //   5. spill: something in a card, tile or column (`cards`) sticking out of it sideways, so it lies on its neighbour.
+// Visually hidden text (`.sr` / `.visually-hidden`: absolute with `clip` or `clip-path: inset(50%)`) is never counted.
+//
+// `root`: a shadow host's selector (e.g. '#yondr-feedback') checks inside that Shadow DOM instead of the page: the
+// feedback widget's own panel, tab and toolbar. Its launcher tab is then checked against the widget's other parts.
 // Deterministic: it measures boxes, never pixels or screenshots.
-import { expect } from '@playwright/test';
 
 /** Defaults; pass your own in `opts` (a portal's card classes differ). */
 export const LAYOUT_DEFAULTS = {
-  // Containers inside which text and previews must not share space.
+  // Containers inside which text and previews must not share space, and out of which nothing may spill.
   cards: '[data-card], .card, .tile, .cat, .vcard, .soon-tile, .swatch-card, .qrow, .preset, .kpi, .tip, .file-row, .suggest a',
   // What counts as a preview (besides <img>, <canvas>, <svg>, <video>).
   previews: '[data-preview]',
@@ -34,6 +42,8 @@ export const LAYOUT_DEFAULTS = {
   tabStrip: { wide: 44, narrow: 34, narrowMax: 480 },
   // Ignore these entirely (e.g. the staging ribbon, the widget itself).
   ignore: '#yondr-feedback, .stg-ribbon, [data-layout-ignore]',
+  // A shadow host's selector to check inside instead of the page ('' = the page).
+  root: '',
 };
 
 /** Measure the page; returns a list of problems (empty when the layout is clean). */
@@ -41,6 +51,9 @@ export async function layoutProblems(page, opts = {}) {
   const o = { ...LAYOUT_DEFAULTS, ...opts, tabStrip: { ...LAYOUT_DEFAULTS.tabStrip, ...(opts.tabStrip || {}) } };
   return page.evaluate((o) => {
     const out = [];
+    const R = o.root ? document.querySelector(o.root)?.shadowRoot : document;
+    if (!R) return [`layout: no shadow root at ${o.root}`];
+    if (o.root) o.ignore = '[data-layout-ignore]';
     const vw = document.documentElement.clientWidth;
     const vh = window.innerHeight;
     const T = 1; // tolerance in px (sub-pixel rounding)
@@ -75,7 +88,8 @@ export async function layoutProblems(page, opts = {}) {
       }
       return rects;
     };
-    // The part of an element you can see: its box cut by every overflow:hidden/clip ancestor.
+    // The part of a box you can see: cut by every overflow:hidden/clip/scroll ancestor (and by the element's own
+    // overflow box with `self`, e.g. text cut by its own ellipsis or line clamp).
     const shownRect = (el, box = el.getBoundingClientRect(), self = false) => {
       let { left, top, right, bottom } = box;
       for (let a = self ? el : el.parentElement; a && a !== document.body; a = a.parentElement) {
@@ -94,7 +108,8 @@ export async function layoutProblems(page, opts = {}) {
       return { left, top, right, bottom };
     };
     // Text of an element and its visible descendants (visually hidden text, e.g. `.sr` / `.visually-hidden`, is skipped).
-    const ownText = (el) => [el, ...[...el.querySelectorAll('*')].filter(visible)].flatMap(textRects);
+    const textOwners = (el) => [el, ...[...el.querySelectorAll('*')].filter(visible)];
+    const ownText = (el) => textOwners(el).flatMap(textRects);
     const textEls = (root) =>
       [...root.querySelectorAll('*')].filter(
         (e) => !['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'].includes(e.tagName) && textRects(e).length && visible(e),
@@ -113,7 +128,7 @@ export async function layoutProblems(page, opts = {}) {
 
     // 2. Text over previews, within one card
     const MEDIA = `img, canvas, svg, video, picture, ${o.previews}`;
-    for (const card of document.querySelectorAll(o.cards)) {
+    for (const card of R.querySelectorAll(o.cards)) {
       if (!visible(card)) continue;
       const media = [...card.querySelectorAll(MEDIA)].filter(
         (m) =>
@@ -125,7 +140,11 @@ export async function layoutProblems(page, opts = {}) {
         for (const m of media) {
           if (m.contains(t) || t.contains(m)) continue;
           const mr = shownRect(m);
-          if (textRects(t).some((r) => hit(r, mr))) {
+          if (
+            textRects(t)
+              .map((r) => shownRect(t, r, true))
+              .some((r) => hit(r, mr))
+          ) {
             out.push(`overlap: ${name(t)} lies on ${name(m)} in ${name(card)}`);
             break;
           }
@@ -136,7 +155,7 @@ export async function layoutProblems(page, opts = {}) {
     // 3. Clipped headings, labels and controls
     const KEY =
       'h1, h2, h3, h4, h5, h6, label, legend, th, button, a, summary, .btn, .chip, .pill, .count, [role="tab"], [data-clip-check]';
-    for (const el of document.querySelectorAll(KEY)) {
+    for (const el of R.querySelectorAll(KEY)) {
       if (!visible(el) || el.closest('dialog:not([open])')) continue;
       const s = getComputedStyle(el);
       if (s.textOverflow === 'ellipsis' || (s.webkitLineClamp !== 'none' && s.webkitLineClamp)) continue;
@@ -153,7 +172,7 @@ export async function layoutProblems(page, opts = {}) {
       if (!rects.length) continue;
       for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
         const as = getComputedStyle(a);
-        if (/auto|scroll/.test(as.overflowX + as.overflowY)) break; // inside a scroll box: scrollable, not cut off
+        if (/auto|scroll/.test(as.overflowX + as.overflowY)) break; // inside a scroll box: reachable by scrolling, not cut off
         if (!/hidden|clip/.test(as.overflowX + as.overflowY)) continue;
         if (as.textOverflow === 'ellipsis') break;
         const ar = a.getBoundingClientRect();
@@ -183,18 +202,17 @@ export async function layoutProblems(page, opts = {}) {
       return false;
     };
     const seen = new Set();
-    for (const el of document.querySelectorAll(IMPORTANT)) {
+    for (const el of R.querySelectorAll(IMPORTANT)) {
       if (!visible(el) || el.closest('dialog[open], dialog:not([open])')) continue;
+      if (o.root && (!launcher || !tab.width || launcher.contains(el) || el.contains(launcher))) continue; // the widget: only its tab vs its other parts
       if ([...seen].some((s) => s.contains(el))) continue;
-      // What matters is what you read or press: the glyphs (headings, links) or the control's box (buttons, fields).
+      // What matters is what you read or press: the glyphs (headings, links) or the control's box (buttons, fields),
+      // each as you see it: cut by its own element's overflow too (a title ending in an ellipsis).
       const isControl =
         /^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(el.tagName) || el.matches('.btn, .chip, .pill, [role="button"], [role="tab"]');
-      // Each piece of text as you see it: cut by its own element's overflow too (a title ending in an ellipsis).
-      const shown = (
-        isControl
-          ? [shownRect(el)]
-          : [el, ...[...el.querySelectorAll('*')].filter(visible)].flatMap((d) => textRects(d).map((r) => shownRect(d, r, true)))
-      ).filter((b) => b.right - b.left > T && b.bottom - b.top > T); // scrolled-away parts don't count
+      const shown = (isControl ? [shownRect(el)] : textOwners(el).flatMap((d) => textRects(d).map((r) => shownRect(d, r, true)))).filter(
+        (b) => b.right - b.left > T && b.bottom - b.top > T,
+      ); // scrolled-away parts don't count
       if (!shown.length) continue;
       const under = pinned(el) ? shown.some((r) => hit(r, tab)) : shown.some((r) => r.right > stripLeft + T && r.left < vw);
       if (under) {
@@ -215,7 +233,7 @@ export async function layoutProblems(page, opts = {}) {
       }
       return true;
     };
-    for (const box of document.querySelectorAll(o.cards)) {
+    for (const box of R.querySelectorAll(o.cards)) {
       if (!visible(box) || box.closest('dialog:not([open])') || getComputedStyle(box).overflowX !== 'visible') continue;
       const br = box.getBoundingClientRect();
       for (const d of box.querySelectorAll('*')) {
@@ -231,8 +249,8 @@ export async function layoutProblems(page, opts = {}) {
   }, o);
 }
 
-/** Assert a clean layout; `label` says where (page and width) in the failure message. */
+/** Throw when the layout has problems; `label` says where (page and width) in the message. */
 export async function expectCleanLayout(page, label, opts) {
   const problems = await layoutProblems(page, opts);
-  expect(problems, `layout problems on ${label}:\n  ${problems.join('\n  ')}`).toEqual([]);
+  if (problems.length) throw new Error(`layout problems on ${label}:\n  ${problems.join('\n  ')}`);
 }

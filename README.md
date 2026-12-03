@@ -139,7 +139,7 @@ STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journey, permis
 STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and fill it with the sample requests
 ```
 
-**Layout check** (`e2e/layout.spec.mjs`, helper `e2e/layout.mjs`): the key pages for a requester and the owner (home,
+**Layout check** (`e2e/layout.spec.mjs`, helper `e2e/layout.mjs`, a byte-identical copy of the canonical overyondr-website-v1 `scripts/layout.mjs` (change it there first)): the key pages for a requester and the owner (home,
 new request, every step of the brief, my and all requests, approvals, work queue, reports, People & routing, settings,
 help, a request) at 375, 768 and 1280 px, measured for five problems: horizontal scroll; text on an image or preview
 inside the same card; a heading, label, button or link clipped without an ellipsis; anything to read or press in the
