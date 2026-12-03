@@ -8,4 +8,7 @@ interface Env {
   SLACK_WEBHOOK_URL?: string;
   /** Local development only (.dev.vars): sign in as this email without Access. */
   DEV_EMAIL?: string;
+  // STAGING and STAGING_TEST_JWK (staging env vars) are in worker-configuration.d.ts.
+  /** Staging twin only: the private key that signs test sessions. `wrangler secret put STAGING_TEST_PRIVATE_JWK --env staging`. */
+  STAGING_TEST_PRIVATE_JWK?: string;
 }

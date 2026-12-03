@@ -68,6 +68,8 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 | `public/css/*`                                  | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
 | `migrations/`                                   | D1 schema (`yondr-marketing-requests-db`)                                                                    |
 | `test/`                                         | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
+| `e2e/`                                          | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
+| `src/lib/staging.ts`, `src/lib/test-people.js`  | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
 
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
@@ -79,7 +81,7 @@ npm ci
 cp .dev.vars.example .dev.vars        # set DEV_EMAIL and OWNER_EMAILS to your address (local only)
 npm run migrate:local
 npm run dev                           # http://localhost:8787
-npm run seed:local                    # in another terminal: sample people and requests in every state
+npm run seed:local                    # in another terminal: sample people and requests in every state (scripts/seed.mjs)
 ```
 
 Act as someone else locally by sending an `X-Dev-Email` header (e.g. with a browser extension), or change
@@ -97,6 +99,47 @@ with requests). `test/shared.test.ts` checks the catalog is well formed.
 
 **Changing the database:** add a new numbered file in `migrations/` (never edit an applied one) and run
 `npm run migrate:local`. Deploys apply new migrations before the new code goes live.
+
+## Staging and end-to-end tests
+
+**https://staging-requests.overyondrdev.com** is the staging twin: Worker `yondr-marketing-requests-staging`, its own D1
+`yondr-marketing-requests-staging` and R2 `yondr-marketing-requests-staging-files`, fictional people and requests only
+(`src/lib/test-people.js`). Same code and the same Yondr sign-in as the live portal, plus (only when `STAGING = "1"`,
+which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.ts`):
+
+- a red **STAGING · test data** ribbon on every page;
+- **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders;
+- a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
+  (**Staging tools**, `/__staging/`);
+- **reset**: `POST /__staging/reset` empties staging and recreates the test people.
+
+Every change goes to staging first: deploy it there, run the end-to-end tests, try it, then merge
+(overyondr-website-v1 handbook, _How we work_).
+
+```sh
+npm run deploy:staging                # migrations to the staging database, the staging Worker, then starts the e2e run
+STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: main journey + permission checks (empties staging first)
+STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and fill it with the sample requests
+```
+
+**How the test sign-in stays out of production.** A test session is an ordinary Yondr session token in its own
+cookie, `yondr_test_session` (staging host only), signed with a staging-only key pair: the public key is the
+`STAGING_TEST_JWK` variable of the staging environment, the private key the staging Worker secret
+`STAGING_TEST_PRIVATE_JWK`. It is checked by the unchanged `src/lib/yondr-session.js` with that public key, and only
+when `STAGING = "1"`. Production has neither (`npm run check:staging` fails the build if either ever appears in the
+production config), so it can't accept one; the key's `kid` also differs from the real one, and only the fictional
+test people are accepted. Test sessions are handed out by `POST /__staging/test-login` to:
+
+- the tests, with a **CI key** in the `X-Staging-Key` header. Owners create CI keys on the Staging tools page (shown
+  once; only a SHA-256 fingerprint is stored in the staging database) and can revoke them there;
+- an owner signed in with their own Google account (Staging tools → _Try it as someone else_), for 2 hours.
+
+**GitHub Actions:** `.github/workflows/e2e-staging.yml` runs the tests after a staging deploy, nightly on weekdays and
+on demand (_Run workflow_), then seeds the sample data again. It needs one repository secret,
+**`STAGING_TEST_SESSION_KEY`**: an owner opens the Staging tools page, clicks **Create a CI key**, and pastes it into
+GitHub → Settings → Secrets and variables → Actions → _New repository secret_. Until then runs are skipped with a
+notice. Staging secrets (set once with `npx wrangler secret put NAME --env staging`): `STAGING_TEST_PRIVATE_JWK`,
+`OWNER_EMAILS`. Never `RESEND_API_KEY` or `SLACK_WEBHOOK_URL`.
 
 ## Deploy
 

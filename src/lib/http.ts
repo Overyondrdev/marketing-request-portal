@@ -60,7 +60,8 @@ export function secure(res: Response, html = false): Response {
   h.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
   h.set('x-frame-options', 'DENY');
-  if (html) {
+  // A response that sets its own (stricter) policy keeps it, e.g. staging's sandboxed email preview.
+  if (html && !h.has('content-security-policy')) {
     h.set(
       'content-security-policy',
       "default-src 'self'; script-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com; style-src 'self' 'unsafe-inline'; " +

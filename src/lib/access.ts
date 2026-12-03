@@ -1,4 +1,5 @@
 import { yondrUser } from './yondr-session.js';
+import { stagingTestUser } from './staging';
 
 // Who is signed in. People sign in with their Yondr Google account at auth.overyondrdev.com, which sets a signed
 // session cookie for all overyondrdev.com sites (verified here by ./yondr-session.js). While Cloudflare Access is
@@ -13,6 +14,8 @@ export interface AccessEnv {
   ACCESS_TEAM_DOMAIN?: string;
   ALLOWED_EMAIL_DOMAINS?: string;
   DEV_EMAIL?: string;
+  STAGING?: string;
+  STAGING_TEST_JWK?: string;
 }
 interface Jwk extends JsonWebKey {
   kid?: string;
@@ -49,7 +52,9 @@ export type Identity = { email: string } | { error: 'unauthenticated' | 'forbidd
 
 /** The signed-in person, or why there isn't one. */
 export async function identify(request: Request, env: AccessEnv): Promise<Identity> {
-  const user = env.DEV_EMAIL ? null : await yondrUser(request, env as any);
+  // Staging only: a fictional test person's session (src/lib/staging.ts). Always null in production, which has no
+  // STAGING flag and no STAGING_TEST_JWK; the real Yondr session is then the only way in.
+  const user = env.DEV_EMAIL ? null : (await stagingTestUser(request, env as any)) || (await yondrUser(request, env as any));
   const email = user?.email || (await accessEmail(request, env));
   if (!email) return { error: 'unauthenticated' };
   if (!allowedDomain(env, email)) return { error: 'forbidden_domain', email };

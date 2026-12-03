@@ -3,9 +3,12 @@
 //     (approve, answer, review) always send; plain updates respect each person's "Email me updates" setting.
 //   - Slack: set the SLACK_WEBHOOK_URL secret to post new and overdue work to the marketing channel.
 // Sending never blocks or fails the action that caused it: it runs in ctx.waitUntil and errors are logged.
+// Staging twin (STAGING = "1"): nothing is sent. Each email is written to the staging Outbox instead (src/lib/staging.ts),
+// and Slack is skipped.
 
 import { now } from './http';
 import { nameFromEmail } from './users';
+import { captureEmails, isStaging } from './staging';
 
 export interface Note {
   kind: string;
@@ -44,8 +47,8 @@ export async function notify(env: Env, ctx: ExecutionContext | undefined, to: (s
     );
   }
   const work: Promise<unknown>[] = [];
-  if (people.length && emailEnabled(env)) work.push(sendEmails(env, people, n));
-  if (n.slack && env.SLACK_WEBHOOK_URL) work.push(postSlack(env, n));
+  if (people.length && (emailEnabled(env) || isStaging(env))) work.push(sendEmails(env, people, n));
+  if (n.slack && env.SLACK_WEBHOOK_URL && !isStaging(env)) work.push(postSlack(env, n));
   if (!work.length) return;
   const all = Promise.allSettled(work).then((r) => r.forEach((x) => x.status === 'rejected' && console.error('notify', x.reason)));
   if (ctx) ctx.waitUntil(all);
@@ -74,6 +77,12 @@ async function sendEmails(env: Env, people: string[], n: Note) {
   if (!recipients.length) return;
   const fromName = (env.MAIL_FROM_NAME || 'Yondr Marketing Requests').replace(/["<>]/g, '');
   const address = (email: string) => `${(names[email] || nameFromEmail(email)).replace(/["<>]/g, '')} <${email}>`;
+  if (isStaging(env))
+    return captureEmails(
+      env,
+      n.kind,
+      recipients.map((email) => ({ to: email, reply_to: n.actor && n.actor.includes('@') ? n.actor : undefined, subject, html, text })),
+    );
   // One message per person, so nobody sees who else was told and replies stay private. Resend's batch endpoint
   // sends up to 100 messages in one call.
   for (let i = 0; i < recipients.length; i += 100) {
