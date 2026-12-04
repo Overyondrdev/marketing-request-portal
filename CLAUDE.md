@@ -29,7 +29,8 @@ overyondr-website-v1) before changing sign-in, deploys or Cloudflare settings.
   field ids stable; they are stored in briefs. Never invent statistics, quotes or claims in help text or examples.
 - **Database:** add a new numbered migration; never edit an applied one. Keep changes additive so a deploy can't break
   running requests.
-- **Security:** every route goes through the sign-in check in `src/index.ts` (`src/lib/access.ts` →
+- **Security:** every route except the token-only `GET /api/ops/health` (Yondr Ops' deep check, `src/lib/ops-health.ts`:
+  `X-Ops-Token` = the `OPS_HEALTH_TOKEN` secret, `{ ok, db_ms }` only, otherwise 401) goes through the sign-in check in `src/index.ts` (`src/lib/access.ts` →
   `src/lib/yondr-session.js`, a copy of overyondr-website-v1 `auth/src/session.js`; keep it the same). Keep `workers_dev`/`preview_urls` false,
   `run_worker_first` true and the CSRF header on mutating calls. `DEV_EMAIL` is local-only. Secrets
   (`OWNER_EMAILS`, `RESEND_API_KEY`, `SLACK_WEBHOOK_URL`) go in `wrangler secret put`, never in `wrangler.jsonc`. Don't put personal
