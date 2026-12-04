@@ -10,6 +10,7 @@
 
 import { atLeast } from '../../public/js/shared/workflow.js';
 import { now } from './http';
+import { quietly, retry } from './resilience';
 
 export type Role = 'requester' | 'marketing' | 'lead' | 'admin';
 export interface Me {
@@ -44,10 +45,27 @@ export function nameFromEmail(email: string): string {
     .join(' ');
 }
 
-/** Record the visit and return who this is. Creates the person's row on first sign-in. */
+/**
+ * Record the visit and return who this is. Creates the person's row on first sign-in. Every API request starts here,
+ * so a passing D1 hiccup is retried (the upsert is idempotent: it only creates the row or moves last_seen_at), and if
+ * the write still fails, the person's existing row is read instead (the visit just isn't recorded).
+ */
 export async function signIn(env: Env, email: string): Promise<Me> {
   const ts = now();
   const own = owners(env).includes(email);
+  try {
+    return toMe(env, await retry(() => upsertVisit(env, email, own, ts), { label: 'sign-in' }));
+  } catch (e) {
+    const row = await retry(() => env.DB.prepare('SELECT *, 0 AS first_visit FROM users WHERE email = ?').bind(email).first<any>(), {
+      label: 'sign-in read',
+    });
+    if (!row) throw e;
+    console.error('sign-in: visit not recorded; serving from the existing row', String((e as Error)?.message || e));
+    return toMe(env, row);
+  }
+}
+
+async function upsertVisit(env: Env, email: string, own: boolean, ts: string) {
   const row = await env.DB.prepare(
     `INSERT INTO users (email, name, role, is_approver, first_seen_at, last_seen_at, created_at, updated_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5, ?5)
@@ -57,7 +75,8 @@ export async function signIn(env: Env, email: string): Promise<Me> {
   )
     .bind(email, nameFromEmail(email), own ? 'admin' : 'requester', own ? 1 : 0, ts)
     .first<any>();
-  return toMe(env, row);
+  if (!row) throw new Error('sign-in upsert returned no row');
+  return row;
 }
 
 function toMe(env: Env, row: any): Me {
@@ -86,9 +105,15 @@ export const isAdmin = (me: { role: string }) => atLeast(me.role, 'admin');
 
 /** Marketing leads and admins (incl. owners): they triage unassigned work. */
 export async function leads(env: Env): Promise<string[]> {
-  const { results } = await env.DB.prepare("SELECT email FROM users WHERE role IN ('lead', 'admin') AND active = 1").all<{
-    email: string;
-  }>();
+  // Used to address notifications after a change is saved: retried, and if D1 still fails, the owners alone are told.
+  const results = await quietly(
+    'leads',
+    () =>
+      retry(() => env.DB.prepare("SELECT email FROM users WHERE role IN ('lead', 'admin') AND active = 1").all<{ email: string }>(), {
+        label: 'leads',
+      }).then((r) => r.results),
+    [] as { email: string }[],
+  );
   return [...new Set([...owners(env), ...results.map((r) => r.email)])];
 }
 
@@ -119,10 +144,13 @@ export async function ensureUser(env: Env, email: string, addedBy: string) {
     .run();
 }
 
+/** The audit entry follows the change it records: a failure is logged and never fails the change. */
 export async function audit(env: Env, actor: string, action: string, target: string | null, detail: unknown = {}) {
-  await env.DB.prepare('INSERT INTO audit (actor_email, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(actor, action, target, JSON.stringify(detail).slice(0, 8000), now())
-    .run();
+  await quietly('audit', () =>
+    env.DB.prepare('INSERT INTO audit (actor_email, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(actor, action, target, JSON.stringify(detail).slice(0, 8000), now())
+      .run(),
+  );
 }
 
 /**

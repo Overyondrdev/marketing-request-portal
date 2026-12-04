@@ -11,6 +11,7 @@ import { addBusinessDays, businessDaysBetween } from '../public/js/shared/catalo
 import { today } from './lib/http';
 import { notify } from './lib/notify';
 import { leads } from './lib/users';
+import { quietly } from './lib/resilience';
 
 export async function reminders(env: Env, ctx: ExecutionContext) {
   const day = today();
@@ -23,92 +24,99 @@ export async function reminders(env: Env, ctx: ExecutionContext) {
   let sent = 0;
 
   for (const r of results) {
-    const since = (r.status_since || r.updated_at || r.submitted_at || '').slice(0, 10);
-    const waited = since ? businessDaysBetween(since, day) : 0;
-    const rq = { id: r.id, ref: r.ref, title: r.title };
-    const once = async (kind: string) =>
-      (await env.DB.prepare('INSERT OR IGNORE INTO reminders (request_id, kind, day) VALUES (?, ?, ?)').bind(r.id, kind, day).run()).meta
-        .changes > 0;
+    // One request's failure (a D1 hiccup) doesn't stop the others; tomorrow's run catches up.
+    try {
+      const since = (r.status_since || r.updated_at || r.submitted_at || '').slice(0, 10);
+      const waited = since ? businessDaysBetween(since, day) : 0;
+      const rq = { id: r.id, ref: r.ref, title: r.title };
+      const once = async (kind: string) =>
+        (await env.DB.prepare('INSERT OR IGNORE INTO reminders (request_id, kind, day) VALUES (?, ?, ?)').bind(r.id, kind, day).run()).meta
+          .changes > 0;
 
-    if (r.status === 'pending_approval' && waited >= 2 && (await once('approval'))) {
-      await notify(env, ctx, [r.approver_email, ...(waited >= 4 ? leadList : [])], {
-        kind: 'reminder',
-        actor: 'system',
-        request: rq,
-        actionNeeded: true,
-        subject: `Reminder: approval needed for ${r.title} (${r.ref})`,
-        text: `This request has been waiting ${waited} business days for approval.`,
-        cta: 'Review and approve',
-      });
-      sent++;
-    }
-    if (r.status === 'needs_info' && waited >= 2 && (await once('question'))) {
-      await notify(env, ctx, [r.awaiting_email || r.requester_email], {
-        kind: 'reminder',
-        actor: 'system',
-        request: rq,
-        actionNeeded: true,
-        subject: `Reminder: marketing is waiting on your answer (${r.ref})`,
-        text: `Work on this request is paused until you answer a question (${waited} business days so far).`,
-        cta: 'Answer the question',
-      });
-      sent++;
-    }
-    if (r.status === 'in_review' && waited >= 3 && (await once('review'))) {
-      await notify(env, ctx, [r.requester_email], {
-        kind: 'reminder',
-        actor: 'system',
-        request: rq,
-        actionNeeded: true,
-        subject: `Reminder: your marketing request is ready for review (${r.ref})`,
-        text: `The work has been ready for your review for ${waited} business days. Accept it, or ask for changes.`,
-        cta: 'Review the work',
-      });
-      sent++;
-    }
-    if (['approved', 'in_progress'].includes(r.status) && r.due_date) {
-      if (r.due_date < day && (await once('overdue'))) {
-        await notify(env, ctx, r.assignee_email ? [r.assignee_email] : leadList, {
-          kind: 'overdue',
+      if (r.status === 'pending_approval' && waited >= 2 && (await once('approval'))) {
+        await notify(env, ctx, [r.approver_email, ...(waited >= 4 ? leadList : [])], {
+          kind: 'reminder',
           actor: 'system',
           request: rq,
           actionNeeded: true,
-          slack: true,
-          text: `This request was due ${r.due_date} and isn’t delivered yet. Update the due date or let the requester know.`,
-        });
-        sent++;
-      } else if (r.due_date >= day && r.due_date <= addBusinessDays(day, 2) && (await once('due_soon'))) {
-        await notify(env, ctx, r.assignee_email ? [r.assignee_email] : leadList, {
-          kind: 'due_soon',
-          actor: 'system',
-          request: rq,
-          actionNeeded: true,
-          text: `This request is due ${r.due_date}.`,
+          subject: `Reminder: approval needed for ${r.title} (${r.ref})`,
+          text: `This request has been waiting ${waited} business days for approval.`,
+          cta: 'Review and approve',
         });
         sent++;
       }
-    }
-    if (
-      ['approved', 'in_progress'].includes(r.status) &&
-      r.assignee_email &&
-      r.estimated_date &&
-      r.estimated_date < day &&
-      (await once('past_estimate'))
-    ) {
-      await notify(env, ctx, [r.assignee_email], {
-        kind: 'reminder',
-        actor: 'system',
-        request: rq,
-        actionNeeded: true,
-        text: `You estimated this would be ready by ${r.estimated_date}. Send it for review, or update the estimate so the requester knows.`,
-        cta: 'Update the estimate',
-      });
-      sent++;
+      if (r.status === 'needs_info' && waited >= 2 && (await once('question'))) {
+        await notify(env, ctx, [r.awaiting_email || r.requester_email], {
+          kind: 'reminder',
+          actor: 'system',
+          request: rq,
+          actionNeeded: true,
+          subject: `Reminder: marketing is waiting on your answer (${r.ref})`,
+          text: `Work on this request is paused until you answer a question (${waited} business days so far).`,
+          cta: 'Answer the question',
+        });
+        sent++;
+      }
+      if (r.status === 'in_review' && waited >= 3 && (await once('review'))) {
+        await notify(env, ctx, [r.requester_email], {
+          kind: 'reminder',
+          actor: 'system',
+          request: rq,
+          actionNeeded: true,
+          subject: `Reminder: your marketing request is ready for review (${r.ref})`,
+          text: `The work has been ready for your review for ${waited} business days. Accept it, or ask for changes.`,
+          cta: 'Review the work',
+        });
+        sent++;
+      }
+      if (['approved', 'in_progress'].includes(r.status) && r.due_date) {
+        if (r.due_date < day && (await once('overdue'))) {
+          await notify(env, ctx, r.assignee_email ? [r.assignee_email] : leadList, {
+            kind: 'overdue',
+            actor: 'system',
+            request: rq,
+            actionNeeded: true,
+            slack: true,
+            text: `This request was due ${r.due_date} and isn’t delivered yet. Update the due date or let the requester know.`,
+          });
+          sent++;
+        } else if (r.due_date >= day && r.due_date <= addBusinessDays(day, 2) && (await once('due_soon'))) {
+          await notify(env, ctx, r.assignee_email ? [r.assignee_email] : leadList, {
+            kind: 'due_soon',
+            actor: 'system',
+            request: rq,
+            actionNeeded: true,
+            text: `This request is due ${r.due_date}.`,
+          });
+          sent++;
+        }
+      }
+      if (
+        ['approved', 'in_progress'].includes(r.status) &&
+        r.assignee_email &&
+        r.estimated_date &&
+        r.estimated_date < day &&
+        (await once('past_estimate'))
+      ) {
+        await notify(env, ctx, [r.assignee_email], {
+          kind: 'reminder',
+          actor: 'system',
+          request: rq,
+          actionNeeded: true,
+          text: `You estimated this would be ready by ${r.estimated_date}. Send it for review, or update the estimate so the requester knows.`,
+          cta: 'Update the estimate',
+        });
+        sent++;
+      }
+    } catch (e) {
+      console.error('reminder failed', r.ref, String((e as Error)?.message || e));
     }
   }
   // Keep the reminders table small.
-  await env.DB.prepare('DELETE FROM reminders WHERE day < ?')
-    .bind(new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10))
-    .run();
+  await quietly('reminders cleanup', () =>
+    env.DB.prepare('DELETE FROM reminders WHERE day < ?')
+      .bind(new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10))
+      .run(),
+  );
   console.log(`reminders: ${sent} sent for ${results.length} open requests`);
 }

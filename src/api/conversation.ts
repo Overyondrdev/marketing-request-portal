@@ -8,7 +8,7 @@ import { body, fail, isEmail, now, str } from '../lib/http';
 import { notify } from '../lib/notify';
 import { loadVisible, logEvent, participants, touchFirstResponse } from '../lib/requests';
 import { isMarketing, leads, type Me } from '../lib/users';
-import { get } from './requests';
+import { readBack } from './requests';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
 
@@ -137,7 +137,7 @@ export async function postComment(env: Env, ctx: ExecutionContext, me: Me, ref: 
       quote: text,
     });
   }
-  return get(env, me, r.ref);
+  return readBack(env, me, r.ref);
 }
 
 /** Edit or delete your own comment (within 24 hours), or resolve a question without replying. */
@@ -155,7 +155,7 @@ export async function changeComment(env: Env, me: Me, id: number, request: Reque
     if (!(mine || c.to_email === me.email || isMarketing(me))) fail(403, 'Only the person who asked or was asked can resolve it.');
     if (c.blocking && r.status === 'needs_info') fail(400, 'Reply to the question so work can carry on.');
     await env.DB.prepare('UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE id = ?').bind(now(), me.email, id).run();
-    return get(env, me, r.ref);
+    return readBack(env, me, r.ref);
   }
   if (!mine) fail(403, 'You can only change your own messages.');
   if (!fresh) fail(400, 'Messages can only be changed for 24 hours. Add a new one instead.');
@@ -168,5 +168,5 @@ export async function changeComment(env: Env, me: Me, id: number, request: Reque
     if (!text) fail(400, 'Write something first.');
     await env.DB.prepare('UPDATE comments SET body = ?, edited_at = ? WHERE id = ?').bind(text, now(), id).run();
   }
-  return get(env, me, r.ref);
+  return readBack(env, me, r.ref);
 }
