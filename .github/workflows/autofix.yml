@@ -166,6 +166,8 @@ jobs:
                src/api/ops-roles.ts, src/lib/ops-health.ts, src/lib/staging.ts, src/lib/test-people.js, any *session.js,
                src/*.d.ts, migrations/, scripts/, e2e/, .github/, wrangler config, package.json or lockfiles,
                tsconfig.json, vitest.config.ts, Prettier config, CLAUDE.md, SECURITY.md, .gitignore/.editorconfig.
+               Nor the tests of those areas (test files named after auth, access, sign-in, session, http, staging, roles,
+               ops, schema, rules, worker, render or usage) or test helpers: add a new test file instead.
             4. At most 10 files and 200 changed lines in total. No binary files, no symlinks.
             5. Verify: run `npm run check` (types, browser JS, secret scan, staging guard, Prettier, tests, dry-run bundle;
                it must pass). Format the files you changed with `npx prettier --write <file>` first.
