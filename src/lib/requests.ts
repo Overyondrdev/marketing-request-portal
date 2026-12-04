@@ -4,6 +4,7 @@ import { TYPE_BY_ID } from '../../public/js/shared/catalog.js';
 import { canView, OPEN_STATUSES, processSettings } from '../../public/js/shared/workflow.js';
 import { fail, now, today } from './http';
 import type { Me } from './users';
+import { quietly, retry } from './resilience';
 
 export interface Req {
   id: number;
@@ -79,7 +80,15 @@ export async function loadVisible(env: Env, me: Me, ref: string): Promise<Req> {
 
 /** Everyone involved: requester, approver, assignee and watchers. */
 export async function participants(env: Env, r: Req): Promise<string[]> {
-  const { results } = await env.DB.prepare('SELECT email FROM watchers WHERE request_id = ?').bind(r.id).all<{ email: string }>();
+  // Used to address notifications after a change is saved: retried, and without watchers if D1 still fails.
+  const results = await quietly(
+    'watchers',
+    () =>
+      retry(() => env.DB.prepare('SELECT email FROM watchers WHERE request_id = ?').bind(r.id).all<{ email: string }>(), {
+        label: 'watchers',
+      }).then((x) => x.results),
+    [] as { email: string }[],
+  );
   return [
     ...new Set([r.requester_email, r.approver_email, r.assignee_email, ...results.map((w) => w.email)].filter((e): e is string => !!e)),
   ];
@@ -94,11 +103,14 @@ export async function logEvent(
   to: string | null,
   detail: Record<string, unknown> = {},
 ) {
-  await env.DB.prepare(
-    'INSERT INTO events (request_id, actor_email, action, from_status, to_status, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(r.id, actor, action, from, to, JSON.stringify(detail).slice(0, 8000), now())
-    .run();
+  // The timeline entry follows the change it records: a failure is logged and never fails the change.
+  await quietly('timeline event', () =>
+    env.DB.prepare(
+      'INSERT INTO events (request_id, actor_email, action, from_status, to_status, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+      .bind(r.id, actor, action, from, to, JSON.stringify(detail).slice(0, 8000), now())
+      .run(),
+  );
 }
 
 export async function typeSettings(env: Env): Promise<Record<string, TypeSetting>> {
@@ -135,5 +147,8 @@ export const isOpen = (status: string) => OPEN_STATUSES.includes(status);
 export async function touchFirstResponse(env: Env, me: Me, r: Req) {
   if (r.first_response_at || !r.approved_at) return;
   if (!['marketing', 'lead', 'admin'].includes(me.role) || me.email === r.requester_email) return;
-  await env.DB.prepare('UPDATE requests SET first_response_at = ? WHERE id = ? AND first_response_at IS NULL').bind(now(), r.id).run();
+  // Report bookkeeping: never fails the change that triggered it.
+  await quietly('first response', () =>
+    env.DB.prepare('UPDATE requests SET first_response_at = ? WHERE id = ? AND first_response_at IS NULL').bind(now(), r.id).run(),
+  );
 }

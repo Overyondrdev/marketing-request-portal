@@ -91,6 +91,13 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
 
+**Brief hiccups** (`src/lib/resilience.ts`). A passing D1 or R2 error doesn't show an error page. Every `GET` on
+`/api/*`, the request as it stands after a change, and the sign-in upsert (it is idempotent) are tried up to 3 times.
+If the visit still can't be recorded, the person's existing row is used. The app retries reads twice on a network error
+or a 5xx, and its error pages offer **Try again**. Changes are never retried; they run once and the person sees the
+result. What follows a saved change (the timeline, audit, first-response time, the bell, email, Slack, routing) never
+fails it: a failure is logged and the change stands. Reminders carry on past a failing request (`test/resilience.test.ts`).
+
 ## Develop
 
 ```sh

@@ -6,7 +6,7 @@ import { STATUSES } from '../../public/js/shared/workflow.js';
 import { fail, now } from '../lib/http';
 import { loadVisible, logEvent } from '../lib/requests';
 import { isLead, isMarketing, type Me } from '../lib/users';
-import { get } from './requests';
+import { readBack } from './requests';
 
 export const MAX_FILE_BYTES = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB.
 const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/(mp4|webm)|audio\/(mpeg|mp4|wav))$/;
@@ -51,7 +51,7 @@ export async function upload(env: Env, me: Me, ref: string, request: Request, ur
     .bind(id, r.id, kind, name, type, size, key, version, me.email, now())
     .run();
   if (r.status !== 'draft') await logEvent(env, r, me.email, 'file_added', r.status, r.status, { name, kind, version });
-  return get(env, me, r.ref, 201);
+  return readBack(env, me, r.ref, 201);
 }
 
 export async function download(env: Env, me: Me, id: string, url: URL) {
@@ -82,5 +82,5 @@ export async function removeFile(env: Env, me: Me, id: string) {
   await env.DB.prepare('UPDATE files SET deleted_at = ? WHERE id = ?').bind(now(), id).run();
   await env.FILES.delete(f.r2_key);
   if (r.status !== 'draft') await logEvent(env, r, me.email, 'file_removed', r.status, r.status, { name: f.name, kind: f.kind });
-  return get(env, me, r.ref);
+  return readBack(env, me, r.ref);
 }

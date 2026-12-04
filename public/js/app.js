@@ -76,9 +76,10 @@ async function render() {
     console.error(e);
     main.innerHTML = String(
       html`<div class="page narrow">
-        ${empty(e.status === 404 ? 'We couldn’t find that request' : 'Something went wrong', e.message || 'Try reloading the page.', { art: 'alert', action: html`<a class="btn" href="/" data-link>Go home</a>` })}
+        ${empty(e.status === 404 ? 'We couldn’t find that request' : 'Something went wrong', e.message || 'Try reloading the page.', { art: 'alert', action: e.status === 404 ? html`<a class="btn" href="/" data-link>Go home</a>` : html`<button type="button" class="btn primary" data-retry>Try again</button> <a class="btn" href="/" data-link>Go home</a>` })}
       </div>`,
     );
+    main.querySelector('[data-retry]')?.addEventListener('click', () => render());
   }
 }
 
@@ -314,6 +315,16 @@ async function boot() {
   try {
     await loadMe();
   } catch (e) {
+    // A hiccup on our side (or the network) isn't a sign-in problem: offer to try again.
+    if (e.status === 0 || e.status >= 500) {
+      main.innerHTML = String(
+        html`<div class="page narrow">
+          ${empty('The portal couldn’t load', e.message, { art: 'alert', action: html`<button type="button" class="btn primary" data-retry>Try again</button>` })}
+        </div>`,
+      );
+      main.querySelector('[data-retry]')?.addEventListener('click', () => location.reload());
+      return;
+    }
     main.innerHTML = String(
       html`<div class="page narrow">
         ${empty('We couldn’t sign you in', e.message, { art: 'lock', action: html`<a class="btn primary" href="https://auth.overyondrdev.com/login?return=https%3A%2F%2Frequests.overyondrdev.com%2F">Sign in again</a>` })}

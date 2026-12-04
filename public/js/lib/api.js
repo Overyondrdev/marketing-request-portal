@@ -9,17 +9,33 @@ export class ApiError extends Error {
   }
 }
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function request(method, path, body) {
   let res;
-  try {
-    res = await fetch(path, {
-      method,
-      headers: { 'x-requested-with': 'mrp', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      credentials: 'same-origin',
-    });
-  } catch {
-    throw new ApiError(0, 'You seem to be offline. Check your connection and try again.');
+  // Reads are tried again twice on a network error or a 5xx, so a passing hiccup doesn't show an error.
+  // Changes are sent once: the person sees the result and decides.
+  const tries = method === 'GET' ? 3 : 1;
+  for (let i = 1; ; i++) {
+    try {
+      res = await fetch(path, {
+        method,
+        headers: { 'x-requested-with': 'mrp', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        credentials: 'same-origin',
+      });
+    } catch {
+      if (i < tries) {
+        await wait(400 * i);
+        continue;
+      }
+      throw new ApiError(0, 'You seem to be offline. Check your connection and try again.');
+    }
+    if (res.status >= 500 && i < tries) {
+      await wait(400 * i);
+      continue;
+    }
+    break;
   }
   // Access session expired: the edge redirects to the login page (opaque) or the Worker answers 401.
   if (res.status === 401 || res.type === 'opaqueredirect' || res.redirected) {
