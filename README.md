@@ -35,6 +35,10 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   `https://feedback.overyondrdev.com` in `script-src`, `connect-src`, `img-src` and `font-src`, nothing else.
 - **Yondr only.** The Yondr Google sign-in (`auth.overyondrdev.com`, `@overyondr.com` Google accounts only), checked by
   the Worker on every request. See the [overyondrdev.com platform guide](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
+  One exception: **`GET /api/ops/health`**, Yondr Ops' deep health check (`src/lib/ops-health.ts`). It needs no
+  session but the header `X-Ops-Token` equal to the Worker secret `OPS_HEALTH_TOKEN` (constant-time comparison; the same
+  value is `REQUESTS_OPS_HEALTH_TOKEN` on `yondr-ops`), reads one row of `requests` and answers `{ ok, db_ms }`, nothing
+  else. A missing or wrong token, or no secret, is a 401 whoever is signed in. Staging has no token (always 401).
 
 ## Roles
 

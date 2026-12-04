@@ -16,6 +16,7 @@ import { serveStatic } from './lib/static';
 import { signIn, type Me } from './lib/users';
 import { isStaging, stagingRoute, withRibbon } from './lib/staging';
 import { retry } from './lib/resilience';
+import { OPS_HEALTH_PATH, opsHealth } from './lib/ops-health';
 
 type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL, params: string[]) => Promise<Response> | Response;
 const routes: [string, RegExp, Handler][] = [
@@ -81,6 +82,9 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
 
   // Brand files and fonts are public (they're on overyondr.com anyway); everything else needs a Yondr sign-in.
   if (url.pathname.startsWith('/brand/') && ['GET', 'HEAD'].includes(request.method)) return serveStatic(request, url.pathname);
+
+  // Yondr Ops' token-only deep health check (src/lib/ops-health.ts): no session, 401 without the right token.
+  if (url.pathname === OPS_HEALTH_PATH) return opsHealth(request, env);
 
   const who = await identify(request, env);
   // The staging twin's tools (test sign-in, reset, Outbox). A plain 404 in production: see src/lib/staging.ts.

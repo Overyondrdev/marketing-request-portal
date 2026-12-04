@@ -6,6 +6,8 @@ interface Env {
   RESEND_API_KEY?: string;
   /** Optional Slack incoming-webhook URL for the marketing channel. `wrangler secret put SLACK_WEBHOOK_URL`. */
   SLACK_WEBHOOK_URL?: string;
+  /** Optional: lets Yondr Ops call GET /api/ops/health (same value as REQUESTS_OPS_HEALTH_TOKEN there). `wrangler secret put OPS_HEALTH_TOKEN`. */
+  OPS_HEALTH_TOKEN?: string;
   /** Local development only (.dev.vars): sign in as this email without Access. */
   DEV_EMAIL?: string;
   // STAGING and STAGING_TEST_JWK (staging env vars) are in worker-configuration.d.ts.
