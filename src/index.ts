@@ -6,6 +6,7 @@ import { changeComment, postComment } from './api/conversation';
 import { download, removeFile, upload } from './api/files';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
+import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { reminders } from './cron';
 import { identify } from './lib/access';
@@ -56,6 +57,9 @@ const routes: [string, RegExp, Handler][] = [
   ['PUT', /^\/api\/admin\/types\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => saveType(env, me, id, req)],
   ['GET', /^\/api\/admin\/process$/, (env, _c, me) => getProcess(env, me)],
   ['PUT', /^\/api\/admin\/process$/, (env, _c, me, req) => saveProcess(env, me, req)],
+  // Roles from Yondr Ops: admins only, their own session (src/api/ops-roles.ts).
+  ['GET', /^\/api\/ops\/roles$/, (env, ctx, me, req) => opsRoles(env, ctx, me, req)],
+  ['PUT', /^\/api\/ops\/roles$/, (env, ctx, me, req) => opsRoles(env, ctx, me, req)],
 ];
 
 function denied(kind: 'unauthenticated' | 'forbidden_domain', api: boolean, appUrl = 'https://requests.overyondrdev.com'): Response {
@@ -104,7 +108,10 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // which a cross-site form or image can't send (a fetch with it needs a CORS preflight, which we never grant).
   if (!['GET', 'HEAD'].includes(request.method)) {
     const origin = request.headers.get('origin');
-    if (request.headers.get('x-requested-with') !== 'mrp' || (origin && new URL(origin).host !== url.host))
+    // Yondr Ops' role changes (src/api/ops-roles.ts) come from the Ops Worker with the person's own session; that origin
+    // is accepted on this path only. No CORS is ever sent, so a page in a browser can't make this call.
+    const fromOps = origin === OPS_ORIGIN && url.pathname === OPS_ROLES_PATH;
+    if (request.headers.get('x-requested-with') !== 'mrp' || (origin && !fromOps && new URL(origin).host !== url.host))
       return json({ error: 'Request blocked. Reload the page and try again.' }, 403);
   }
 

@@ -58,6 +58,22 @@ can't be chosen as approver, assignee or default owner. Nothing is deleted; what
 leads, who reassign it (approver: _Change_ next to Approver; work: _Reassign_). Only admins can deactivate someone with
 a marketing role; owners can't be deactivated.
 
+**Roles from Yondr Ops.** Owners can also manage these roles in **Ops → People & roles** (owner's decision, 4 Dec
+2026: one place for every portal's roles). Ops never writes this database: it calls the portal's own endpoint over its
+service binding, with the person's own `yondr_session` (nothing else of theirs), `X-Requested-With: mrp` and
+`Origin: https://ops.overyondrdev.com` (`src/api/ops-roles.ts`; the CSRF guard in `src/index.ts` accepts that origin on
+this path only, and no CORS is sent, so only the Ops Worker can make the call):
+
+| Method + path        | What                                                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/ops/roles` | `{ portal: 'requests', roles: [{ id, label, admin }], none_label: 'Requester (no role)', hint, people: [{ email, name, role, locked, granted_by, granted_at }] }`; owners with `locked: 'secret'` |
+| `PUT /api/ops/roles` | `{ email, role }` (`'marketing'`, `'lead'`, `'admin'` or `null` = Requester) → `{ ok, changed, people }`                                                                                          |
+
+Only **admins** here may use it (owners are always admins; leads, marketing and requesters get 403). Owners from
+`OWNER_EMAILS` can't be changed (409), nobody changes their own role (403), the last admin stays (409), and a deactivated
+person is turned back on in People & routing first (409). Approvers, managers and departments stay in People & routing.
+Each change is audited (`person_updated`) with `"via": "ops"` and who made it; the person gets the usual role notice.
+
 **Process settings** (People & routing → _Process_; leads see them, admins change them, every change is audited;
 stored in D1 `settings`, defined in `PROCESS_SETTINGS` in `workflow.js`). The owner decides changes to them. Defaults
 are how the portal has always worked:
