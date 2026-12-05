@@ -21,6 +21,23 @@ overyondr-website-v1) before changing sign-in, deploys or Cloudflare settings.
 4. Push and open a PR into `main` with `.github/pull_request_template.md`. Merging deploys (Workers Builds).
    Never force-push `main`. Never commit `.dev.vars`, `.env*`, `dist/`, `.wrangler/`, `node_modules/` or secrets.
 
+## Auto-fix
+
+`.github/workflows/autofix.yml`, `autofix-guard.yml` and `autofix-report.yml` let Yondr Ops fix objective bugs from the
+feedback tool, and build an owner's **Implement** requests, automatically (rules: overyondr-website-v1
+docs/OPERATIONS.md §6.3; flow, setup and security: `Overyondrdev/yondr-ops` README "Auto-fix"). Only issues labelled
+`autofix` by the ops account (variable `AUTOFIX_ACTORS`) start them, and nothing runs until the `OPS_INGEST_TOKEN`,
+`ANTHROPIC_API_KEY` and `AUTOFIX_PR_TOKEN` secrets reach this repository. The builder runs `npm run check` (types, JS
+syntax, secret scan, staging guard, Prettier, tests, dry-run bundle); it may never change sign-in and the route gate
+(`src/index.ts`, `src/lib/access.ts`, the session copy), the CSRF rule (`src/lib/http.ts`), permissions and roles
+(`public/js/shared/workflow.js`, `src/lib/users.ts`, `src/api/ops-roles.ts`), `src/lib/ops-health.ts`, staging and its
+fictional people, `migrations/`, `scripts/`, `e2e/`, generated types, Wrangler/CI/Prettier/TypeScript/Vitest config,
+dependencies and the tests of those areas (`FORBIDDEN`, checked twice). Its pull requests go live only after an owner's
+**Approve and publish** in Ops, which asks the owner to try the branch on staging first (`npm run deploy:staging`).
+After the merge Ops waits for the Worker's next deployment (Workers Builds, or `npm run deploy`), then watches the site
+and reverts automatically if anything breaks. Keep `FORBIDDEN` identical in `autofix.yml` and `autofix-guard.yml`;
+changes to these workflows go through the owner (CODEOWNERS `.github/`).
+
 ## Rules
 
 - **Permissions live in `public/js/shared/workflow.js` and are enforced in the Worker.** A new action or visibility
