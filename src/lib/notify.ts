@@ -9,6 +9,7 @@
 import { now } from './http';
 import { nameFromEmail } from './users';
 import { captureEmails, isStaging } from './staging';
+import { quietly } from './resilience';
 
 export interface Note {
   kind: string;
@@ -32,18 +33,25 @@ export function requestUrl(env: Env, ref: string) {
 export const RESEND_API = 'https://api.resend.com/emails/batch';
 export const emailEnabled = (env: Env) => env.EMAIL_ENABLED === 'on' && !!env.RESEND_API_KEY;
 
+/** Never throws: notifications follow a change that is already saved, so a failure is logged and the change stands. */
 export async function notify(env: Env, ctx: ExecutionContext | undefined, to: (string | null | undefined)[], n: Note) {
+  await quietly(`notify ${n.kind}`, () => deliver(env, ctx, to, n));
+}
+
+async function deliver(env: Env, ctx: ExecutionContext | undefined, to: (string | null | undefined)[], n: Note) {
   const people = [...new Set(to.filter((e): e is string => !!e && e !== n.actor && e !== 'marketing'))];
   const ts = now();
   if (people.length) {
-    await env.DB.batch(
-      people
-        .slice(0, 100)
-        .map((email) =>
-          env.DB.prepare(
-            'INSERT INTO notifications (email, request_id, kind, actor_email, text, action_needed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          ).bind(email, n.request.id || null, n.kind, n.actor, n.text.slice(0, 500), n.actionNeeded ? 1 : 0, ts),
-        ),
+    await quietly('bell', () =>
+      env.DB.batch(
+        people
+          .slice(0, 100)
+          .map((email) =>
+            env.DB.prepare(
+              'INSERT INTO notifications (email, request_id, kind, actor_email, text, action_needed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            ).bind(email, n.request.id || null, n.kind, n.actor, n.text.slice(0, 500), n.actionNeeded ? 1 : 0, ts),
+          ),
+      ),
     );
   }
   const work: Promise<unknown>[] = [];

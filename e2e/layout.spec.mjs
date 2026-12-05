@@ -1,0 +1,125 @@
+// Layout check on the key pages at phone, tablet and desktop widths (e2e/layout.mjs): no horizontal scroll, no text on
+// a preview inside a card, no clipped headings/labels, nothing important under the feedback tab, nothing sticking out
+// of its card or board column. Owner rule (overyondr-website-v1 handbook 13): previews and text never overlap; pages
+// leave room for the feedback tab (`--tab-room` in public/css/base.css).
+import { expect, test } from '@playwright/test';
+import { BASE, P, pageAs } from './helpers.mjs';
+import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
+
+const WIDTHS = [375, 768, 1280];
+// This portal's cards and board columns, and the staging ribbon (staging only, never on the live portal).
+const OPTS = {
+  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card`,
+  ignore: `${LAYOUT_DEFAULTS.ignore}, [role="note"][aria-label="Staging"]`,
+  // The brief's sticky Back / Continue bar on phones floats over the scrolling form on purpose (solid background).
+  overlays: `${LAYOUT_DEFAULTS.overlays}, .wiz-foot`,
+};
+
+/** Wait until the route has rendered (the spinner is gone) and fonts have loaded. */
+async function settle(page) {
+  await expect(page.locator('main .page-loading')).toHaveCount(0);
+  await page.waitForLoadState('networkidle').catch(() => {});
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** The feedback tab is the live widget; answer its API here so nothing from staging reaches the live feedback tool. */
+async function quietFeedback(page, email) {
+  const cors = {
+    'access-control-allow-origin': BASE,
+    'access-control-allow-credentials': 'true',
+    'access-control-allow-headers': 'content-type, x-yondr-feedback',
+    'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
+    'content-type': 'application/json',
+  };
+  await page.route('https://feedback.overyondrdev.com/api/**', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers: cors })
+      : route.fulfill({
+          status: 200,
+          headers: cors,
+          body: JSON.stringify({ email, name: 'Test person', admin: false, items: [], enabled: false }),
+        }),
+  );
+}
+
+/** Check each path; collect every problem so one run lists them all. */
+async function checkAll(page, pages, width, problems) {
+  for (const [label, path] of pages) {
+    await page.goto(path);
+    await settle(page);
+    try {
+      await expectCleanLayout(page, `${label} (${path}) at ${width}px`, OPTS);
+    } catch (e) {
+      problems.push(e.message.split('\n\n')[0]);
+    }
+  }
+}
+
+for (const width of WIDTHS) {
+  test(`layout is clean at ${width}px`, async ({ browser }) => {
+    const viewport = { width, height: width < 700 ? 800 : 900 };
+    const problems = [];
+
+    // A requester with a draft: the brief wizard, each of its steps.
+    const sam = await pageAs(browser, P.sam);
+    await sam.setViewportSize(viewport);
+    await quietFeedback(sam, P.sam);
+    const made = await sam.context().request.post('/api/requests', {
+      headers: { 'x-requested-with': 'mrp' },
+      data: { type_id: 'presentation', title: `Layout check ${width}` },
+    });
+    expect(made.ok(), 'create a draft').toBe(true);
+    const body = await made.json();
+    const ref = body.ref || body.request?.ref;
+    expect(ref, 'the draft has a reference').toMatch(/^MR-\d+$/);
+    await checkAll(
+      sam,
+      [
+        ['home', '/'],
+        ['new request', '/new'],
+        ['my requests', '/requests'],
+        ['help', '/help'],
+      ],
+      width,
+      problems,
+    );
+    await sam.goto(`/requests/${ref}/edit`);
+    await settle(sam);
+    const steps = await sam.locator('.step-btn').count();
+    for (let i = 0; i < steps; i++) {
+      if (i) await sam.locator('.step-btn').nth(i).dispatchEvent('click'); // the step list is hidden on phones
+      await expect(sam.locator('.step-btn').nth(i)).toHaveAttribute('aria-current', 'step');
+      try {
+        await expectCleanLayout(sam, `brief step ${i + 1} at ${width}px`, OPTS);
+      } catch (e) {
+        problems.push(e.message.split('\n\n')[0]);
+      }
+    }
+    await sam.context().close();
+
+    // The owner sees every page: queue, reports, People & routing, settings.
+    const owner = await pageAs(browser, P.owner);
+    await owner.setViewportSize(viewport);
+    await quietFeedback(owner, P.owner);
+    await checkAll(
+      owner,
+      [
+        ['home', '/'],
+        ['all requests', '/requests?scope=all'],
+        ['approvals', '/approvals'],
+        ['work queue', '/queue'],
+        ['reports', '/reports'],
+        ['people', '/admin/people'],
+        ['request types', '/admin/types'],
+        ['process', '/admin/process'],
+        ['audit', '/admin/audit'],
+        ['settings', '/settings'],
+        ['a request', `/requests/${ref}`],
+      ],
+      width,
+      problems,
+    );
+    await owner.context().close();
+    expect(problems, problems.join('\n')).toEqual([]);
+  });
+}

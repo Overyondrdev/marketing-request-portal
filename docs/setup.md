@@ -51,6 +51,7 @@ Manual deploy instead (needs `CLOUDFLARE_API_TOKEN`): `npm run deploy` (applies 
 npx wrangler secret put OWNER_EMAILS        # comma-separated; these people are always admins
 npx wrangler secret put RESEND_API_KEY      # email (section 4)
 npx wrangler secret put SLACK_WEBHOOK_URL   # optional: Slack incoming webhook for the marketing channel
+npx wrangler secret put OPS_HEALTH_TOKEN    # Yondr Ops' deep check (GET /api/ops/health); same value as REQUESTS_OPS_HEALTH_TOKEN on yondr-ops
 ```
 
 Or in the dashboard: Workers & Pages → `yondr-marketing-requests` → Settings → Variables and Secrets → Add → type

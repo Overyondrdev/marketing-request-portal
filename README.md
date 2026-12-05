@@ -35,6 +35,10 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   `https://feedback.overyondrdev.com` in `script-src`, `connect-src`, `img-src` and `font-src`, nothing else.
 - **Yondr only.** The Yondr Google sign-in (`auth.overyondrdev.com`, `@overyondr.com` Google accounts only), checked by
   the Worker on every request. See the [overyondrdev.com platform guide](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
+  One exception: **`GET /api/ops/health`**, Yondr Ops' deep health check (`src/lib/ops-health.ts`). It needs no
+  session but the header `X-Ops-Token` equal to the Worker secret `OPS_HEALTH_TOKEN` (constant-time comparison; the same
+  value is `REQUESTS_OPS_HEALTH_TOKEN` on `yondr-ops`), reads one row of `requests` and answers `{ ok, db_ms }`, nothing
+  else. A missing or wrong token, or no secret, is a 401 whoever is signed in. Staging has no token (always 401).
 
 ## Roles
 
@@ -53,6 +57,22 @@ they can still sign in and read their own requests, but can't act on any request
 can't be chosen as approver, assignee or default owner. Nothing is deleted; whatever waits on them stays visible to
 leads, who reassign it (approver: _Change_ next to Approver; work: _Reassign_). Only admins can deactivate someone with
 a marketing role; owners can't be deactivated.
+
+**Roles from Yondr Ops.** Owners can also manage these roles in **Ops → People & roles** (owner's decision, 4 Dec
+2026: one place for every portal's roles). Ops never writes this database: it calls the portal's own endpoint over its
+service binding, with the person's own `yondr_session` (nothing else of theirs), `X-Requested-With: mrp` and
+`Origin: https://ops.overyondrdev.com` (`src/api/ops-roles.ts`; the CSRF guard in `src/index.ts` accepts that origin on
+this path only, and no CORS is sent, so only the Ops Worker can make the call):
+
+| Method + path        | What                                                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/ops/roles` | `{ portal: 'requests', roles: [{ id, label, admin }], none_label: 'Requester (no role)', hint, people: [{ email, name, role, locked, granted_by, granted_at }] }`; owners with `locked: 'secret'` |
+| `PUT /api/ops/roles` | `{ email, role }` (`'marketing'`, `'lead'`, `'admin'` or `null` = Requester) → `{ ok, changed, people }`                                                                                          |
+
+Only **admins** here may use it (owners are always admins; leads, marketing and requesters get 403). Owners from
+`OWNER_EMAILS` can't be changed (409), nobody changes their own role (403), the last admin stays (409), and a deactivated
+person is turned back on in People & routing first (409). Approvers, managers and departments stay in People & routing.
+Each change is audited (`person_updated`) with `"via": "ops"` and who made it; the person gets the usual role notice.
 
 **Process settings** (People & routing → _Process_; leads see them, admins change them, every change is audited;
 stored in D1 `settings`, defined in `PROCESS_SETTINGS` in `workflow.js`). The owner decides changes to them. Defaults
@@ -90,6 +110,13 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
+
+**Brief hiccups** (`src/lib/resilience.ts`). A passing D1 or R2 error doesn't show an error page. Every `GET` on
+`/api/*`, the request as it stands after a change, and the sign-in upsert (it is idempotent) are tried up to 3 times.
+If the visit still can't be recorded, the person's existing row is used. The app retries reads twice on a network error
+or a 5xx, and its error pages offer **Try again**. Changes are never retried; they run once and the person sees the
+result. What follows a saved change (the timeline, audit, first-response time, the bell, email, Slack, routing) never
+fails it: a failure is logged and the change stands. Reminders carry on past a failing request (`test/resilience.test.ts`).
 
 ## Develop
 
@@ -135,9 +162,18 @@ Every change goes to staging first: deploy it there, run the end-to-end tests, t
 
 ```sh
 npm run deploy:staging                # migrations to the staging database, the staging Worker, then starts the e2e run
-STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: main journey + permission checks (empties staging first)
+STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journey, permissions, rules, layout (empties staging first)
 STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and fill it with the sample requests
 ```
+
+**Layout check** (`e2e/layout.spec.mjs`, helper `e2e/layout.mjs`, a byte-identical copy of the canonical overyondr-website-v1 `scripts/layout.mjs` (change it there first)): the key pages for a requester and the owner (home,
+new request, every step of the brief, my and all requests, approvals, work queue, reports, People & routing, settings,
+help, a request) at 375, 768 and 1280 px, measured for five problems: horizontal scroll; text on an image or preview
+inside the same card; a heading, label, button or link clipped without an ellipsis; anything to read or press in the
+strip at the right edge where the feedback tab sits; something sticking out of its card or board column. It measures
+boxes, not pixels, so it is deterministic. The rule behind it (overyondr-website-v1 handbook 13): previews and text
+never overlap, and pages leave room for the feedback tab (`--tab-room` in `public/css/base.css`: 52 px, 40 px on
+phones). The helper has no app imports (a copy of the Asset Library's, with the hub's fixes).
 
 **How the test sign-in stays out of production.** A test session is an ordinary Yondr session token in its own
 cookie, `yondr_test_session` (staging host only), signed with a staging-only key pair: the public key is the

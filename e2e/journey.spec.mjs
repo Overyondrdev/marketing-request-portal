@@ -99,6 +99,14 @@ test('emails went to the staging Outbox, not to anyone', async ({ browser }) => 
 });
 
 /** The request's status as the API reports it to this person (the UI wording differs by role). */
+test('a /new/:type?title= link starts a draft with that title', async ({ browser }) => {
+  const page = await pageAs(browser, P.sam);
+  await page.goto('/new/brand_assets?title=Logo%20with%20a%20crest');
+  await expect(page).toHaveURL(/\/requests\/MR-\d+\/edit/);
+  await expect(page.getByLabel(/Give it a short name/)).toHaveValue('Logo with a crest');
+  await page.context().close();
+});
+
 async function statusOf(page) {
   const res = await page.context().request.get(`/api/requests/${ref}`);
   return res.ok() ? (await res.json()).request.status : `HTTP ${res.status()}`;

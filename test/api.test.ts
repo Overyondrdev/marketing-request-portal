@@ -131,6 +131,13 @@ describe('app files', () => {
 });
 
 describe('request lifecycle', () => {
+  it('starts a draft with the title it was given, trimmed to 160 characters', async () => {
+    const a = await call(SAM, 'POST', '/api/requests', { type_id: 'brand_assets', title: '  Logo with a crest  ' });
+    expect(a.request.title).toBe('Logo with a crest');
+    expect(a.request.status).toBe('draft');
+    const b = await call(SAM, 'POST', '/api/requests', { type_id: 'photography', title: 'x'.repeat(300) });
+    expect(b.request.title).toHaveLength(160);
+  });
   it('refuses to submit an incomplete brief, with field-level errors', async () => {
     const { request } = await call(SAM, 'POST', '/api/requests', { type_id: 'trade_show' });
     const r = await call(SAM, 'POST', `/api/requests/${request.ref}/actions/submit`, {});

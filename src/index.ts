@@ -6,6 +6,7 @@ import { changeComment, postComment } from './api/conversation';
 import { download, removeFile, upload } from './api/files';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
+import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { reminders } from './cron';
 import { identify } from './lib/access';
@@ -15,6 +16,8 @@ import { inbox, markRead } from './lib/notify';
 import { serveStatic } from './lib/static';
 import { signIn, type Me } from './lib/users';
 import { isStaging, stagingRoute, withRibbon } from './lib/staging';
+import { retry } from './lib/resilience';
+import { OPS_HEALTH_PATH, opsHealth } from './lib/ops-health';
 
 type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL, params: string[]) => Promise<Response> | Response;
 const routes: [string, RegExp, Handler][] = [
@@ -54,6 +57,9 @@ const routes: [string, RegExp, Handler][] = [
   ['PUT', /^\/api\/admin\/types\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => saveType(env, me, id, req)],
   ['GET', /^\/api\/admin\/process$/, (env, _c, me) => getProcess(env, me)],
   ['PUT', /^\/api\/admin\/process$/, (env, _c, me, req) => saveProcess(env, me, req)],
+  // Roles from Yondr Ops: admins only, their own session (src/api/ops-roles.ts).
+  ['GET', /^\/api\/ops\/roles$/, (env, ctx, me, req) => opsRoles(env, ctx, me, req)],
+  ['PUT', /^\/api\/ops\/roles$/, (env, ctx, me, req) => opsRoles(env, ctx, me, req)],
 ];
 
 function denied(kind: 'unauthenticated' | 'forbidden_domain', api: boolean, appUrl = 'https://requests.overyondrdev.com'): Response {
@@ -81,6 +87,9 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // Brand files and fonts are public (they're on overyondr.com anyway); everything else needs a Yondr sign-in.
   if (url.pathname.startsWith('/brand/') && ['GET', 'HEAD'].includes(request.method)) return serveStatic(request, url.pathname);
 
+  // Yondr Ops' token-only deep health check (src/lib/ops-health.ts): no session, 401 without the right token.
+  if (url.pathname === OPS_HEALTH_PATH) return opsHealth(request, env);
+
   const who = await identify(request, env);
   // The staging twin's tools (test sign-in, reset, Outbox). A plain 404 in production: see src/lib/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
@@ -99,7 +108,10 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // which a cross-site form or image can't send (a fetch with it needs a CORS preflight, which we never grant).
   if (!['GET', 'HEAD'].includes(request.method)) {
     const origin = request.headers.get('origin');
-    if (request.headers.get('x-requested-with') !== 'mrp' || (origin && new URL(origin).host !== url.host))
+    // Yondr Ops' role changes (src/api/ops-roles.ts) come from the Ops Worker with the person's own session; that origin
+    // is accepted on this path only. No CORS is ever sent, so a page in a browser can't make this call.
+    const fromOps = origin === OPS_ORIGIN && url.pathname === OPS_ROLES_PATH;
+    if (request.headers.get('x-requested-with') !== 'mrp' || (origin && !fromOps && new URL(origin).host !== url.host))
       return json({ error: 'Request blocked. Reload the page and try again.' }, 403);
   }
 
@@ -111,6 +123,9 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   for (const [method, re, fn] of routes) {
     if (method !== request.method && !(method === 'GET' && request.method === 'HEAD')) continue;
     const m = url.pathname.match(re);
+    // Reads only read, so a passing D1 or R2 hiccup is tried again (3 tries) instead of showing an error. Changes run
+    // once: the person sees the result (src/lib/resilience.ts).
+    if (m && method === 'GET') return retry(async () => fn(env, ctx, me, request, url, m.slice(1)), { label: `GET ${url.pathname}` });
     if (m) return fn(env, ctx, me, request, url, m.slice(1));
   }
   return json({ error: 'Not found' }, 404);
@@ -131,6 +146,7 @@ export default {
     }
   },
   async scheduled(_event, env, ctx): Promise<void> {
-    await reminders(env, ctx);
+    // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).
+    await reminders(env, ctx).catch((e) => console.error('reminders failed', e));
   },
 } satisfies ExportedHandler<Env>;

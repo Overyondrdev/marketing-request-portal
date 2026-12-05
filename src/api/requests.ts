@@ -28,6 +28,7 @@ import {
   typeSettings,
   type Req,
 } from '../lib/requests';
+import { quietly, retry } from '../lib/resilience';
 import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
@@ -220,10 +221,13 @@ export async function create(env: Env, me: Me, request: Request) {
   const id = row!.id;
   await env.DB.prepare('UPDATE requests SET ref = ? WHERE id = ?').bind(refOf(id), id).run();
   await logEvent(env, { id }, me.email, from ? 'duplicated' : 'created', null, 'draft', from ? { from: from.ref } : {});
-  return get(env, me, refOf(id), 201);
+  return readBack(env, me, refOf(id), 201);
 }
 
 // ------------------------------------------------------------------ read one
+/** The request as it now stands, after a change: a read, so a passing D1 hiccup is retried instead of an error. */
+export const readBack = (env: Env, me: Me, ref: string, status = 200) => retry(() => get(env, me, ref, status), { label: 'read back' });
+
 export async function get(env: Env, me: Me, ref: string, status = 200) {
   const r = await loadVisible(env, me, ref);
   const mk = isMarketing(me);
@@ -329,7 +333,7 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
       .filter((l: any) => /^https?:\/\//i.test(l.url));
     set('links', JSON.stringify(clean));
   }
-  if (!sets.length) return get(env, me, r.ref);
+  if (!sets.length) return readBack(env, me, r.ref);
   // Requesters edit the brief; marketing can also change title, due date, priority and links on open requests.
   if (!editBrief && changed.some((c) => !['title', 'due_date', 'priority', 'links'].includes(c)))
     fail(403, 'You can change the title, due date, priority and links of this request.');
@@ -361,7 +365,7 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
       text: `${me.name || me.email.split('@')[0]} asked you to approve this marketing request.`,
       cta: 'Review and approve',
     });
-  return get(env, me, r.ref);
+  return readBack(env, me, r.ref);
 }
 
 // ------------------------------------------------------------------ delete a draft
@@ -503,7 +507,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (!ownerList.includes(a) && (!target || target.role === 'requester' || !(await isActivePerson(env, a))))
         fail(400, 'Only people on the marketing team can be assigned.');
       if (a !== me.email && !isLead(me)) fail(403, 'Only marketing leads can assign work to someone else. You can take it yourself.');
-      if (a === r.assignee_email) return get(env, me, r.ref);
+      if (a === r.assignee_email) return readBack(env, me, r.ref);
       Object.assign(updates, { assignee_email: a, assigned_at: ts });
       detail.assignee = a;
       if (r.assignee_email) detail.previous = r.assignee_email;
@@ -541,7 +545,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       const est = ymd(b.estimated_date);
       if (!est) fail(400, 'Choose the date you expect to deliver this by.');
       if (est < today()) fail(400, 'The estimate can’t be in the past.');
-      if (action === 'estimate' && est === r.estimated_date) return get(env, me, r.ref);
+      if (action === 'estimate' && est === r.estimated_date) return readBack(env, me, r.ref);
       const reason = str(b.note, 1000);
       Object.assign(updates, {
         estimated_date: est,
@@ -743,8 +747,9 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       .bind(r.id, me.email, `${def.label}: ${note}`, ts)
       .run();
   await touchFirstResponse(env, me, r);
-  for (const f of after) await f();
-  return get(env, me, r.ref);
+  // Notifications and routing follow the saved change: they never fail it (src/lib/resilience.ts).
+  for (const f of after) await quietly(`after ${action}`, f);
+  return readBack(env, me, r.ref);
 }
 
 /** After approval: route to the type's default assignee, or to the queue for leads to triage. */
@@ -832,7 +837,7 @@ export async function watch(env: Env, me: Me, ref: string, request: Request) {
         text: `${me.name || me.email} added you to follow this marketing request.`,
       });
   }
-  return get(env, me, r.ref);
+  return readBack(env, me, r.ref);
 }
 
 export { isWatcher, load };
