@@ -1587,3 +1587,419 @@
     gap: 6px;
   }
 }
+
+/* ================================================================ round 4: full-width brief, profile, groups, people */
+/* The brief takes the full width (no side column, no dead space on the right); "Your work" is a drawer here. */
+.wiz-page {
+  max-width: 1320px;
+}
+.wiz-page .wiz {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fields > [data-field='title'] {
+  margin-bottom: 0;
+}
+@media (max-width: 1099px) {
+  /* Two to a row only where there is room. */
+  .wiz-page .fields > .field.half {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 1100px) {
+  .wiz-page .fields {
+    gap: 26px 28px;
+  }
+  /* "In your own words": the box on the left, what makes a clear answer beside it. */
+  .wiz-page [data-field='objective'] {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    column-gap: 28px;
+    align-items: start;
+  }
+  .wiz-page [data-field='objective'] > * {
+    grid-column: 1;
+  }
+  .wiz-page [data-field='objective'] > .label {
+    grid-column: 1 / -1;
+  }
+  .wiz-page [data-field='objective'] > .hint {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    margin-top: 0;
+  }
+}
+/* Suggestions under the "In your own words" box. */
+.assist-inline {
+  margin-top: 12px;
+  display: grid;
+  gap: 12px;
+}
+.assist-inline .assist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+/* Audiences for the requester's vertical first. */
+.aud-for {
+  margin: 4px 0 8px;
+  font-weight: 600;
+}
+.aud-for + .chips + .aud-for {
+  margin-top: 14px;
+}
+[data-all-aud] {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Profile: the form on Your profile, and the one-time "Confirm your details" card on a new request. */
+.profile-card {
+  padding: 18px 20px;
+  margin-bottom: 26px;
+  border-color: var(--sage);
+  background: var(--paper);
+}
+.pc-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+.pc-head h3 {
+  font: 700 17px/1.3 var(--font-text);
+  margin: 0 0 4px;
+}
+.pc-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--pill);
+  background: var(--lichen);
+  color: var(--forest);
+}
+.pf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 16px 20px;
+  margin-bottom: 16px;
+}
+.pf-grid > [data-pf-region-wrap] {
+  display: contents;
+}
+.pf-grid > [data-pf-region-wrap][hidden] {
+  display: none;
+}
+.pf-row {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+}
+.pf-v {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.src-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 11px/1.2 var(--font-text);
+  color: var(--moss);
+  background: var(--mist);
+  border-radius: var(--pill);
+  padding: 3px 8px;
+}
+.pf-note,
+.pf-missing {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0 0 16px;
+}
+
+/* Approval: who approves, as information (their manager), not a question. */
+.approver-chip.info {
+  margin-top: 6px;
+}
+
+/* Reference files: why each one is here. */
+.file.with-purpose {
+  display: grid;
+  gap: 10px;
+}
+.file-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.file-top .file-txt {
+  flex: 1;
+  min-width: 0;
+}
+.file-purpose {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  gap: 10px 12px;
+  padding-left: 52px;
+}
+.file-purpose .error-text {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.bd-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.rq-file-why {
+  display: block;
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .file-purpose {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 0;
+  }
+}
+
+/* Where a request is: one tag in the requester's words, and an Overdue / quiet flag. */
+.stage-tag,
+.st-chip {
+  white-space: nowrap;
+}
+.stage-tag {
+  display: inline-flex;
+  align-items: center;
+  font: 700 12px/1 var(--font-text);
+  padding: 5px 9px;
+  border-radius: var(--pill);
+  background: var(--mist);
+  color: var(--muted);
+}
+.stage-tag.t-wait {
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+.stage-tag.t-info {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.stage-tag.t-go {
+  background: var(--lichen);
+  color: var(--forest);
+}
+.stage-tag.t-review {
+  background: var(--forest);
+  color: var(--lichen);
+}
+.stage-tag.t-done {
+  background: var(--mist);
+  color: var(--forest);
+}
+.stage-tag.t-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.stage-tag.t-bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.st-chip.st-muted {
+  background: var(--mist);
+  color: var(--muted);
+}
+.stage-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 12px/1.2 var(--font-text);
+  color: var(--wait);
+}
+.stage-flag.bad {
+  color: var(--bad);
+}
+.rcard-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  margin: 6px 0 0;
+}
+
+/* My requests and Following: Drafts · In progress · Delivered. */
+.grp + .grp {
+  margin-top: 28px;
+}
+.grp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-bottom: 10px;
+}
+.grp-head h2 {
+  font: 700 20px/1.2 var(--font-display);
+  margin: 0;
+  outline: none;
+}
+.grp-head .n {
+  font: 600 13px/1 var(--font-text);
+  color: var(--muted);
+  margin-left: 4px;
+}
+.grp-empty {
+  margin: 0;
+  padding: 12px 0;
+}
+.g-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.g-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+.g-row:first-child {
+  border-top: 0;
+}
+.g-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.g-title {
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.g-title:hover {
+  text-decoration: underline;
+}
+.g-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+}
+.g-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px 10px;
+}
+.g-acts {
+  display: flex;
+  gap: 6px;
+}
+.danger-text {
+  color: var(--danger);
+}
+@media (max-width: 760px) {
+  .g-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .g-tags,
+  .g-acts {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+/* A project's people. */
+.pp-rule {
+  margin: -4px 0 12px;
+  max-width: 72ch;
+}
+.pp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--white);
+  min-width: 0;
+}
+.pp-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pp-role {
+  color: var(--muted);
+  background: var(--mist);
+  border-radius: var(--pill);
+  padding: 2px 8px;
+}
+.pp-empty {
+  margin: 12px 0 0;
+}
+.collab-note {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  margin: 0;
+}
+
+/* Round 4 critique fixes. */
+.file-purpose .opt {
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.bd-files li {
+  margin: 0;
+  padding: 0;
+}
+/* "Your work" rows: the title gets the full width; where it stands sits under it. */
+.wk-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'title title due'
+    'chip meta meta';
+  row-gap: 4px;
+}
+.wk-row > .wk-title {
+  grid-area: title;
+}
+.wk-row > .wk-due {
+  grid-area: due;
+}
+.wk-row > .st-chip {
+  grid-area: chip;
+  justify-self: start;
+}
+.wk-row > .wk-next,
+.wk-row > .wk-meta {
+  grid-area: meta;
+}

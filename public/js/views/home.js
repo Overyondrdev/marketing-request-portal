@@ -237,7 +237,9 @@ export default async function home(main, ctx) {
       ${
         drafts.length
           ? html`<section class="home-sec" aria-labelledby="d-h">
-              <div class="sec-head"><h2 id="d-h">Pick up where you left off</h2></div>
+              <div class="sec-head">
+                <h2 id="d-h">Drafts <span class="count-pill">${drafts.length}</span></h2>
+              </div>
               <ul class="drafts2" role="list" data-drafts>
                 ${drafts.slice(0, 6).map(
                   (r) =>
@@ -248,13 +250,12 @@ export default async function home(main, ctx) {
                         ><span class="small muted">${r.type_name} · saved ${ago(r.updated_at)}</span></span
                       >
                       <a class="btn sm primary" href="/requests/${r.ref}/edit" data-link aria-label="Resume ${r.title || r.ref}">Resume</a>
-                      <button type="button" class="icon-btn" data-del-draft="${r.ref}" aria-label="Delete draft ${r.title || r.ref}">
-                        ${icon('trash', 18)}
-                      </button>
                     </li>`,
                 )}
               </ul>
-              ${drafts.length > 6 ? html`<p class="small"><a href="/requests?status=draft" data-link>All ${drafts.length} drafts</a></p>` : ''}
+              <p class="small">
+                <a href="/requests#drafts" data-link>${drafts.length > 6 ? `All ${drafts.length} drafts` : 'Manage drafts'}</a>
+              </p>
             </section>`
           : ''
       }
@@ -291,23 +292,39 @@ export default async function home(main, ctx) {
               <button type="button" class="btn primary" data-focus-need>${icon('plus', 18)}Make your first request</button>
             </section>`
           : html`<section class="home-sec home-mine" aria-labelledby="m-h">
-              <div class="sec-head">
-                <h2 id="m-h">Your requests</h2>
-                <a class="small" href="/requests" data-link>See all</a>
-              </div>
+                <div class="sec-head">
+                  <h2 id="m-h">In progress <span class="count-pill">${openMine.length}</span></h2>
+                  <a class="small" href="/requests" data-link>My requests</a>
+                </div>
+                ${
+                  openMine.length
+                    ? html`<ul class="rcards" role="list">
+                        ${openMine.slice(0, 9).map((r, i) => requestCard(r, { me, names, i }))}
+                      </ul>`
+                    : html`<p class="muted small home-none">Nothing in progress. Submitted requests show up here with where they stand.</p>`
+                }
+              </section>
               ${
-                openMine.length || recentDone.length
-                  ? html`<ul class="rcards" role="list">
-                      ${[...openMine, ...recentDone].slice(0, 9).map((r, i) => requestCard(r, { me, names, i }))}
-                    </ul>`
-                  : html`<p class="muted small home-none">Nothing in progress. Submitted requests show up here with where they stand.</p>`
-              }
-            </section>`
+                recentDone.length
+                  ? html`<section class="home-sec home-mine" aria-labelledby="dl-h">
+                      <div class="sec-head">
+                        <h2 id="dl-h">Delivered</h2>
+                        <a class="small" href="/requests#grp-delivered" data-link>All delivered</a>
+                      </div>
+                      <ul class="rcards" role="list">
+                        ${recentDone.slice(0, 3).map((r, i) => requestCard(r, { me, names, i }))}
+                      </ul>
+                    </section>`
+                  : ''
+              }`
       }
       ${
         d.watching.length
           ? html`<section class="home-sec home-mine" aria-labelledby="f-h">
-              <div class="sec-head"><h2 id="f-h">Following</h2></div>
+              <div class="sec-head">
+                <h2 id="f-h">Following</h2>
+                <a class="small" href="/requests?scope=watching" data-link>All you follow</a>
+              </div>
               <ul class="rcards" role="list">
                 ${d.watching.slice(0, 6).map((r, i) => requestCard(r, { me, names, i, showRequester: true }))}
               </ul>
@@ -340,21 +357,5 @@ export default async function home(main, ctx) {
   );
 
   body.querySelector('[data-focus-need]')?.addEventListener('click', () => input.focus());
-  body.querySelector('[data-drafts]')?.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-del-draft]');
-    if (!b) return;
-    if (!(await confirmDialog('Delete this draft?', 'Its answers and files are deleted. This can’t be undone.', 'Delete draft', 'danger')))
-      return;
-    try {
-      await api.del(`/api/requests/${b.dataset.delDraft}`);
-      const li = b.closest('li');
-      const ul = li.parentElement;
-      li.remove();
-      if (!ul.children.length) ul.closest('section').remove();
-      toast('Draft deleted.');
-    } catch (err) {
-      toast(err.message, { error: true });
-    }
-  });
   if (!matchMedia('(max-width: 640px)').matches) input.focus({ preventScroll: true });
 }

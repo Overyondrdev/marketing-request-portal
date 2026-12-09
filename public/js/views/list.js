@@ -24,6 +24,7 @@ import {
 } from '../lib/ui.js';
 import { STATUSES, nextAction } from '../shared/workflow.js';
 import { CATEGORIES, TYPES, TYPE_BY_ID } from '../shared/catalog.js';
+import { GROUPS, groupOf, stageTagHtml } from '../lib/brief-ui.js';
 
 const DECIDED = ['approved', 'in_progress', 'in_review', 'on_hold', 'needs_info', 'completed', 'cancelled', 'rejected'];
 
@@ -40,9 +41,12 @@ function tabsFor() {
 }
 
 const TITLES = {
-  mine: ['My requests', 'Everything you’ve asked marketing for, including drafts you haven’t sent yet.'],
+  mine: ['My requests', 'Everything you’ve asked marketing for: drafts you haven’t sent yet, work in progress, and what’s been delivered.'],
   approvals: ['Approvals', 'Requests from your team waiting for your go-ahead. Approved work goes straight to marketing.'],
-  watching: ['Following', 'Requests you’ve been added to or chose to follow.'],
+  watching: [
+    'Following',
+    'Other people’s requests you follow, were added to, or that are in a project you belong to. Only the requester accepts or approves them.',
+  ],
   assigned: ['Assigned to me', 'Work the marketing team has given you.'],
   all: ['All requests', 'Every submitted request across Yondr.'],
   involved: ['Search results', 'Requests you’re part of.'],
@@ -138,6 +142,11 @@ export default async function (main, ctx) {
         results.innerHTML = String(emptyFor(scope, q));
         return;
       }
+      if (scope === 'mine' || scope === 'watching') {
+        results.innerHTML = String(groupedHtml(items, d.names));
+        if (location.hash === '#drafts') main.querySelector('#grp-drafts')?.scrollIntoView();
+        return;
+      }
       results.innerHTML = String(
         html`<div class="card req-list">
           ${items.map((r, i) => requestRow(r, { me: store.me, names: d.names, showRequester: scope !== 'mine', i }))}
@@ -148,6 +157,96 @@ export default async function (main, ctx) {
       results.innerHTML = String(empty('We couldn’t load this list', e.message, { art: 'alert' }));
     }
   }
+
+  // My requests and Following: Drafts · In progress · Delivered, each request tagged with where it is.
+  function groupedHtml(items, names) {
+    const groups = GROUPS.filter((g) => scope === 'mine' || g.id !== 'drafts');
+    return html`${groups.map((g) => {
+      const list = items.filter((r) => groupOf(r) === g.id);
+      return html`<section class="grp" id="grp-${g.id}" aria-labelledby="grp-${g.id}-h" data-group="${g.id}">
+        <div class="grp-head">
+          <h2 id="grp-${g.id}-h" tabindex="-1">${g.label} <span class="n">${list.length}</span></h2>
+          <p class="small muted">${g.hint}</p>
+        </div>
+        ${
+          list.length
+            ? html`<ul class="card g-list" role="list">
+                ${list.map((r) => groupRow(r, names))}
+              </ul>`
+            : html`<p class="grp-empty small muted">
+                ${g.id === 'drafts' ? 'No drafts.' : g.id === 'progress' ? 'Nothing in progress.' : 'Nothing delivered yet.'}
+              </p>`
+        }
+      </section>`;
+    })}`;
+  }
+  function groupRow(r, names) {
+    const draft = r.status === 'draft';
+    const why =
+      scope === 'watching'
+        ? r.i_follow
+          ? 'You follow it'
+          : r.project_name
+            ? `In your project ${r.project_name}`
+            : ''
+        : r.project_name
+          ? r.project_name
+          : '';
+    return html`<li class="g-row" data-ref="${r.ref}">
+      <span class="type-ico sm">${icon(TYPE_BY_ID[r.type_id]?.icon || 'doc', 18)}</span>
+      <div class="g-main">
+        <a class="g-title" href="${draft ? `/requests/${r.ref}/edit` : `/requests/${r.ref}`}" data-link>${r.title || 'Untitled request'}</a>
+        <span class="g-meta small muted"
+          ><span class="ref">${r.ref}</span> ·
+          ${r.type_name}${scope === 'watching' ? html` · ${nameOf(r.requester_email, names)}` : ''}${why ? html` · ${icon('board', 12)}${why}` : ''}</span
+        >
+      </div>
+      <div class="g-tags">
+        ${draft ? html`<span class="due">Saved ${ago(r.updated_at)}</span>` : html`${stageTagHtml(store.me, r)}${dueLabel(r.due_date, !['completed', 'cancelled', 'in_review'].includes(r.status))}`}
+      </div>
+      ${
+        draft
+          ? html`<div class="g-acts">
+              <a class="btn sm primary" href="/requests/${r.ref}/edit" data-link aria-label="Resume ${r.title || r.ref}">Resume</a>
+              <button
+                type="button"
+                class="btn sm ghost danger-text"
+                data-del-draft="${r.ref}"
+                aria-label="Delete draft ${r.title || r.ref}"
+              >
+                ${icon('trash', 16)}Delete
+              </button>
+            </div>`
+          : ''
+      }
+    </li>`;
+  }
+  // Deleting a draft is a double opt-in: the button, then a dialog that needs a ticked "I understand".
+  results.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-del-draft]');
+    if (!b) return;
+    const ref = b.dataset.delDraft;
+    const title = b.closest('.g-row')?.querySelector('.g-title')?.textContent || ref;
+    const v = await dialog({
+      title: 'Delete this draft?',
+      text: `“${title}” and everything in it, answers and files, will be deleted for good. It can’t be undone.`,
+      body: html`<label class="checkbox"
+        ><input type="checkbox" name="sure" required /> I understand: delete this draft and its files permanently</label
+      >`,
+      confirm: 'Delete draft',
+      tone: 'danger',
+    });
+    if (!v?.sure) return b.focus();
+    try {
+      await api.del(`/api/requests/${encodeURIComponent(ref)}?confirm=delete`);
+      toast('Draft deleted.');
+      ctx.refreshCounts?.();
+      await load();
+      main.querySelector('#grp-drafts-h')?.focus?.();
+    } catch (err) {
+      toast(err.message, { error: true });
+    }
+  });
 
   async function renderApprovals(items, names) {
     if (!items.length) {

@@ -227,10 +227,15 @@ export function canEditBrief(me, req) {
 }
 
 /** Can this person see the request at all? */
-export function canView(me, req, isWatcher = false) {
+/**
+ * Can this person see the request at all? `isWatcher`: they follow it. `isCollaborator`: it is in a project they
+ * belong to (invited by its owner): collaborators see, follow and comment on submitted requests, but only the
+ * requester accepts or approves the work (no actions come from being a collaborator).
+ */
+export function canView(me, req, isWatcher = false, isCollaborator = false) {
   const rel = relation(me, req);
   if (req.status === 'draft') return rel.requester;
-  return rel.requester || rel.approver || rel.assignee || rel.marketing || isWatcher;
+  return rel.requester || rel.approver || rel.assignee || rel.marketing || isWatcher || (isCollaborator && me.active !== false);
 }
 
 // ------------------------------------------------------------------ what requesters see
@@ -331,23 +336,61 @@ export function quietDays(req, staleDays, todayYmd, businessDaysBetween) {
 }
 
 // ------------------------------------------------------------------ projects
-/** Who sees a project: its owner, and the marketing team (leads and admins included). */
-export function canViewProject(me, project) {
+// A project belongs to its creator (owner) and the people they invite (members). Members see every submitted request
+// in it, add requests to it and comment; they can't act on someone else's request. The marketing team, leads and
+// admins see every project. Everyone else gets a 404.
+/** Who sees a project: its owner, its members, and the marketing team (leads and admins included). */
+export function canViewProject(me, project, isMember = false) {
   if (!project) return false;
-  return project.owner_email === me.email || (me.active !== false && atLeast(me.role, 'marketing'));
+  if (project.owner_email === me.email) return true;
+  return me.active !== false && (isMember || atLeast(me.role, 'marketing'));
 }
 /** Who changes a project (name, date, description, archive): its owner while active, and leads. */
 export function canEditProject(me, project) {
   if (!project || me.active === false) return false;
   return project.owner_email === me.email || atLeast(me.role, 'lead');
 }
+/** Who invites and removes members: the owner and leads. A member may remove themselves (leave). */
+export function canManageMembers(me, project) {
+  return canEditProject(me, project);
+}
 /**
  * Who puts a request in a project (or takes it out): the request's requester, into their own projects, while they
  * can edit the brief; marketing, into any project, while the request is open.
  */
-export function canFileRequest(me, req, project) {
+export function canFileRequest(me, req, project, isMember = false) {
   if (me.active === false) return false;
   const rel = relation(me, req);
   if (rel.marketing) return !!STATUSES[req.status]?.open;
-  return rel.requester && !!STATUSES[req.status]?.open && (!project || project.owner_email === me.email);
+  return rel.requester && !!STATUSES[req.status]?.open && (!project || project.owner_email === me.email || isMember);
 }
+
+/**
+ * Where a request stands, as one short tag for lists (My requests, Following, Your work), and an optional flag.
+ * @returns {{ tag: string, tone: string, flag?: string }}
+ */
+export function stageTag(me, req) {
+  const rel = relation(me, req);
+  const mine =
+    Number(req.my_questions || 0) > 0 || (req.status === 'needs_info' && (req.awaiting_email || req.requester_email) === me.email);
+  const flag = req.overdue ? 'Overdue' : req.quiet_days ? `No update for ${req.quiet_days} days` : undefined;
+  if (mine) return { tag: 'Question for you', tone: 'warn', flag };
+  /** @type {Record<string, [string, string]>} */
+  const by = {
+    draft: ['Draft', 'muted'],
+    pending_approval: ['Awaiting approval', 'wait'],
+    rejected: ['Not approved', 'bad'],
+    needs_info: ['Question for the requester', 'warn'],
+    approved: ['Queued', 'info'],
+    in_progress: ['In progress', 'go'],
+    on_hold: ['On hold', 'muted'],
+    in_review: [rel.requester ? 'Ready for your review' : 'In review', 'review'],
+    completed: ['Delivered', 'done'],
+    cancelled: ['Cancelled', 'muted'],
+  };
+  const [tag, tone] = by[req.status] || [req.status, 'muted'];
+  return { tag, tone, flag };
+}
+/** Which of the three groups a request belongs in: 'drafts' | 'progress' | 'delivered'. */
+export const groupOf = (req) =>
+  req.status === 'draft' ? 'drafts' : ['completed', 'cancelled'].includes(req.status) ? 'delivered' : 'progress';

@@ -5,10 +5,12 @@
 // admins see every project. Inside a project, each request is still shown only to people who may see it (canView).
 
 import { AUDIENCES } from '../../public/js/shared/catalog.js';
-import { canEditProject, canView, canViewProject, nextAction, STATUSES } from '../../public/js/shared/workflow.js';
-import { body, fail, json, now, parse, str, ymd } from '../lib/http';
+import { canEditProject, canManageMembers, canView, canViewProject, nextAction, STATUSES } from '../../public/js/shared/workflow.js';
+import { body, fail, isEmail, json, now, parse, str, ymd } from '../lib/http';
+import { allowedDomain } from '../lib/access';
+import { notify } from '../lib/notify';
 import { isOverdue, processConfig } from '../lib/requests';
-import { isLead, isMarketing, namesFor, type Me } from '../lib/users';
+import { ensureUser, isLead, isMarketing, namesFor, type Me } from '../lib/users';
 import { LIST_COLUMNS, MY_QUESTIONS, summary } from './requests';
 
 export const projectRef = (id: number) => `PJ-${100 + id}`;
@@ -19,10 +21,16 @@ export async function loadProject(env: Env, ref: string): Promise<any> {
   if (!p) fail(404, 'We couldn’t find that project.');
   return p;
 }
+/** Was this person invited to the project? (Its owner isn't a member row; canViewProject covers the owner.) */
+export async function isProjectMember(env: Env, project: any, email: string): Promise<boolean> {
+  if (!project) return false;
+  return !!(await env.DB.prepare('SELECT 1 AS ok FROM project_members WHERE project_id = ? AND email = ?').bind(project.id, email).first());
+}
 const visibleProject = async (env: Env, me: Me, ref: string) => {
   const p = await loadProject(env, ref);
-  if (!canViewProject(me, p)) fail(404, 'We couldn’t find that project.');
-  return p;
+  const member = await isProjectMember(env, p, me.email);
+  if (!canViewProject(me, p, member)) fail(404, 'We couldn’t find that project.');
+  return Object.assign(p, { _member: member });
 };
 
 function projectOut(p: any, me: Me) {
@@ -101,7 +109,7 @@ export async function listProjects(env: Env, me: Me, url: URL) {
   // ?1 is always the viewer (bound first, so numbered parameters line up).
   const where: string[] = ['?1 IS NOT NULL'];
   const args: unknown[] = [me.email];
-  if (!all) where.push('p.owner_email = ?1');
+  if (!all) where.push('(p.owner_email = ?1 OR p.id IN (SELECT project_id FROM project_members WHERE email = ?1))');
   if (all && q.get('owner')) (where.push(`p.owner_email = ?${args.length + 1}`), args.push(q.get('owner')!.toLowerCase()));
   if (all && q.get('department')) (where.push(`p.department = ?${args.length + 1}`), args.push(q.get('department')));
   const search = str(q.get('q'), 80);
@@ -152,7 +160,14 @@ export async function getProject(env: Env, me: Me, ref: string) {
         .all<{ request_id: number }>()
     ).results.map((w) => w.request_id),
   );
-  const requests = results.filter((r) => canView(me, r, watched.has(r.id))).map((r) => summary(r, stale));
+  // Members and the owner see every submitted request in the project (collaborators); drafts stay their requester's.
+  const inside = p.owner_email === me.email || p._member;
+  const requests = results.filter((r) => canView(me, r, watched.has(r.id), inside)).map((r) => summary(r, stale));
+  const { results: members } = await env.DB.prepare(
+    'SELECT email, added_by, created_at FROM project_members WHERE project_id = ? ORDER BY created_at',
+  )
+    .bind(p.id)
+    .all<any>();
   const ids = requests.map((r) => r.id);
   // One timeline across the project's requests: every action, newest first (internal notes are comments, not here).
   const timeline = ids.length
@@ -169,6 +184,7 @@ export async function getProject(env: Env, me: Me, ref: string) {
   const counted = requests.filter((r) => r.status !== 'cancelled' && r.status !== 'draft');
   const names = await namesFor(env, [
     p.owner_email,
+    ...members.map((m: any) => m.email),
     ...requests.flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
     ...timeline.map((e) => e.actor_email),
   ]);
@@ -178,8 +194,49 @@ export async function getProject(env: Env, me: Me, ref: string) {
     progress: { done: counted.filter((r) => r.status === 'completed').length, total: counted.length },
     timeline,
     names,
-    me: { can_edit: canEditProject(me, p), can_add: p.owner_email === me.email && !!me.active && !p.archived_at },
+    members,
+    me: {
+      can_edit: canEditProject(me, p),
+      can_manage: canManageMembers(me, p),
+      member: !!p._member,
+      can_add: (p.owner_email === me.email || !!p._member) && !!me.active && !p.archived_at,
+    },
   });
+}
+
+// ------------------------------------------------------------------ members (collaborators)
+/** POST /api/projects/:ref/members { email }: the owner (or a lead) invites someone; they're told. */
+export async function addMember(env: Env, ctx: ExecutionContext, me: Me, ref: string, request: Request) {
+  const p = await visibleProject(env, me, ref);
+  if (!canManageMembers(me, p)) fail(403, 'Only the project’s owner can invite people.');
+  const email = str((await body(request)).email, 120).toLowerCase();
+  if (!isEmail(email) || !allowedDomain(env, email)) fail(400, 'Invite someone with a Yondr email address.');
+  if (email === p.owner_email) fail(400, 'They already own this project.');
+  await ensureUser(env, email, me.email);
+  const res = await env.DB.prepare('INSERT OR IGNORE INTO project_members (project_id, email, added_by, created_at) VALUES (?, ?, ?, ?)')
+    .bind(p.id, email, me.email, now())
+    .run();
+  if (res.meta.changes)
+    await notify(env, ctx, [email], {
+      kind: 'project_invite',
+      actor: me.email,
+      request: { id: 0, ref: '', title: p.name },
+      link: `/projects/${p.ref}`,
+      text: `${me.name || me.email.split('@')[0]} invited you to the project “${p.name}”. You can see its requests, add your own and comment.`,
+      subject: `You’re invited to the project “${p.name}”`,
+      cta: 'Open the project',
+    });
+  return getProject(env, me, ref);
+}
+
+/** DELETE /api/projects/:ref/members?email=: the owner (or a lead) removes someone; a member may leave. */
+export async function removeMember(env: Env, me: Me, ref: string, url: URL) {
+  const p = await visibleProject(env, me, ref);
+  const email = str(url.searchParams.get('email'), 120).toLowerCase();
+  if (!(canManageMembers(me, p) || email === me.email)) fail(403, 'Only the project’s owner can remove people.');
+  await env.DB.prepare('DELETE FROM project_members WHERE project_id = ? AND email = ?').bind(p.id, email).run();
+  if (email === me.email && !canManageMembers(me, p)) return json({ ok: true, left: true });
+  return getProject(env, me, ref);
 }
 
 // ------------------------------------------------------------------ your work (the right-hand tracker)
@@ -214,12 +271,29 @@ export async function work(env: Env, me: Me) {
   // Projects: the person's own (not archived), plus the projects their rows belong to.
   const pids = [...new Set(rows.map((r) => r.project_id).filter(Boolean))];
   const { results: projects } = await env.DB.prepare(
-    `SELECT * FROM projects WHERE (owner_email = ? AND archived_at IS NULL) ${pids.length ? `OR id IN (${pids.map(() => '?').join(',')})` : ''}
+    `SELECT * FROM projects WHERE ((owner_email = ?1 OR id IN (SELECT project_id FROM project_members WHERE email = ?1)) AND archived_at IS NULL)
+       ${pids.length ? `OR id IN (${pids.map(() => '?').join(',')})` : ''}
      ORDER BY COALESCE(event_date, '9999'), id DESC`,
   )
     .bind(me.email, ...pids)
     .all<any>();
-  const visible = projects.filter((p) => canViewProject(me, p));
+  const memberOf = new Set(
+    (
+      await env.DB.prepare('SELECT project_id FROM project_members WHERE email = ?').bind(me.email).all<{ project_id: number }>()
+    ).results.map((m) => m.project_id),
+  );
+  const visible = projects.filter((p) => canViewProject(me, p, memberOf.has(p.id)));
+  // Other people's submitted requests in projects they collaborate on (owner or member), so the project shows them all.
+  const shared = visible.filter((p) => p.owner_email === me.email || memberOf.has(p.id)).map((p) => p.id);
+  if (shared.length) {
+    const { results: more } = await env.DB.prepare(
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE status <> 'draft' AND requester_email <> ?1
+         AND project_id IN (${shared.map((_, i) => `?${i + 3}`).join(',')}) AND (status NOT IN ('completed','cancelled') OR closed_at > ?2)`,
+    )
+      .bind(me.email, since, ...shared)
+      .all<any>();
+    for (const r of more) if (!rows.some((x) => x.id === r.id)) rows.push(summary(r, stale));
+  }
   const open = (r: any) => STATUSES[r.status as keyof typeof STATUSES]?.open;
   const groups = visible.map((p) => {
     const reqs = rows.filter((r) => r.project_id === p.id);
@@ -230,6 +304,7 @@ export async function work(env: Env, me: Me) {
       .sort();
     return {
       ...projectOut(p, me),
+      member: memberOf.has(p.id),
       requests: reqs,
       waiting: reqs.filter(needs).length,
       next_due: dues[0] || null,

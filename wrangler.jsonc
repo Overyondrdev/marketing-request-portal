@@ -49,6 +49,10 @@
   // Briefs' reference files and deliverables. Private: files are only served through the Worker, after a permission check.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-files" }],
 
+  // The people directory (yondr-auth's KV, handbook 05): read only (src/lib/profile.ts: `get` of `directory:v1`), for
+  // each requester's role, vertical or department, region and manager. Staging has none (fictional TEST_DIRECTORY).
+  "kv_namespaces": [{ "binding": "DIRECTORY", "id": "5339d6576e0f40ca83134966a8d50536" }],
+
   // Workers AI (the same binding yondr-ops and yondr-feedback use): "Describe it in your own words" suggestions
   // (src/api/assist.ts). Optional: without it the brief works the same, with simpler suggestions.
   "ai": { "binding": "AI" },
@@ -83,6 +87,8 @@
         // Never "on" here, and no RESEND_API_KEY: staging writes every email to its Outbox instead.
         "EMAIL_ENABLED": "off",
       },
+      // No people directory on staging: it uses the fictional TEST_DIRECTORY (src/lib/test-people.js).
+      "kv_namespaces": [],
       "d1_databases": [
         {
           "binding": "DB",

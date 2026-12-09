@@ -10,7 +10,7 @@ const BRIEF = {
   objective: 'Help sales win districts in the spring.',
   audience: ['Schools (K-12)'],
   purpose: 'sales',
-  starting_point: 'new',
+  adapt_existing: 'no',
   file_format: 'PowerPoint',
 };
 
@@ -35,12 +35,11 @@ test('only people marked as approvers can be chosen to approve', async ({ browse
   expect((await res.json()).error).toMatch(/isn’t set up to approve/);
   const ok = await sam.context().request.patch(`/api/requests/${ref}`, { headers: H, data: { approver_email: P.riley } });
   expect(ok.status()).toBe(200);
-  // The wizard says so too, before anything is saved.
+  // The brief says who approves as information (nobody is asked "who approves this").
   await sam.goto(`/requests/${ref}/edit`);
   await sam.getByRole('button', { name: /Timing/ }).click();
-  await sam.locator('#f-approver_email').fill(P.kai);
-  await sam.locator('#f-due_date').focus();
-  await expect(sam.locator('#e-approver_email')).toContainText('aren’t set up to approve');
+  await expect(sam.locator('[data-approver-info]')).toContainText('Riley Director');
+  await expect(sam.locator('#f-approver_email')).toHaveCount(0);
   await sam.context().close();
 });
 

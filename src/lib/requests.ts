@@ -75,8 +75,21 @@ export async function isWatcher(env: Env, id: number, email: string) {
 /** Load a request the person may see, or 404 (not 403, so refs can't be probed). */
 export async function loadVisible(env: Env, me: Me, ref: string): Promise<Req> {
   const r = await load(env, ref);
-  if (!canView(me, r, await isWatcher(env, r.id, me.email))) fail(404, 'We couldn’t find that request.');
+  if (!canView(me, r, await isWatcher(env, r.id, me.email), await isCollaborator(env, r, me.email)))
+    fail(404, 'We couldn’t find that request.');
   return r;
+}
+
+/** Is the request in a project this person owns or was invited to (and so may see and comment on it)? */
+export async function isCollaborator(env: Env, r: Pick<Req, 'project_id'>, email: string): Promise<boolean> {
+  if (!r.project_id) return false;
+  const row = await env.DB.prepare(
+    `SELECT 1 AS ok FROM projects p WHERE p.id = ?1 AND (p.owner_email = ?2
+       OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.email = ?2))`,
+  )
+    .bind(r.project_id, email)
+    .first();
+  return !!row;
 }
 
 /** Everyone involved: requester, approver, assignee and watchers. */

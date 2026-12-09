@@ -3,8 +3,8 @@
 // catalog.js; nothing here is type-specific.
 
 import { html, icon, avatar, nameOf, fmtDate, formatDue } from './ui.js';
-import { TRACKER, trackerOf, nextAction, STATUSES } from '../shared/workflow.js';
-import { BASE_FIELDS, FLOW_STEPS, visibleFields, formatAnswer, stepOf, PRIORITIES } from '../shared/catalog.js';
+import { TRACKER, trackerOf, nextAction, STATUSES, stageTag, groupOf } from '../shared/workflow.js';
+import { BASE_FIELDS, FLOW_STEPS, visibleFields, formatAnswer, stepOf, PRIORITIES, FILE_PURPOSES } from '../shared/catalog.js';
 
 /**
  * The tracker: five plain steps and a sentence about now.
@@ -62,12 +62,12 @@ export function requestCard(r, { me, names = {}, i = 0, showRequester = false } 
       ><span>${r.type_name}</span
       >${showRequester ? html`<span>From ${nameOf(r.requester_email, names)}</span>` : ''}${r.project_name ? html`<span class="proj-tag">${icon('board', 13)}${r.project_name}</span>` : ''}
     </p>
+    <p class="rcard-tags">${stageTagHtml(me, r)}</p>
     ${trackerHtml(r, { names, compact: true, me })}
     <p class="rcard-facts small">
       ${who ? html`<span class="fact">${avatar(who, nameOf(who, names), 'xs')}<span>${nameOf(who, names)}</span></span>` : html`<span class="fact muted">${icon('user', 14)}Not assigned yet</span>`}
       ${r.due_date ? html`<span class="fact ${r.overdue && open ? 'late' : ''}">${icon('calendar', 14)}${formatDue(r.due_date, open && r.status !== 'in_review')}</span>` : ''}
       ${r.estimated_date && open && r.status !== 'in_review' ? html`<span class="fact">${icon('clock', 14)}Estimated ${fmtDate(r.estimated_date)}</span>` : ''}
-      ${r.quiet_days ? html`<span class="fact quiet">${icon('clock', 14)}No update for ${r.quiet_days} days</span>` : ''}
       ${r.followup_open ? html`<span class="fact quiet">${icon('bell', 14)}Update asked for</span>` : ''}
     </p>
   </li>`;
@@ -76,6 +76,56 @@ export function requestCard(r, { me, names = {}, i = 0, showRequester = false } 
 // ------------------------------------------------------------------ the readable brief
 
 const has = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length);
+
+const PURPOSE_LABEL = Object.fromEntries(FILE_PURPOSES.map((p) => [p.value, p.label]));
+/** A file's purpose and note, e.g. "Use in the design: the cover photo". */
+export const purposeText = (f) => [PURPOSE_LABEL[f.purpose] || '', f.purpose_note || ''].filter(Boolean).join(': ');
+/** The reference files, each with why it's there. */
+function filesRow(files, errs) {
+  const bad = files.find((f) => errs[`file-${f.id}`]);
+  if (bad)
+    return html`<div class="bd-row bad wide">
+      <dt>Files</dt>
+      <dd>
+        <button type="button" class="link-btn bad-text" data-fix="file-${bad.id}">
+          ${icon('alert', 14)}${bad.name}: ${errs[`file-${bad.id}`]}
+        </button>
+      </dd>
+    </div>`;
+  if (!files.length) return '';
+  return html`<div class="bd-row wide">
+    <dt>Files</dt>
+    <dd>
+      <ul class="bd-files">
+        ${files.map((f) => html`<li><strong>${f.name}</strong>${purposeText(f) ? html`<span class="small muted"> · ${purposeText(f)}</span>` : ''}</li>`)}
+      </ul>
+    </dd>
+  </div>`;
+}
+/** Who asked, and from where (the profile; on a submitted request, as it was when they submitted). */
+function requesterSec(p, names) {
+  const items = [
+    ['Name', p.name],
+    ['Role', p.title],
+    [p.vertical ? 'Vertical' : 'Department', p.vertical || p.department],
+    ...(p.vertical && p.department ? [['Department', p.department]] : []),
+    ['Region', p.region],
+    ['Manager', p.manager ? nameOf(p.manager, names) : ''],
+  ].filter(([, v]) => v);
+  if (!items.length) return '';
+  return html`<section class="bd-sec" data-sec="requester" aria-labelledby="bd-requester">
+    <div class="bd-head"><h3 id="bd-requester">${icon('user', 18)}Requested by</h3></div>
+    <dl class="bd-list">
+      ${items.map(
+        ([k, v]) =>
+          html`<div class="bd-row">
+            <dt>${k}</dt>
+            <dd>${v}</dd>
+          </div>`,
+      )}
+    </dl>
+  </section>`;
+}
 
 /**
  * The brief as a manager and a designer read it: Goal, Audience, Deliverables, Message, References, Timing,
@@ -91,8 +141,10 @@ export function briefDoc(type, b) {
   const errs = b.errors || {};
   const vis = visibleFields(type, brief);
   const val = (f) => (b.answer ? b.answer(f, brief[f.id]) : formatAnswer(f, brief[f.id]));
+  // "Is there a specific number…? Yes" says nothing once the number itself is there.
   const rows = (fields) =>
     fields
+      .filter((f) => !(f.id === 'has_count' && brief.has_count === 'yes' && has(brief.count)))
       .filter((f) => !f.assist && (has(brief[f.id]) || errs[f.id]))
       .map((f) => row(f.label.replace(/\?$/, ''), has(brief[f.id]) ? val(f) : '', f.id, f.type === 'textarea'));
   const row = (label, value, id, wide = false) =>
@@ -134,13 +186,7 @@ export function briefDoc(type, b) {
     ${sec('goal', 'goal', 'Goal', 'target', rows(goal))} ${sec('audience', 'goal', 'Audience', 'users', rows(audience))}
     ${sec('deliverables', 'details', 'Deliverables', 'shapes', rows(byStep('details')), html`<p class="bd-note small">${icon('checkCircle', 14)}<span>You’ll get: ${type.deliverables}</span></p>`)}
     ${sec('message', 'message', 'Key message and must-haves', 'message', rows(byStep('message')))}
-    ${sec(
-      'references',
-      'references',
-      'References',
-      'link',
-      html`${rows(byStep('references'))}${row('Files', (b.files || []).map((f) => f.name).join(', '), 'references')}`,
-    )}
+    ${sec('references', 'references', 'References', 'link', html`${rows(byStep('references'))}${filesRow(b.files || [], errs)}`)}
     ${sec(
       'timing',
       'timing',
@@ -154,8 +200,9 @@ export function briefDoc(type, b) {
       'Approvals and people',
       'checkCircle',
       html`${b.needsApproval ? row('Approver', b.approver ? nameOf(b.approver, names) : '', 'approver_email') : row('Approval', 'Not needed: goes straight to marketing', 'x')}
-      ${row('Team', b.department || '', 'department')}${row('Following', (b.watchers || []).map((w) => nameOf(w.email, names)).join(', '), 'watchers')}`,
+      ${row('Following', (b.watchers || []).map((w) => nameOf(w.email, names)).join(', '), 'watchers')}`,
     )}
+    ${b.requester ? requesterSec(b.requester, names) : ''}
     ${
       own
         ? html`<details class="bd-own">
@@ -168,3 +215,18 @@ export function briefDoc(type, b) {
 }
 
 export { FLOW_STEPS, BASE_FIELDS };
+
+/** The tag for where a request is, in the requester's words, plus an Overdue / quiet flag (workflow.js stageTag). */
+export function stageTagHtml(me, r) {
+  const t = stageTag(me, r);
+  return html`<span class="stage-tag t-${t.tone}">${t.tag}</span
+    >${t.flag ? html`<span class="stage-flag ${r.overdue ? 'bad' : ''}">${icon(r.overdue ? 'alert' : 'clock', 12)}${t.flag}</span>` : ''}`;
+}
+
+/** The three groups people think in: Drafts · In progress · Delivered (Following has no drafts). */
+export const GROUPS = [
+  { id: 'drafts', label: 'Drafts', hint: 'Saved as you typed. Only you can see them.' },
+  { id: 'progress', label: 'In progress', hint: 'Sent, and on its way: approval, the queue, the work and your review.' },
+  { id: 'delivered', label: 'Delivered', hint: 'Finished or closed.' },
+];
+export { groupOf };

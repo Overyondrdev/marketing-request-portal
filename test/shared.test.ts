@@ -7,6 +7,7 @@ import {
   CATEGORIES,
   validateBrief,
   visibleFields,
+  askedFields,
   briefScore,
   addBusinessDays,
   businessDaysBetween,
@@ -47,23 +48,31 @@ describe('catalog', () => {
 
   it('shows conditional questions only when they apply', () => {
     const deck = TYPE_BY_ID.presentation;
-    expect(visibleFields(deck, { starting_point: 'new' }).some((f) => f.id === 'existing_deck')).toBe(false);
-    expect(visibleFields(deck, { starting_point: 'refresh' }).some((f) => f.id === 'existing_deck')).toBe(true);
+    expect(visibleFields(deck, { adapt_existing: 'no' }).some((f) => f.id === 'adapt_link')).toBe(false);
+    expect(visibleFields(deck, { adapt_existing: 'yes' }).some((f) => f.id === 'adapt_link')).toBe(true);
+    expect(visibleFields(deck, { has_count: 'no' }).some((f) => f.id === 'count')).toBe(false);
+    expect(visibleFields(deck, { has_count: 'yes' }).some((f) => f.id === 'count')).toBe(true);
+    // Retired questions (presenter, speaker notes…) are never asked, but an old brief's answer still shows.
+    expect(askedFields(deck, {}).some((f) => f.id === 'presenter')).toBe(false);
+    expect(visibleFields(deck, { presenter: 'Sam' }).some((f) => f.id === 'presenter')).toBe(true);
+    expect(askedFields(deck, { presenter: 'Sam' }).some((f) => f.id === 'presenter')).toBe(false);
+    // The count question uses the type's own words.
+    expect(TYPE_BY_ID.social_media.fields.find((f) => f.id === 'has_count')?.label).toMatch(/posts/);
     const show = TYPE_BY_ID.trade_show;
     expect(visibleFields(show, { kit_items: ['Table throw'] }).some((f) => f.id === 'handout_qty')).toBe(false);
     expect(visibleFields(show, { kit_items: ['Handouts or one-pagers'] }).some((f) => f.id === 'handout_qty')).toBe(true);
   });
 
   it('validates answers', () => {
-    const errs = validateBrief(TYPE_BY_ID.presentation, { starting_point: 'refresh', existing_deck: 'not a link' });
-    expect(Object.keys(errs)).toEqual(expect.arrayContaining(['objective', 'audience', 'purpose', 'existing_deck', 'file_format']));
+    const errs = validateBrief(TYPE_BY_ID.presentation, { adapt_existing: 'yes', adapt_link: 'not a link' });
+    expect(Object.keys(errs)).toEqual(expect.arrayContaining(['objective', 'audience', 'purpose', 'adapt_link', 'file_format']));
     expect(fieldError({ id: 'x', label: 'x', type: 'daterange' }, { start: '2026-02-02', end: '2026-01-01' })).toMatch(/before/);
     expect(fieldError({ id: 'x', label: 'x', type: 'multi', options: ['A', 'B'] }, ['A', 'C'])).not.toBe('');
   });
 
   it('drops answers to questions that no longer apply', () => {
-    const b = cleanBrief(TYPE_BY_ID.presentation, { starting_point: 'new', existing_deck: 'https://x.example/d', purpose: 'sales' });
-    expect(b).toEqual({ starting_point: 'new', purpose: 'sales' });
+    const b = cleanBrief(TYPE_BY_ID.presentation, { adapt_existing: 'no', adapt_link: 'https://x.example/d', purpose: 'sales' });
+    expect(b).toEqual({ adapt_existing: 'no', purpose: 'sales' });
   });
 
   it('scores briefs and suggests the most useful missing answers', () => {
@@ -80,11 +89,12 @@ describe('catalog', () => {
         reference_links: ['https://drive.google.com/example'],
         must_include: 'Use the logo lockup and approved statistics only, with sources.',
         purpose: 'sales',
-        starting_point: 'new',
-        slide_count: '6-15',
-        presenter: 'Sam',
-        presentation_date: '2027-01-10',
+        adapt_existing: 'yes',
+        adapt_link: 'https://assets.example/deck',
+        has_count: 'yes',
+        count: 12,
         talk_length: 30,
+        event_name: 'District board meeting',
         file_format: 'Google Slides',
         outline: 'Problem, product, proof, plan, pricing and next steps for the district.',
         due_reason: 'The district board meets that week',

@@ -79,6 +79,8 @@ for (const width of WIDTHS) {
         ['home', '/'],
         ['new request', '/new'],
         ['my requests', '/requests'],
+        ['following', '/requests?scope=watching'],
+        ['your profile', '/profile'],
         ['help', '/help'],
       ],
       width,
@@ -86,6 +88,19 @@ for (const width of WIDTHS) {
     );
     await sam.goto(`/requests/${ref}/edit`);
     await settle(sam);
+    // The brief uses the full width: no empty column on the right, and short answers two to a row on wide screens.
+    if (width >= 1280) {
+      const gap = await sam.evaluate(() => {
+        const f = document.querySelector('.wiz-main').getBoundingClientRect();
+        return document.querySelector('main').getBoundingClientRect().right - f.right;
+      });
+      expect(gap, `space right of the brief at ${width}px`).toBeLessThan(120);
+      const row = await sam.evaluate(() =>
+        ['title', 'project'].map((id) => Math.round(document.querySelector(`[data-field="${id}"]`).getBoundingClientRect().top)),
+      );
+      expect(row[0], 'name and project side by side').toBe(row[1]);
+      await expect(sam.locator('#rail')).toBeHidden();
+    }
     const steps = await sam.locator('.step-btn').count();
     for (let i = 0; i < steps; i++) {
       if (i) await sam.locator('.step-btn').nth(i).dispatchEvent('click'); // the step list is hidden on phones

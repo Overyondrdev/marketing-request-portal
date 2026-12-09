@@ -4,7 +4,7 @@
 
 import { api } from './api.js';
 import { html, icon, fmtDate, nameOf, plural, daysUntil } from './ui.js';
-import { TRACKER, trackerOf, nextAction } from '../shared/workflow.js';
+import { nextAction, stageTag, groupOf } from '../shared/workflow.js';
 
 let cache = null;
 let cachedAt = 0;
@@ -38,25 +38,10 @@ export async function renderWork(el, me, { force = false } = {}) {
   return cache;
 }
 
-/** The short status word for a chip, from the five-step tracker. */
+/** Where it is, in the same words as My requests and Following (workflow.js stageTag). */
 function chip(r, names, me) {
-  const t = trackerOf(r, (e) => nameOf(e, names), me.email);
-  const label =
-    r.status === 'needs_info'
-      ? 'Question'
-      : r.status === 'rejected'
-        ? 'Not approved'
-        : r.status === 'on_hold'
-          ? 'On hold'
-          : r.status === 'cancelled'
-            ? 'Cancelled'
-            : TRACKER[t.index]?.id === 'review'
-              ? 'Review'
-              : TRACKER[t.index]?.label || 'Draft';
-  const tone =
-    t.tone ||
-    (r.status === 'completed' ? 'done' : r.status === 'in_review' ? 'review' : t.index <= 0 ? 'wait' : t.index === 1 ? 'info' : 'go');
-  return html`<span class="st-chip st-${tone}">${label}</span>`;
+  const t = stageTag(me, r);
+  return html`<span class="st-chip st-${t.tone}">${t.tag}</span>`;
 }
 
 function due(r) {
@@ -146,7 +131,7 @@ function workHtml(d, me) {
                   }
                   <p class="wk-proj-links tiny">
                     <a href="/projects/${p.ref}" data-link>Open project</a>
-                    ${p.owner_email === me.email ? html`<a href="/new?project=${p.ref}" data-link>${icon('plus', 12)}Add a request</a>` : ''}
+                    ${p.owner_email === me.email || p.member ? html`<a href="/new?project=${p.ref}" data-link>${icon('plus', 12)}Add a request</a>` : ''}
                   </p>
                 </details>`,
             )
@@ -155,7 +140,16 @@ function workHtml(d, me) {
             </p>`
       }
     </section>
-    ${sec('other', 'Other requests', d.other)}`;
+    ${sec(
+      'progress',
+      'In progress',
+      d.other.filter((r) => groupOf(r) === 'progress'),
+    )}
+    ${sec(
+      'delivered',
+      'Delivered',
+      d.other.filter((r) => groupOf(r) === 'delivered'),
+    )}`;
 }
 
 /** How many things wait on the person (for the "Your work" button's badge). */

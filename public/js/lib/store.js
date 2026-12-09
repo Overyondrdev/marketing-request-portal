@@ -11,6 +11,7 @@ export const store = {
   people: null,
   settings: null,
   usual: {},
+  profile: null,
   // Process settings (PROCESS_SETTINGS in shared/workflow.js), from /api/me.
   process: null,
 };
@@ -21,6 +22,7 @@ export async function loadMe() {
   store.counts = d.counts;
   store.emailEnabled = d.email_enabled;
   store.process = d.process || null;
+  store.profile = d.profile || null; // src/lib/profile.ts: the directory's values, or the person's own
   return d.me;
 }
 export async function loadPeople(force = false) {

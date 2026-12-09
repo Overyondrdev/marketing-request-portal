@@ -19,7 +19,8 @@
 /**
  * @typedef {{ id: string, label: string, type: string, required?: boolean, help?: string, placeholder?: string,
  *   options?: (string|Option)[], showIf?: Cond, min?: number, max?: number, maxLength?: number, weight?: number,
- *   width?: 'half'|'full', example?: string, step?: string, examples?: Examples, assist?: boolean }} Field
+ *   width?: 'half'|'full', example?: string, step?: string, examples?: Examples, assist?: boolean, retired?: boolean,
+ *   audienceByVertical?: boolean }} Field
  */
 /**
  * @typedef {{ id: string, category: string, name: string, summary: string, icon: string, keywords: string[],
@@ -59,8 +60,21 @@ export const AUDIENCES = [
   'Other',
 ];
 export const REGIONS = ['United States', 'United Kingdom & Ireland', 'Europe', 'Rest of world', 'Global'];
+// Why a file is attached to a brief (each upload says which, plus a short note), so the designer knows what to do with it.
+export const FILE_PURPOSES = [
+  { value: 'reference', label: 'Reference or inspiration', hint: 'Something to look at, not to use' },
+  { value: 'use', label: 'Use in the design', hint: 'e.g. a partner logo, a photo, data' },
+  { value: 'requirement', label: 'Brand or partner requirement', hint: 'Guidelines or rules the work must follow' },
+  { value: 'other', label: 'Other', hint: 'Please explain in the note' },
+];
+
+// Yondr's verticals (owner, Dec 2026). A requester works in one of these, or in an operational department.
+export const VERTICALS = ['Education', 'Entertainment', 'Commercial', 'Special Events'];
+// Departments where people cover a region (the profile asks for it only there).
+export const REGION_DEPARTMENTS = ['Sales', 'Account Relations'];
 export const DEPARTMENTS = [
   'Sales',
+  'Account Relations',
   'Partnerships',
   'Customer Success',
   'Operations',
@@ -109,18 +123,21 @@ export const FLOW_STEPS = [
 /** @type {Field[]} */
 export const BASE_FIELDS = [
   {
+    // One box for the request in the person's own words (owner, Dec 2026): what it is, what they need, why, and who
+    // it's for. "Suggest answers" reads it. The id stays `objective` so briefs written before keep their answer.
     id: 'objective',
     step: 'goal',
-    label: 'What is this for, and what should it achieve?',
+    label: 'In your own words: what is this, what do you need, why, and who is it for?',
     type: 'textarea',
     required: true,
-    help: 'The business goal, not the format. What should people think, feel or do after seeing it?',
-    placeholder: 'e.g. Help families understand how the phone-free day works, so they support it at home.',
+    help: 'Write it as you’d explain it to a colleague. A few sentences is plenty: we’ll suggest answers to the other questions from it.',
+    placeholder:
+      'e.g. Parents keep asking how the phone-free day works. I need a printed flyer for back-to-school night that explains the pouch routine and who to contact, so families feel confident supporting it at home.',
     examples: {
-      good: 'Give parents at back-to-school night a simple explanation of the phone-free day, so they know what to expect and who to ask.',
+      good: 'A flyer for parents at back-to-school night that explains the phone-free day and who to contact, so they support it at home.',
       avoid: 'Make a flyer.',
     },
-    maxLength: 2000,
+    maxLength: 4000,
   },
   {
     id: 'audience',
@@ -129,7 +146,8 @@ export const BASE_FIELDS = [
     type: 'multi',
     required: true,
     options: AUDIENCES,
-    help: 'Pick every audience that will see it.',
+    audienceByVertical: true,
+    help: 'Pick every audience that will see it. The ones for your vertical come first.',
   },
   {
     id: 'audience_detail',
@@ -197,6 +215,75 @@ export const stepOf = (f) => f.step || 'details';
 
 // The request types shown as cards on Home (the rest are one click away under "All request types").
 export const FEATURED = ['presentation', 'collateral', 'graphic_design', 'social_media', 'email_campaign', 'event_support', 'video'];
+
+// Audiences by the requester's vertical (their profile): these come first in the audience picker, the rest are one
+// click away ("All audiences"). Configuration, not facts: change it here.
+export const AUDIENCES_BY_VERTICAL = {
+  Education: ['Schools (K-12)', 'Universities', 'Parents & families', 'Camps & youth programs'],
+  Entertainment: ['Music & live events', 'Comedy', 'Productions (film & TV)'],
+  Commercial: ['Workplaces', 'Hospitality', 'Courts & government'],
+  'Special Events': ['Events & weddings', 'Music & live events', 'Comedy'],
+};
+/** The audience picker's options for a vertical: its own audiences first, then the rest (unknown vertical = all). */
+export function audiencesFor(vertical) {
+  const own = AUDIENCES_BY_VERTICAL[vertical] || [];
+  return { own, rest: AUDIENCES.filter((a) => !own.includes(a)) };
+}
+
+/**
+ * "Is there an existing asset we can adapt?" (optional; the designer decides when there isn't one).
+ * @param {string} noun  the asset in this type's words, e.g. "deck"
+ * @returns {Field[]}
+ */
+const adaptFields = (noun) => [
+  {
+    id: 'adapt_existing',
+    label: `Is there an existing ${noun} we can adapt?`,
+    type: 'cards',
+    weight: 1,
+    width: 'half',
+    options: [
+      { value: 'yes', label: 'Yes, start from one', hint: 'Link it below, or upload it' },
+      { value: 'no', label: 'No, or not sure', hint: 'The designer will choose' },
+    ],
+  },
+  {
+    id: 'adapt_link',
+    label: `Link to the ${noun} to adapt`,
+    type: 'url',
+    weight: 1,
+    showIf: { field: 'adapt_existing', equals: 'yes' },
+    help: 'Paste a link, for example from the Asset Library (assets.overyondrdev.com). Or upload it on the Files step as “Use in the design”.',
+  },
+];
+/**
+ * "Is there a specific number of slides?" Yes → how many. The words come from the type (slides, pages, posts…).
+ * @param {string} units  plural, e.g. "slides"
+ * @returns {Field[]}
+ */
+const countFields = (units) => [
+  {
+    id: 'has_count',
+    label: `Is there a specific number of ${units}?`,
+    type: 'cards',
+    weight: 0,
+    width: 'full',
+    options: [
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No, the designer decides' },
+    ],
+  },
+  {
+    id: 'count',
+    label: `How many ${units}?`,
+    type: 'number',
+    min: 1,
+    max: 500,
+    weight: 1,
+    width: 'half',
+    showIf: { field: 'has_count', equals: 'yes' },
+  },
+];
 
 const yesNo = [
   { value: 'yes', label: 'Yes' },
@@ -417,7 +504,7 @@ export const TYPES = [
     requiresApproval: true,
     summary: 'A new deck, or design and story help on an existing one: sales, conference, board, training.',
     keywords: ['deck', 'presentation', 'slides', 'powerpoint', 'ppt', 'keynote', 'google slides', 'pitch', 'webinar slides', 'board deck'],
-    deliverables: 'A branded deck in the format you choose, with speaker notes if asked.',
+    deliverables: 'A branded deck in the format you choose.',
     fields: [
       {
         id: 'purpose',
@@ -433,45 +520,44 @@ export const TYPES = [
           { value: 'internal', label: 'Internal meeting' },
         ],
       },
+      ...adaptFields('deck'),
+      ...countFields('slides'),
+      { id: 'talk_length', label: 'Talk length (minutes)', type: 'number', min: 1, max: 480, weight: 1, width: 'half' },
+      {
+        id: 'event_name',
+        label: 'Event or meeting',
+        type: 'text',
+        weight: 1,
+        width: 'half',
+        showIf: { field: 'purpose', in: ['conference', 'board', 'partner'] },
+      },
+      { id: 'file_format', label: 'Format', type: 'select', required: true, options: ['Google Slides', 'PowerPoint', 'Keynote', 'PDF'] },
+      // Retired (owner, Dec 2026): kept so earlier briefs still show their answers; never asked again.
       {
         id: 'starting_point',
         label: 'Starting point',
         type: 'cards',
-        required: true,
+        retired: true,
         options: [
           { value: 'new', label: 'Build it new' },
           { value: 'refresh', label: 'Redesign an existing deck' },
           { value: 'polish', label: 'Polish a few slides' },
         ],
       },
-      {
-        id: 'existing_deck',
-        label: 'Link to the current deck',
-        type: 'url',
-        required: true,
-        showIf: { field: 'starting_point', in: ['refresh', 'polish'] },
-      },
+      { id: 'existing_deck', label: 'Link to the current deck', type: 'url', retired: true },
       {
         id: 'slide_count',
         label: 'About how many slides?',
         type: 'select',
-        weight: 1,
+        retired: true,
         options: ['1-5', '6-15', '16-30', '30+', 'Not sure'],
       },
-      { id: 'presenter', label: 'Presenter', type: 'text', weight: 2, placeholder: 'Name and role' },
-      {
-        id: 'event_name',
-        label: 'Event or meeting',
-        type: 'text',
-        weight: 1,
-        showIf: { field: 'purpose', in: ['conference', 'board', 'partner'] },
-      },
-      { id: 'presentation_date', label: 'Presentation date', type: 'date', weight: 2 },
-      { id: 'talk_length', label: 'Talk length (minutes)', type: 'number', min: 1, max: 480, weight: 1 },
-      { id: 'file_format', label: 'Format', type: 'select', required: true, options: ['Google Slides', 'PowerPoint', 'Keynote', 'PDF'] },
-      { id: 'speaker_notes', label: 'Need speaker notes written?', type: 'toggle', weight: 0 },
+      { id: 'presenter', label: 'Presenter', type: 'text', retired: true },
+      { id: 'presentation_date', label: 'Presentation date', type: 'date', retired: true },
+      { id: 'speaker_notes', label: 'Need speaker notes written?', type: 'toggle', retired: true },
       {
         id: 'outline',
+        step: 'message',
         label: 'Outline, story or must-have slides',
         type: 'textarea',
         weight: 3,
@@ -549,7 +635,9 @@ export const TYPES = [
           { value: 'none', label: 'No, please write it' },
         ],
       },
-      { id: 'sections', label: 'What should it cover?', type: 'textarea', weight: 3 },
+      ...adaptFields('piece'),
+      ...countFields('pages'),
+      { id: 'sections', step: 'message', label: 'What should it cover?', type: 'textarea', weight: 3 },
     ],
   },
   {
@@ -1054,10 +1142,11 @@ export const TYPES = [
           { value: 'personal', label: 'My or a leader’s profile' },
         ],
       },
-      { id: 'post_count', label: 'How many posts?', type: 'number', min: 1, max: 50, weight: 1 },
+      ...countFields('posts'),
+      { id: 'post_count', label: 'How many posts?', type: 'number', min: 1, max: 50, retired: true },
       { id: 'post_date', label: 'Post date', type: 'date', weight: 2 },
       { id: 'tags', label: 'Accounts to tag, hashtags', type: 'text', weight: 1 },
-      { id: 'content_idea', label: 'What should the posts say or show?', type: 'textarea', weight: 3 },
+      { id: 'content_idea', step: 'message', label: 'What should the posts say or show?', type: 'textarea', weight: 3 },
     ],
   },
 
@@ -1524,10 +1613,15 @@ export function holds(cond, answers) {
   return true;
 }
 
-/** All questions for a type (base + type-specific) that apply to these answers. */
+/**
+ * All questions for a type (base + type-specific) that apply to these answers. A `retired` question is never asked
+ * again, but an earlier brief that answered it still shows the answer.
+ */
 export function visibleFields(type, answers) {
-  return [...BASE_FIELDS, ...type.fields].filter((f) => holds(f.showIf, answers));
+  return [...BASE_FIELDS, ...type.fields].filter((f) => holds(f.showIf, answers) && (!f.retired || !isEmpty(answers?.[f.id])));
 }
+/** The questions to ask now (not retired). */
+export const askedFields = (type, answers) => visibleFields(type, answers).filter((f) => !f.retired && !f.assist);
 
 const optValues = (f) => (f.options || []).map((o) => (typeof o === 'string' ? o : o.value));
 const URL_RE = /^https?:\/\/[^\s.]+\.[^\s]+$/i;
@@ -1579,7 +1673,7 @@ export function validateBrief(type, answers) {
   /** @type {Record<string,string>} */
   const errors = {};
   for (const f of visibleFields(type, answers)) {
-    const e = fieldError(f, answers[f.id]);
+    const e = fieldError(f.retired ? { ...f, required: false } : f, answers[f.id]);
     if (e) errors[f.id] = e;
   }
   return errors;
@@ -1601,6 +1695,7 @@ export function briefScore(type, answers, { refs = 0, title = '', dueDate = '' }
     got = 0;
   const tips = [];
   for (const f of visibleFields(type, answers)) {
+    if (f.retired) continue;
     const w = f.required ? 3 : (f.weight ?? 1);
     if (!w) continue;
     total += w;

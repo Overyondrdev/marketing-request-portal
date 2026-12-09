@@ -3,7 +3,8 @@
 // could run (HTML, SVG, scripts) is always downloaded, never shown inline.
 
 import { STATUSES } from '../../public/js/shared/workflow.js';
-import { fail, now } from '../lib/http';
+import { body, fail, now, str } from '../lib/http';
+import { FILE_PURPOSES } from '../../public/js/shared/catalog.js';
 import { loadVisible, logEvent } from '../lib/requests';
 import { isLead, isMarketing, type Me } from '../lib/users';
 import { readBack } from './requests';
@@ -45,10 +46,13 @@ export async function upload(env: Env, me: Me, ref: string, request: Request, ur
     customMetadata: { name, uploadedBy: me.email, request: r.ref },
   });
   const version = kind === 'deliverable' ? r.revision_count + 1 : 1;
+  // Why it was added (reference, use in the design, a requirement, other) and a short note: the designer needs both.
+  const purpose = FILE_PURPOSES.some((x) => x.value === url.searchParams.get('purpose')) ? url.searchParams.get('purpose') : null;
+  const note = str(url.searchParams.get('note') || '', 300) || null;
   await env.DB.prepare(
-    'INSERT INTO files (id, request_id, kind, name, content_type, size, r2_key, version, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO files (id, request_id, kind, name, content_type, size, r2_key, version, uploaded_by, created_at, purpose, purpose_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   )
-    .bind(id, r.id, kind, name, type, size, key, version, me.email, now())
+    .bind(id, r.id, kind, name, type, size, key, version, me.email, now(), purpose, note)
     .run();
   if (r.status !== 'draft') await logEvent(env, r, me.email, 'file_added', r.status, r.status, { name, kind, version });
   return readBack(env, me, r.ref, 201);
@@ -82,5 +86,31 @@ export async function removeFile(env: Env, me: Me, id: string) {
   await env.DB.prepare('UPDATE files SET deleted_at = ? WHERE id = ?').bind(now(), id).run();
   await env.FILES.delete(f.r2_key);
   if (r.status !== 'draft') await logEvent(env, r, me.email, 'file_removed', r.status, r.status, { name: f.name, kind: f.kind });
+  return readBack(env, me, r.ref);
+}
+
+/** PATCH /api/files/:id { purpose, note }: why a file was added. The person who added it, or a marketing lead. */
+export async function fileDetails(env: Env, me: Me, id: string, request: Request) {
+  const f = await env.DB.prepare('SELECT * FROM files WHERE id = ? AND deleted_at IS NULL').bind(id).first<any>();
+  if (!f) fail(404, 'File not found.');
+  const r = await loadVisible(env, me, String(f.request_id));
+  if (f.uploaded_by !== me.email && !isLead(me))
+    fail(403, 'Only the person who added a file (or a marketing lead) can change why it’s here.');
+  const b = await body(request);
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if ('purpose' in b) {
+    if (b.purpose && !FILE_PURPOSES.some((x) => x.value === b.purpose)) fail(400, 'Choose why you’re adding this file.');
+    sets.push('purpose = ?');
+    args.push(b.purpose || null);
+  }
+  if ('note' in b) {
+    sets.push('purpose_note = ?');
+    args.push(str(b.note, 300) || null);
+  }
+  if (sets.length)
+    await env.DB.prepare(`UPDATE files SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...args, id)
+      .run();
   return readBack(env, me, r.ref);
 }

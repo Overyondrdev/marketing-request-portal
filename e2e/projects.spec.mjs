@@ -80,15 +80,20 @@ test('a project is created inline during a brief, and the brief still takes unde
   await page.waitForURL(/\/edit$/);
   const ref = page.url().match(/MR-\d+/)[0];
   await read();
-  // The right column is there on the brief too.
-  await expect(rail(page).getByRole('heading', { name: 'Your work' })).toBeVisible();
+  // The brief takes the full width: "Your work" is a drawer here (the button), not a column.
+  await expect(rail(page)).toBeHidden();
+  const card = page.locator('[data-profile-card]');
+  if (await card.count()) await click(card.getByRole('button', { name: 'These are right' }));
   // "Part of a project?" → New project… → name and date inline → Create project.
   await page.locator('#f-project').selectOption('__new');
   typing.clicks++;
   await type(page.locator('#f-pname'), 'Back-to-school 2027');
   await click(page.getByRole('button', { name: 'Create project' }));
   await expect(page.locator('#f-project option:checked')).toHaveText('Back-to-school 2027');
-  await expect(rail(page).locator('.wk-proj', { hasText: 'Back-to-school 2027' })).toBeVisible();
+  await page.getByRole('button', { name: /^Your work/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Your work' }).locator('.wk-proj', { hasText: 'Back-to-school 2027' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  typing.clicks += 2;
   await type(
     page.locator('#f-objective'),
     'Parents at back-to-school night ask how the phone-free day works. Give them a simple flyer that explains the pouch routine and who to contact, so they feel confident supporting it at home.',
@@ -100,9 +105,10 @@ test('a project is created inline during a brief, and the brief still takes unde
   await click(page.locator('label.chip', { hasText: 'Printed' }));
   await type(page.locator('#f-print_qty'), '300');
   await click(page.locator('label.choice', { hasText: 'No, please write it' }));
-  await type(page.locator('#f-sections'), 'How the pouch works, what a normal day looks like, what to do in an emergency, who to contact.');
   await click(cont(page));
   await read();
+  // The outline is on the Message step now.
+  await type(page.locator('#f-sections'), 'How the pouch works, what a normal day looks like, what to do in an emergency, who to contact.');
   await type(page.locator('#f-key_message'), 'A phone-free day is simple, and here is how it works for your child.');
   await type(page.locator('#f-must_include'), 'School logo next to the Yondr logo. Contact line for the front office. No prices.');
   await click(cont(page));
@@ -278,15 +284,15 @@ test('My requests: stage chips, the project filter and search; moving a request 
   await settle(page);
   await page.getByRole('button', { name: 'In progress', exact: true }).click();
   await expect(page.getByRole('button', { name: 'In progress', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.req-row', { hasText: 'Quiet one-liner' })).toBeVisible();
+  await expect(page.locator('.g-row', { hasText: 'Quiet one-liner' })).toBeVisible();
   await page.locator('#f-project').selectOption({ label: 'Back-to-school 2027' });
-  await expect(page.locator('.req-row', { hasText: 'Quiet one-liner' })).toHaveCount(0);
-  await expect(page.locator('.req-row', { hasText: 'Flyer for back to school night' })).toBeVisible();
+  await expect(page.locator('.g-row', { hasText: 'Quiet one-liner' })).toHaveCount(0);
+  await expect(page.locator('.g-row', { hasText: 'Flyer for back to school night' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear' }).click();
   await page.locator('#f-q').fill('Quiet');
-  await expect(page.locator('.req-row')).toHaveCount(1);
+  await expect(page.locator('.g-row')).toHaveCount(1);
   // Into the project from the request page.
-  await page.locator('.req-row', { hasText: 'Quiet one-liner' }).click();
+  await page.locator('.g-row', { hasText: 'Quiet one-liner' }).getByRole('link', { name: 'Quiet one-liner' }).click();
   await page.getByRole('button', { name: 'Add to a project' }).click();
   await page.getByRole('dialog').locator('#dlg-project').selectOption({ label: 'Back-to-school 2027' });
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();

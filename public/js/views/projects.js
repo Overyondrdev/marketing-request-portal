@@ -19,11 +19,19 @@ import {
   person,
   spinner,
   debounce,
+  avatar,
+  confirmDialog,
   PRIORITY_LABEL,
 } from '../lib/ui.js';
 import { requestCard } from '../lib/brief-ui.js';
 import { projectCard } from './home.js';
 import { AUDIENCES, DEPARTMENTS } from '../shared/catalog.js';
+
+// What a project is, and who sees it (owner, Dec 2026): on the Projects page, its empty state and the invite dialog.
+export const PROJECTS_EXPLAINED =
+  'Projects keep related requests together. Invite colleagues to add requests and follow progress. Only people you invite, and the Marketing team, can see it.';
+const COLLAB_RULE =
+  'People you invite see every request in the project, add their own and comment. Only the person who made a request accepts its work or answers for it.';
 
 export default async function projects(main, ctx) {
   if (ctx.params.ref) return projectPage(main, ctx, ctx.params.ref.toUpperCase());
@@ -112,7 +120,7 @@ async function projectList(main, ctx) {
         <div>
           <p class="eyebrow">Projects</p>
           <h1>${q.scope === 'all' ? 'All projects' : 'Your projects'}</h1>
-          <p class="lede">Related requests together, like everything for one event, with where each one stands.</p>
+          <p class="lede">${PROJECTS_EXPLAINED}</p>
         </div>
         <button type="button" class="btn lime" data-new-project>${icon('plus')}New project</button>
       </div>
@@ -187,7 +195,7 @@ async function projectList(main, ctx) {
         results.innerHTML = String(
           q.q || q.owner || q.department || q.status !== 'open'
             ? empty('No projects match', 'Try a different search or filter.', { art: 'search' })
-            : empty('No projects yet', 'Group related requests, like everything for one event, into a project.', {
+            : empty('No projects yet', `${PROJECTS_EXPLAINED} Start one for an event, a launch or a campaign.`, {
                 art: 'board',
                 action: html`<button type="button" class="btn primary" data-new-project>${icon('plus')}Start a project</button>`,
               }),
@@ -287,6 +295,102 @@ async function projectPage(main, ctx, ref) {
     return;
   }
   const me = store.me;
+  // Who's in it: the owner and the people they invited (collaborators).
+  function peopleHtml() {
+    const p = d.project;
+    const members = d.members || [];
+    return html`<section class="home-sec proj-people" aria-labelledby="pp-h">
+      <div class="sec-head">
+        <h2 id="pp-h" tabindex="-1">People <span class="count-pill">${members.length + 1}</span></h2>
+        ${d.me.can_manage ? html`<button type="button" class="btn sm" data-invite>${icon('plus', 16)}Invite people</button>` : ''}
+      </div>
+      <p class="small muted pp-rule">${COLLAB_RULE} Only the people here, and the Marketing team, can see this project.</p>
+      <ul class="pp-list" role="list">
+        <li class="pp">
+          ${avatar(p.owner_email, nameOf(p.owner_email, d.names), 'sm')}
+          <span class="pp-name">${nameOf(p.owner_email, d.names)}${p.owner_email === me.email ? ' (you)' : ''}</span>
+          <span class="pp-role tiny">Owner</span>
+        </li>
+        ${members.map(
+          (m) =>
+            html`<li class="pp">
+              ${avatar(m.email, nameOf(m.email, d.names), 'sm')}
+              <span class="pp-name">${nameOf(m.email, d.names)}${m.email === me.email ? ' (you)' : ''}</span>
+              <span class="pp-role tiny">Collaborator</span>
+              ${
+                d.me.can_manage
+                  ? html`<button
+                      type="button"
+                      class="btn sm ghost"
+                      data-remove-member="${m.email}"
+                      aria-label="Remove ${nameOf(m.email, d.names)} from the project"
+                    >
+                      Remove
+                    </button>`
+                  : m.email === me.email
+                    ? html`<button type="button" class="btn sm ghost" data-remove-member="${m.email}">Leave project</button>`
+                    : ''
+              }
+            </li>`,
+        )}
+      </ul>
+      ${
+        !members.length && d.me.can_manage
+          ? html`<p class="small pp-empty">
+              Working on this with others? <button type="button" class="link-btn" data-invite>Invite them</button> to add their requests
+              here.
+            </p>`
+          : ''
+      }
+    </section>`;
+  }
+  async function invite() {
+    const v = await dialog({
+      title: 'Invite people to this project',
+      text: PROJECTS_EXPLAINED,
+      body: html`<div class="field">
+          <label class="label" for="inv-email">Who? <span class="small muted">Type a name and pick them</span></label>
+          <input class="input" id="inv-email" name="email" type="email" data-people autocomplete="off" required placeholder="Type a name" />
+        </div>
+        <p class="small muted">${COLLAB_RULE} They’re told by email and in the portal.</p>`,
+      confirm: 'Invite',
+    });
+    if (!v?.email) return;
+    try {
+      d = await api.post(`/api/projects/${ref}/members`, { email: v.email.trim().toLowerCase() });
+      draw();
+      toast(`${nameOf(v.email.trim().toLowerCase(), d.names)} can now see and add to this project.`);
+      main.querySelector('[data-invite]')?.focus();
+    } catch (e) {
+      toast(e.message, { error: true });
+    }
+  }
+  async function removeMember(email) {
+    const self = email === me.email;
+    const ok = await confirmDialog(
+      self ? 'Leave this project?' : `Remove ${nameOf(email, d.names)}?`,
+      self
+        ? 'You’ll no longer see the other requests in it. Your own requests stay yours.'
+        : 'They’ll no longer see the other requests in it. Their own requests stay theirs and stay in the project.',
+      self ? 'Leave' : 'Remove',
+      'danger',
+    );
+    if (!ok) return;
+    try {
+      const res = await api.del(`/api/projects/${ref}/members?email=${encodeURIComponent(email)}`);
+      if (res.left) {
+        toast('You left the project.');
+        ctx.refreshCounts?.();
+        return ctx.navigate('/projects');
+      }
+      d = res;
+      draw();
+      toast('Removed.');
+      main.querySelector('#pp-h')?.focus?.();
+    } catch (e) {
+      toast(e.message, { error: true });
+    }
+  }
   const draw = () => {
     const p = d.project;
     setTitle(p.name);
@@ -325,6 +429,7 @@ async function projectPage(main, ctx, ref) {
             <span style="--w:${Math.max(pct, 2)}%"></span>
           </div>
         </section>
+        ${peopleHtml()}
         <section class="home-sec" aria-labelledby="pr-h">
           <div class="sec-head"><h2 id="pr-h">Requests</h2></div>
           ${
@@ -362,6 +467,11 @@ async function projectPage(main, ctx, ref) {
     );
   };
   draw();
+  main.addEventListener('click', (e) => {
+    if (e.target.closest('[data-invite]')) return invite();
+    const rm = e.target.closest('[data-remove-member]');
+    if (rm) return removeMember(rm.dataset.removeMember);
+  });
   main.addEventListener('click', async (e) => {
     if (!e.target.closest('[data-edit-project]')) return;
     const p = await projectDialog(d.project);

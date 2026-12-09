@@ -18,7 +18,7 @@ test('requester briefs and submits a copywriting request', async ({ browser }) =
 
   // Goal.
   await page.getByLabel(/Give it a short name/).fill(TITLE);
-  await page.getByLabel(/What is this for, and what should it achieve/).fill('Re-engage districts that asked for pricing last spring.');
+  await page.getByLabel(/In your own words/).fill('Re-engage districts that asked for pricing last spring.');
   await page.locator('label.chip', { hasText: 'Schools (K-12)' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
@@ -27,10 +27,10 @@ test('requester briefs and submits a copywriting request', async ({ browser }) =
   await page.locator('label.choice', { hasText: 'Write it new' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
-  // Message (optional), then timing and approval (the approver defaults to the requester's manager).
+  // Message (optional), then timing; the requester's manager approves (shown, not asked).
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('#f-due_date').fill(day(30));
-  await expect(page.locator('#f-approver_email')).toHaveValue(P.morgan);
+  await expect(page.locator('[data-approver-info]')).toContainText('Morgan Manager');
   await page.getByRole('button', { name: 'Continue' }).click();
 
   // References (none), then the summary and submit.

@@ -1,9 +1,8 @@
-// Settings: your profile (name, title, department, manager = default approver) and email notifications.
+// Settings: email notifications, and the way to Your profile (views/profile.js).
 
 import { api } from '../lib/api.js';
 import { store } from '../lib/store.js';
 import { html, icon, setTitle, toast } from '../lib/ui.js';
-import { DEPARTMENTS } from '../shared/catalog.js';
 import { ROLE_LABELS } from '../shared/workflow.js';
 
 export default async function settings(main) {
@@ -24,40 +23,11 @@ export default async function settings(main) {
       <form class="stack" style="gap:20px" data-form novalidate>
         <section class="card pad" aria-labelledby="p-h">
           <h2 id="p-h" class="h3">Profile</h2>
-          <p class="small muted" style="margin:4px 0 18px">Shown on your requests, so marketing knows who you are and where you sit.</p>
-          <div class="settings-grid">
-            <div class="field">
-              <label class="label" for="s-name">Name</label
-              ><input class="input" id="s-name" name="name" value="${me.name || ''}" maxlength="80" autocomplete="name" />
-            </div>
-            <div class="field">
-              <label class="label" for="s-title">Job title</label
-              ><input class="input" id="s-title" name="title" value="${me.title || ''}" maxlength="80" autocomplete="organization-title" />
-            </div>
-            <div class="field">
-              <label class="label" for="s-dept">Department</label>
-              <select class="select" id="s-dept" name="department">
-                <option value="">Choose…</option>
-                ${DEPARTMENTS.map((d) => html`<option ${d === me.department ? 'selected' : ''}>${d}</option>`)}
-              </select>
-            </div>
-            <div class="field">
-              <label class="label" for="s-mgr">Your manager</label>
-              <input
-                class="input"
-                id="s-mgr"
-                name="manager_email"
-                type="email"
-                data-people
-                value="${me.manager_email || ''}"
-                placeholder="Type their name"
-                aria-describedby="s-mgr-h"
-              />
-              <span class="hint" id="s-mgr-h"
-                >Type their name and pick them. They approve your requests by default. You can choose someone else on any request.</span
-              >
-            </div>
-          </div>
+          <p class="small muted" style="margin:4px 0 12px">
+            Your role, vertical or department, region and manager are on <a href="/profile" data-link>Your profile</a>. They’re shown on
+            your requests, and your manager approves them.
+          </p>
+          <a class="btn sm" href="/profile" data-link>${icon('user', 16)}Open your profile</a>
         </section>
         <section class="card pad" aria-labelledby="n-h">
           <h2 id="n-h" class="h3">Notifications</h2>
@@ -85,15 +55,8 @@ export default async function settings(main) {
     const btn = form.querySelector('[type=submit]');
     btn.disabled = true;
     try {
-      const d = await api.patch('/api/me', {
-        name: form.name.value,
-        title: form.title.value,
-        department: form.department.value,
-        manager_email: form.manager_email.value || null,
-        email_updates: form.email_updates.checked,
-      });
+      const d = await api.patch('/api/me', { email_updates: form.email_updates.checked });
       Object.assign(store.me, d.me);
-      document.querySelector('[data-me-name]').textContent = d.me.name;
       toast('Settings saved.');
     } catch (err) {
       toast(err.message, { error: true });

@@ -29,7 +29,7 @@ import {
   estimateLabel,
 } from '../lib/ui.js';
 import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
-import { trackerHtml, briefDoc } from '../lib/brief-ui.js';
+import { trackerHtml, briefDoc, purposeText } from '../lib/brief-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
@@ -677,11 +677,22 @@ ${replies[q.id] || ''}</textarea>
           priority: r.priority,
           approver: r.approver_email,
           needsApproval: !!r.approver_email,
-          department: r.department,
           watchers: d.watchers,
           files: d.files.filter((f) => f.kind === 'reference'),
           names: names(),
           answer: answerHtml,
+          // Who asked and from where, as it was when they submitted (migration 0006; older requests: department only).
+          requester:
+            r.status === 'draft'
+              ? null
+              : {
+                  name: r.requester_name || nm(r.requester_email),
+                  title: r.requester_title || '',
+                  vertical: r.requester_vertical || '',
+                  department: r.requester_department || r.department || '',
+                  region: r.requester_region || '',
+                  manager: r.requester_manager || '',
+                },
         })}
       </div>
     </section>`;
@@ -697,7 +708,8 @@ ${replies[q.id] || ''}</textarea>
       ${isImg ? html`<a class="rq-thumb" href="/api/files/${f.id}?inline=1" target="_blank" rel="noopener"><img src="/api/files/${f.id}?inline=1" alt="" loading="lazy" /></a>` : html`<span class="rq-thumb icon">${icon(isPdf ? 'doc' : 'file', 22)}</span>`}
       <span class="rq-file-meta"
         ><span class="rq-file-name">${f.name}</span
-        ><span class="tiny muted">${bytes(f.size)} · ${nm(f.uploaded_by)} · ${ago(f.created_at)}</span></span
+        ><span class="tiny muted">${bytes(f.size)} · ${nm(f.uploaded_by)} · ${ago(f.created_at)}</span
+        >${purposeText(f) ? html`<span class="small rq-file-why">${purposeText(f)}</span>` : ''}</span
       >
       <span class="rq-file-acts">
         ${isImg || isPdf ? html`<a class="icon-btn" href="/api/files/${f.id}?inline=1" target="_blank" rel="noopener" aria-label="Open ${f.name}" title="Open">${icon('eye', 18)}</a>` : ''}
@@ -1284,6 +1296,15 @@ ${composer.text}</textarea>
       </div>
       <div class="card-body stack">
         <p class="tiny muted">The requester, approver and creator get every update. Add others who should too.</p>
+        ${
+          r.project_name && !rel.requester && !rel.approver && !rel.assignee && !isMarketing()
+            ? html`<p class="small collab-note" data-collab-note>
+                ${icon('board', 14)}You can see this because you’re in the project
+                <a href="/projects/${r.project_ref}" data-link>${r.project_name}</a>. You can comment; only ${nm(r.requester_email)} accepts
+                the work or answers for it.
+              </p>`
+            : ''
+        }
         ${
           w.length
             ? html`<ul class="rq-watchers">

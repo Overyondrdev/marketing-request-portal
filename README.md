@@ -15,23 +15,47 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   its own questions; answers reveal follow-up questions only when they apply. The brief is six focused steps (Goal,
   Details, Message, Timing, References, Summary; `FLOW_STEPS`), with a progress bar and "About n min left" estimated
   from the questions still shown (`estimateSeconds()`). Good and vague example answers sit under key questions
-  (`examples`). Quick dates (in 1 week / 2 weeks / a month, plus the usual time when there is data), "why that date",
-  the approver prefilled from your manager. _What would make this brief great_ lists 1–3 nudges that jump to the
-  question. Drafts save as you type. The summary is the brief as a manager and designer read it (goal, audience,
+  (`examples`). Step 1 asks, in order: the request's name, one **In your own words** box (what it is, what you need,
+  why, and who it's for; field id `objective`, so older briefs keep their answer) and the audiences, with the
+  requester's vertical's audiences first and the rest behind _Show all audiences_ (`AUDIENCES_BY_VERTICAL`,
+  `audiencesFor()`; an unknown vertical shows them all). Optional questions like _Is there an existing deck we can
+  adapt?_ (yes → a link, e.g. from the Asset Library, or upload it; no → the designer decides) and _Is there a specific
+  number of slides/pages/posts?_ (yes → a number) come from `adaptFields()`/`countFields()` with each type's own words.
+  Questions the owner removed (presenter, speaker notes, presentation date, "Team", "Who approves this") are `retired`:
+  never asked again, but an old brief's answer still shows. Quick dates for _When do you need this by?_ (in 1 week /
+  2 weeks / a month, plus the usual time when there is data) and "why that date". Nobody is asked who approves: the
+  requester's direct manager does (their profile), shown as information; only when we don't know the manager yet does
+  the brief ask who it is (and keeps it on their profile). _What would make this brief great_ lists 1–3 nudges that
+  jump to the question. Each uploaded file says why it's there (_Reference or inspiration_, _Use in the design_,
+  _Brand or partner requirement_, _Other_ with a note; `FILE_PURPOSES`, `PATCH /api/files/:id`), shown on the summary
+  and the request page. Drafts save as you type, files and their purposes included; a draft is deleted only from
+  **My requests → Drafts**, after a dialog that needs _I understand_ ticked (`DELETE /api/requests/:ref?confirm=delete`;
+  the API refuses it otherwise), never from inside the brief or Home. On wide screens the brief uses the full width:
+  short answers sit two to a row, the _In your own words_ examples beside the box, and _Your work_ is a drawer (the
+  **Your work** button) instead of a column. The summary is the brief as a manager and designer read it (goal, audience,
   deliverables, key message and must-haves, references, deadline and why, approvals), and each section is edited in
   place. After submitting: what happens next, who acts, and a link to track it (`/requests/:ref/submitted`).
   Keyboard: Enter continues from a text field, Ctrl/Cmd+Enter from anywhere, Alt+← goes back, Esc closes panels.
-- **Describe it in your own words** (optional, first step). The person writes a paragraph and gets suggested answers to
-  Use, Edit or Skip (or Use all). `src/api/assist.ts`: Workers AI (binding `AI`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
+- **Requester profile** (`src/lib/profile.ts`, `/profile`, migration `0006_profiles_members_files.sql`): name, email,
+  role or title, vertical (Education, Entertainment, Commercial, Special Events) or operational department, region
+  (only in Sales and Account Relations) and direct manager. The company people directory (yondr-auth's read-only KV
+  `DIRECTORY`, handbook 05) wins wherever it has a value and is shown read-only, marked _From the company directory_;
+  the person fills in the rest on **Your profile** (menu), and confirms their details once, on their first request
+  (_Confirm your details_; `users.profile_confirmed_at`). Nothing is guessed. At submit each request keeps a snapshot
+  (`requester_name`, `_title`, `_vertical`, `_department`, `_region`, `_manager`), shown as _Requested by_ on the brief.
+  Staging uses the fictional `TEST_DIRECTORY` (`src/lib/test-people.js`), never the real directory.
+- **Suggest answers from this** (under the _In your own words_ box). The person gets suggested answers to the other
+  questions to Use, Edit or Skip (or Use all). `src/api/assist.ts`: Workers AI (binding `AI`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
   the same as yondr-ops and yondr-feedback) restructures only what they wrote; the Worker then drops any answer that
   isn't a valid option or isn't grounded in the text (most of its words must come from the paragraph; numbers and links
   must appear in it; no dates). Without AI (no binding, an error, the per-person limit of 20 per 10 minutes) a local
-  pass suggests the goal, the options and audiences the text names, and its links. The paragraph is kept with the brief
-  (`own_words`) for the designer. `GET /api/assist` says whether AI is on; `POST /api/assist/brief` `{ type_id, text }`.
-- **"Your work"** (`public/js/lib/work.js`, `GET /api/work`): a persistent right-hand column on Home, the brief, request
-  pages and projects (at 1200 px and wider), and a **Your work** button with a sheet below that (bottom sheet on phones).
+  pass suggests the options and audiences the text names, and its links. The box itself is never suggested back.
+  Briefs from before December 2026 may still carry the old separate paragraph (`own_words`), shown to the designer. `GET /api/assist` says whether AI is on; `POST /api/assist/brief` `{ type_id, text }`.
+- **"Your work"** (`public/js/lib/work.js`, `GET /api/work`): a persistent right-hand column on Home, request pages and
+  projects (at 1200 px and wider; a drawer on the brief), and a **Your work** button with a sheet below that (bottom sheet on phones).
   _Waiting on you_ is pinned at the top across everything; then each **project** with its requests (status chip, due
-  date, "No update for n days"), how many wait on you and the next due date; then **Other requests** (no project).
+  date, "No update for n days"), how many wait on you and the next due date; then **In progress** and **Delivered**
+  (no project). Status chips use the same words as My requests (`stageTag()`).
   Marketing also sees _Updates asked for_ and their _Overdue_ work. On wide screens Home leaves your requests to the
   column and shows **Your projects** as cards instead. The brief's strength is one compact line with _See tips_;
   timing and what happens next are on the summary and the confirmation.
@@ -44,8 +68,14 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   audiences and "why that date" prefilled (all editable). Requests can be moved in or out from the request page
   (_Project_ in Details). Who sees what (`workflow.js`, enforced by the Worker): a requester sees their own projects
   and files only their own open requests into them; the marketing team, leads and admins see every project
-  (`/projects?scope=all`, filters by requester, department and status); the owner and leads edit a project. Inside a
-  project each request is still shown only to people who may see it. Collaborators on a project are not built yet.
+  (`/projects?scope=all`, filters by requester, department and status); the owner and leads edit a project.
+  **Collaborative projects** (`project_members`): the owner invites colleagues (_Invite people_, the directory picker;
+  `POST /api/projects/:ref/members`, an in-app and email notice `project_invite`) and removes them; a member may leave
+  (`DELETE …/members?email=`). Members see every submitted request in the project (they are listed under Following),
+  add their own and comment; only each request's requester accepts its work or answers for it, and approval stays
+  with the approver (the UI says so). A project is private to its owner, its members and the marketing team, leads
+  and admins: anyone else gets 404 for the project and its requests (`canViewProject`, `canView`, `canFileRequest` in
+  `workflow.js`, enforced in `src/api/projects.ts` and `src/lib/requests.ts`).
 - **Follow-ups and quiet requests.** On a request that is with the approver or marketing, the requester can **Ask for
   an update** (`follow_up` in `ACTIONS`): a note flagged _Asked for an update_ in the conversation, and an action-needed
   notification (`notify()`) to the approver while it waits for approval, otherwise the assignee, or every lead if
@@ -53,14 +83,17 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   update from anyone but the requester for `stale_days` working days (pending approval, queued or in production) shows
   **No update for n days** on cards, in Your work and on the request page, which offers Ask for an update. The
   reminders cron (weekdays, 14:05 and 19:05 UTC; none on staging) also sends whoever has a quiet request one gentle
-  reminder, at most once a week per request (`kind: 'quiet'`). **My requests** has stage chips (Waiting on you, In
-  progress, Ready for review, Done), a project filter and search. The bell shows the project with each update.
+  reminder, at most once a week per request (`kind: 'quiet'`). **My requests** is grouped **Drafts · In progress ·
+  Delivered** (`groupOf()`), each request tagged with where it is (_Awaiting approval_, _Queued_, _In progress_,
+  _Question for you_, _Ready for your review_, …) plus _Overdue_ or _No update for n days_ (`stageTag()`); **Following**
+  (requests you follow, were added to, or that are in a project you belong to) uses the same groups without Drafts.
+  Both keep the stage chips, a project filter and search. Home uses the same headings. The bell shows the project with each update.
 - **Time to submit** is measured (migration `0004_brief_timing.sql`): when the draft started, the first submission, the
   seconds the brief was on screen and in use (counted by the page while visible and touched in the last minute, sent
   with autosaves, capped) and whether "Describe it" was used. Reports → _Time to submit a brief_: median minutes in
   use, the share under 5 minutes, median clock time, and how many used "Describe it".
-- **Approval.** Requests go to the requester's manager (set once in Settings, changeable per request) by email and
-  in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
+- **Approval.** Requests go to the requester's direct manager (the directory's, or the one on their profile) by email
+  and in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
   it on every save, submission and approval. Approvers approve, decline with a reason, or ask a question first. A lead
   can change the approver of a request that is still waiting (for example when the approver has left).
 - **Routing.** Once approved, the request goes to the type's default creator (set by leads under _People & routing_),
@@ -144,29 +177,30 @@ it). See _Follow-ups and quiet requests_ below.
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.
 
-| Path                                            | What                                                                                                         |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `scripts/build-static.mjs`, `src/lib/static.ts` | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
-| `src/index.ts`                                  | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
-| `src/lib/access.ts`, `src/lib/yondr-session.js` | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
-| `src/api/requests.ts`                           | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
-| `src/api/conversation.ts`                       | Comments, questions (blocking or not), answers, internal notes                                               |
-| `src/api/files.ts`                              | Uploads to and downloads from R2, with permission checks                                                     |
-| `src/api/reports.ts`                            | Report figures and CSV export                                                                                |
-| `src/api/admin.ts`, `src/api/me.ts`             | People, roles, routing per type; profile, directory                                                          |
-| `src/lib/notify.ts`                             | In-app notifications, email (Resend) and Slack                                                               |
-| `src/cron.ts`                                   | Reminders (weekdays, twice a day)                                                                            |
-| `public/js/shared/catalog.js`                   | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
-| `public/js/shared/workflow.js`                  | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
-| `public/js/app.js`, `public/js/views/*`         | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
-| `public/js/lib/brief-ui.js`                     | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
-| `src/api/assist.ts`                             | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
-| `src/api/projects.ts`, `public/js/lib/work.js`  | Projects (list, page, create, edit) and "Your work" (`GET /api/work`)                                        |
-| `public/css/*`                                  | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
-| `migrations/`                                   | D1 schema (`yondr-marketing-requests-db`)                                                                    |
-| `test/`                                         | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
-| `e2e/`                                          | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
-| `src/lib/staging.ts`, `src/lib/test-people.js`  | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
+| Path                                                | What                                                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `scripts/build-static.mjs`, `src/lib/static.ts`     | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
+| `src/index.ts`                                      | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
+| `src/lib/access.ts`, `src/lib/yondr-session.js`     | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
+| `src/api/requests.ts`                               | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
+| `src/api/conversation.ts`                           | Comments, questions (blocking or not), answers, internal notes                                               |
+| `src/api/files.ts`                                  | Uploads to and downloads from R2, with permission checks                                                     |
+| `src/api/reports.ts`                                | Report figures and CSV export                                                                                |
+| `src/api/admin.ts`, `src/api/me.ts`                 | People, roles, routing per type; profile, directory                                                          |
+| `src/lib/notify.ts`                                 | In-app notifications, email (Resend) and Slack                                                               |
+| `src/cron.ts`                                       | Reminders (weekdays, twice a day)                                                                            |
+| `public/js/shared/catalog.js`                       | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
+| `public/js/shared/workflow.js`                      | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
+| `public/js/app.js`, `public/js/views/*`             | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
+| `public/js/lib/brief-ui.js`                         | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
+| `src/api/assist.ts`                                 | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
+| `src/api/projects.ts`, `public/js/lib/work.js`      | Projects (list, page, create, edit, members) and "Your work" (`GET /api/work`)                               |
+| `src/lib/profile.ts`, `public/js/lib/profile-ui.js` | The requester profile (directory first) and its snapshot at submit; the profile form and confirm card        |
+| `public/css/*`                                      | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
+| `migrations/`                                       | D1 schema (`yondr-marketing-requests-db`)                                                                    |
+| `test/`                                             | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
+| `e2e/`                                              | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
+| `src/lib/staging.ts`, `src/lib/test-people.js`      | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
 
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.

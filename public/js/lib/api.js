@@ -59,10 +59,11 @@ export const api = {
  * Upload a file to a request with progress. Returns the request payload (like GET /api/requests/:ref).
  *   upload(ref, file, { kind: 'reference'|'deliverable', onProgress: (0..1) => {} })
  */
-export function upload(ref, file, { kind = 'reference', onProgress } = {}) {
+export function upload(ref, file, { kind = 'reference', onProgress, purpose = '', note = '' } = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('PUT', `/api/requests/${encodeURIComponent(ref)}/files?kind=${kind}&name=${encodeURIComponent(file.name)}`);
+    const extra = (purpose ? `&purpose=${encodeURIComponent(purpose)}` : '') + (note ? `&note=${encodeURIComponent(note)}` : '');
+    xhr.open('PUT', `/api/requests/${encodeURIComponent(ref)}/files?kind=${kind}&name=${encodeURIComponent(file.name)}${extra}`);
     xhr.setRequestHeader('x-requested-with', 'mrp');
     xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);

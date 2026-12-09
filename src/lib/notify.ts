@@ -22,6 +22,7 @@ export interface Note {
   quote?: string; // a comment or note to show in the email
   cta?: string; // button label
   slack?: boolean;
+  link?: string; // where the bell and email lead when it isn't one request (e.g. /projects/PJ-101)
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -48,8 +49,8 @@ async function deliver(env: Env, ctx: ExecutionContext | undefined, to: (string 
           .slice(0, 100)
           .map((email) =>
             env.DB.prepare(
-              'INSERT INTO notifications (email, request_id, kind, actor_email, text, action_needed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            ).bind(email, n.request.id || null, n.kind, n.actor, n.text.slice(0, 500), n.actionNeeded ? 1 : 0, ts),
+              'INSERT INTO notifications (email, request_id, kind, actor_email, text, action_needed, created_at, link) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            ).bind(email, n.request.id || null, n.kind, n.actor, n.text.slice(0, 500), n.actionNeeded ? 1 : 0, ts, n.link || null),
           ),
       ),
     );
@@ -116,7 +117,7 @@ async function sendEmails(env: Env, people: string[], n: Note) {
 }
 
 export function renderEmail(env: Env, n: Note): { html: string; text: string } {
-  const url = requestUrl(env, n.request.ref);
+  const url = n.link ? `${env.APP_URL || ''}${n.link}` : requestUrl(env, n.request.ref);
   const rows = [...(n.request.type_name ? [{ label: 'Request', value: n.request.type_name }] : []), ...(n.detail || [])].filter(
     (r) => r.value,
   );
@@ -158,7 +159,7 @@ ${
 }
 
 async function postSlack(env: Env, n: Note) {
-  const url = requestUrl(env, n.request.ref);
+  const url = n.link ? `${env.APP_URL || ''}${n.link}` : requestUrl(env, n.request.ref);
   await fetch(env.SLACK_WEBHOOK_URL!, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -170,7 +171,7 @@ async function postSlack(env: Env, n: Note) {
 export async function inbox(env: Env, email: string) {
   const [items, unread] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT n.id, n.kind, n.text, n.actor_email, n.action_needed, n.created_at, n.read_at, r.ref, r.title, p.name AS project_name
+      `SELECT n.id, n.kind, n.text, n.actor_email, n.action_needed, n.created_at, n.read_at, n.link, r.ref, r.title, p.name AS project_name
        FROM notifications n LEFT JOIN requests r ON r.id = n.request_id LEFT JOIN projects p ON p.id = r.project_id
        WHERE n.email = ? ORDER BY n.id DESC LIMIT 50`,
     ).bind(email),

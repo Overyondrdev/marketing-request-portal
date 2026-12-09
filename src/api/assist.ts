@@ -157,8 +157,6 @@ Rules:
 - Never invent anything: no facts, numbers, names, dates, audiences or options they did not state or clearly imply.
 - Reuse their own words. Tidy grammar, but do not add claims.
 - Leave out every question the paragraph does not answer.
-- "objective" (what it is for, and what it should achieve) is almost always in the paragraph: restate it in one or two
-  sentences, using their words.
 - "must_include" only for things they say must appear or must be avoided (logos, legal lines, names, "no prices").
 - "title" is a short name for the request (max 8 words), from their words.
 Reply with ONLY a JSON object: {"title": string, "answers": {"<question id>": <value>}}.
@@ -220,7 +218,8 @@ export async function assistBrief(env: Env, me: Me, request: Request) {
   if (text.length < 15) fail(400, 'Write a sentence or two first.');
   // Every question of the type, follow-ups included (a paragraph can answer both "Printed" and how many); the page
   // shows a suggestion only once its question applies.
-  const fields: Field[] = [...BASE_FIELDS, ...type.fields];
+  // The text IS the "In your own words" answer (objective), so it is never suggested back; retired questions aren't asked.
+  const fields: Field[] = [...BASE_FIELDS, ...type.fields].filter((f) => f.id !== 'objective' && !f.retired && !f.assist);
   let ai = false;
   let title = '';
   let suggestions: Suggestion[] = [];

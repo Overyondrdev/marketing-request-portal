@@ -9,6 +9,8 @@ import { emailEnabled } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
 import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
 import { usualDays } from './requests';
+import { profileOf } from '../lib/profile';
+import { VERTICALS } from '../../public/js/shared/catalog.js';
 
 export async function whoami(env: Env, me: Me) {
   const counts = await env.DB.prepare(
@@ -28,6 +30,7 @@ export async function whoami(env: Env, me: Me) {
     },
     email_enabled: emailEnabled(env),
     process: await processConfig(env),
+    profile: await profileOf(env, me),
   });
 }
 
@@ -42,6 +45,14 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if ('name' in b) set('name', str(b.name, 80) || nameFromEmail(me.email));
   if ('title' in b) set('title', str(b.title, 80) || null);
   if ('department' in b) set('department', str(b.department, 80) || null);
+  // Profile details the directory doesn't have yet (src/lib/profile.ts); the directory still wins where it has a value.
+  if ('vertical' in b) {
+    const v = str(b.vertical, 40);
+    if (v && !VERTICALS.includes(v)) fail(400, `Choose one of: ${VERTICALS.join(', ')}.`);
+    set('vertical', v || null);
+  }
+  if ('region' in b) set('region', str(b.region, 60) || null);
+  if (b.profile_confirmed === true) set('profile_confirmed_at', now());
   if ('email_updates' in b) set('email_updates', b.email_updates ? 1 : 0);
   if ('tour_done' in b) set('tour_done_at', b.tour_done ? now() : null);
   if ('manager_email' in b) {
@@ -56,7 +67,8 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
       .bind(...args, now(), me.email)
       .run();
   const row = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(me.email).first<any>();
-  return json({ me: { ...me, ...row, role: me.role, owner: me.owner, is_approver: me.is_approver, email_updates: !!row.email_updates } });
+  const fresh = { ...me, ...row, role: me.role, owner: me.owner, is_approver: me.is_approver, email_updates: !!row.email_updates };
+  return json({ me: fresh, profile: await profileOf(env, fresh) });
 }
 
 /** Everyone who has used the portal or was added, for pickers. Approvers and marketing are flagged. */

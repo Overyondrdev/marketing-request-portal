@@ -42,7 +42,8 @@ import {
   type Req,
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
-import { loadProject } from './projects';
+import { isProjectMember, loadProject } from './projects';
+import { profileOf, snapshotOf } from '../lib/profile';
 import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
@@ -112,7 +113,15 @@ export async function list(env: Env, me: Me, url: URL) {
       add('assignee_email = ?', me.email);
       break;
     case 'watching':
-      add('id IN (SELECT request_id FROM watchers WHERE email = ?)', me.email);
+      // Following: what they follow, plus other people's requests in projects they belong to (as owner or member).
+      add(
+        `(id IN (SELECT request_id FROM watchers WHERE email = ?) OR (requester_email <> ? AND status <> 'draft' AND project_id IN (
+          SELECT id FROM projects WHERE owner_email = ? UNION SELECT project_id FROM project_members WHERE email = ?)))`,
+        me.email,
+        me.email,
+        me.email,
+        me.email,
+      );
       break;
     case 'involved':
       if (!me.active) {
@@ -175,7 +184,8 @@ export async function list(env: Env, me: Me, url: URL) {
     `SELECT ${LIST_COLUMNS},
        (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind IN ('comment','question')) AS comment_count,
        (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question' AND c.resolved_at IS NULL) AS open_questions,
-       ${MY_QUESTIONS}
+       ${MY_QUESTIONS},
+       (SELECT COUNT(*) FROM watchers w WHERE w.request_id = requests.id AND w.email = ?1) AS i_follow
      FROM requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order} LIMIT ${limit}`,
   )
     .bind(me.email, ...args)
@@ -287,14 +297,15 @@ export async function create(env: Env, me: Me, request: Request) {
   }
   const type = TYPE_BY_ID[typeId];
   if (!type) fail(400, 'Choose what you need first.');
-  // Part of a project: the requester's own (or any, for marketing). A new draft from a project starts with its shared
+  // Part of a project: one the requester owns or was invited to (or any, for marketing). A new draft from a project starts with its shared
   // context (goal, audience, why the date), all editable.
   let project: any = null;
   if (b.project) {
     project = await loadProject(env, str(b.project, 20));
-    if (!canViewProject(me, project)) fail(404, 'We couldn’t find that project.');
-    if (!canFileRequest(me, { status: 'draft', requester_email: me.email }, project))
-      fail(403, 'You can only add requests to your own projects.');
+    const member = await isProjectMember(env, project, me.email);
+    if (!canViewProject(me, project, member)) fail(404, 'We couldn’t find that project.');
+    if (!canFileRequest(me, { status: 'draft', requester_email: me.email }, project, member))
+      fail(403, 'You can add requests only to projects you belong to.');
     if (!from) {
       const aud = parse<string[]>(project.audience, []);
       if (aud.length) brief.audience = aud;
@@ -305,8 +316,9 @@ export async function create(env: Env, me: Me, request: Request) {
   const settings = effective(typeId, (await typeSettings(env))[typeId]);
   if (!settings.enabled) fail(400, 'That kind of request isn’t available right now. Choose another or “Something else”.');
   const ts = now();
-  // The requester's manager is the default approver, if they may approve.
-  const approver = me.manager_email && !(await approverProblem(env, me.manager_email)) ? me.manager_email : null;
+  // The requester's manager (the directory's, or their profile's) is the approver, if they may approve.
+  const manager = (await profileOf(env, me)).manager_email.value;
+  const approver = manager && manager !== me.email && !(await approverProblem(env, manager)) ? manager : null;
   const row = await env.DB.prepare(
     `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at,
        brief_started_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
@@ -341,7 +353,7 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
   const [comments, files, events, watchers, tracking] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM comments WHERE request_id = ? ${mk ? '' : "AND kind <> 'internal'"} ORDER BY id`).bind(r.id),
     env.DB.prepare(
-      'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
+      'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at, purpose, purpose_note FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
     ).bind(r.id),
     env.DB.prepare('SELECT * FROM events WHERE request_id = ? ORDER BY id').bind(r.id),
     env.DB.prepare('SELECT email, added_by, created_at FROM watchers WHERE request_id = ? ORDER BY created_at').bind(r.id),
@@ -425,8 +437,9 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
   if ('title' in b) set('title', str(b.title, 160));
   if ('project' in b) {
     const project = b.project ? await loadProject(env, str(b.project, 20)) : null;
-    if (project && !canViewProject(me, project)) fail(404, 'We couldn’t find that project.');
-    if (!canFileRequest(me, r, project)) fail(403, 'You can put your own open requests in your own projects.');
+    const member = project ? await isProjectMember(env, project, me.email) : false;
+    if (project && !canViewProject(me, project, member)) fail(404, 'We couldn’t find that project.');
+    if (!canFileRequest(me, r, project, member)) fail(403, 'You can put your own open requests in projects you belong to.');
     if ((project?.id ?? null) !== (r as any).project_id) {
       sets.push('project_id = ?');
       args.push(project?.id ?? null);
@@ -506,8 +519,12 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
 }
 
 // ------------------------------------------------------------------ delete a draft
-export async function removeDraft(env: Env, me: Me, ref: string) {
+export async function removeDraft(env: Env, me: Me, ref: string, request: Request) {
   const r = await loadVisible(env, me, ref);
+  // Deleting a draft is a double opt-in from the Drafts list: the page sends ?confirm=delete only after the person
+  // confirmed twice. Nothing else deletes a draft.
+  if (new URL(request.url).searchParams.get('confirm') !== 'delete')
+    fail(400, 'Delete drafts from My requests → Drafts, and confirm there.');
   if (r.status !== 'draft' || r.requester_email !== me.email)
     fail(400, 'Only your own drafts can be deleted. Cancel a submitted request instead.');
   const { results } = await env.DB.prepare('SELECT r2_key FROM files WHERE request_id = ?').bind(r.id).all<{ r2_key: string }>();
@@ -555,7 +572,18 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (!r.due_date) errors.due_date = 'When do you need it?';
       else if (r.due_date < today()) errors.due_date = 'The due date is in the past.';
       const needsApproval = settings.requiresApproval && !skipsApproval(me, process);
-      if (needsApproval && !r.approver_email) errors.approver_email = 'Choose who approves this (usually your manager).';
+      // Who asked, and from where, as it is now (src/lib/profile.ts); and their manager approves unless someone else
+      // was chosen.
+      const profile = await profileOf(env, me);
+      Object.assign(updates, snapshotOf(profile));
+      const mgr = profile.manager_email.value;
+      if (needsApproval && !r.approver_email && mgr && mgr !== me.email && !(await approverProblem(env, mgr))) {
+        r.approver_email = mgr;
+        updates.approver_email = mgr;
+      }
+      if (needsApproval && !r.approver_email)
+        errors.approver_email =
+          'We don’t know who approves your requests yet. Add your manager to your profile, or choose who approves this.';
       else if (needsApproval && r.approver_email === me.email) errors.approver_email = 'Someone else needs to approve your request.';
       else if (needsApproval) {
         const problem = await approverProblem(env, r.approver_email!);

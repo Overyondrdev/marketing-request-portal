@@ -3,13 +3,13 @@
 
 import { act, create, get, home, list, patch, removeDraft, watch } from './api/requests';
 import { changeComment, postComment } from './api/conversation';
-import { download, removeFile, upload } from './api/files';
+import { download, fileDetails, removeFile, upload } from './api/files';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { assistBrief, assistStatus } from './api/assist';
-import { createProject, getProject, listProjects, patchProject, work } from './api/projects';
+import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
@@ -34,6 +34,8 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/projects$/, (env, _c, me, req) => createProject(env, me, req)],
   ['GET', /^\/api\/projects\/(PJ-\d+)$/i, (env, _c, me, _r, _u, [ref]) => getProject(env, me, ref)],
   ['PATCH', /^\/api\/projects\/(PJ-\d+)$/i, (env, _c, me, req, _u, [ref]) => patchProject(env, me, ref, req)],
+  ['POST', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, ctx, me, req, _u, [ref]) => addMember(env, ctx, me, ref, req)],
+  ['DELETE', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, _c, me, _r, url, [ref]) => removeMember(env, me, ref, url)],
   ['POST', /^\/api\/assist\/brief$/, (env, _c, me, req) => assistBrief(env, me, req)],
   ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email))],
   [
@@ -46,7 +48,7 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/requests$/, (env, _c, me, req) => create(env, me, req)],
   ['GET', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, _r, _u, [ref]) => get(env, me, ref)],
   ['PATCH', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, req, _u, [ref]) => patch(env, me, ref, req)],
-  ['DELETE', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, _r, _u, [ref]) => removeDraft(env, me, ref)],
+  ['DELETE', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, req, _u, [ref]) => removeDraft(env, me, ref, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/actions\/(\w+)$/, (env, ctx, me, req, _u, [ref, a]) => act(env, ctx, me, ref, a, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/comments$/, (env, ctx, me, req, _u, [ref]) => postComment(env, ctx, me, ref, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/watchers$/, (env, _c, me, req, _u, [ref]) => watch(env, me, ref, req)],
@@ -57,6 +59,7 @@ const routes: [string, RegExp, Handler][] = [
   ['DELETE', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['GET', /^\/api\/files\/([\w-]+)$/, (env, _c, me, _r, url, [id]) => download(env, me, id, url)],
   ['DELETE', /^\/api\/files\/([\w-]+)$/, (env, _c, me, _r, _u, [id]) => removeFile(env, me, id)],
+  ['PATCH', /^\/api\/files\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => fileDetails(env, me, id, req)],
 
   ['GET', /^\/api\/reports$/, (env, _c, me, _r, url) => report(env, me, url)],
   ['GET', /^\/api\/reports\/export\.csv$/, (env, _c, me, _r, url) => exportCsv(env, me, url)],

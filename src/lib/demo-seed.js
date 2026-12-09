@@ -43,6 +43,8 @@ const PROJECTS = {
     event: 45,
     description: 'Help families get ready for a phone-free school year, from open house to the first week.',
     audience: ['Parents & families', 'Schools (K-12)'],
+    // A collaborative project: Sam invited Jo and Kai, who see its requests, add their own and comment.
+    members: ['jo', 'kai'],
   },
   webinar: {
     by: 'sam',
@@ -73,9 +75,11 @@ const SAMPLES = [
     brief: {
       ...base('Give the webinar speaker a short deck that walks district leaders through a phone-free first semester.', ['Schools (K-12)']),
       purpose: 'conference',
-      starting_point: 'new',
+      adapt_existing: 'no',
+      has_count: 'yes',
+      count: 12,
+      talk_length: 30,
       file_format: 'Google Slides',
-      slide_count: '6-15',
     },
   },
   // Sam's own work in every state a requester meets (the home page and video walk-through use these).
@@ -91,7 +95,8 @@ const SAMPLES = [
       ...base('Get district leaders to register for the spring webinar.', ['Schools (K-12)']),
       platforms: ['LinkedIn'],
       account: 'yondr',
-      post_count: 3,
+      has_count: 'yes',
+      count: 3,
       content_idea: 'A save-the-date, a speaker spotlight and a last-call reminder.',
     },
   },
@@ -135,10 +140,11 @@ const SAMPLES = [
         ['Schools (K-12)'],
       ),
       purpose: 'sales',
-      starting_point: 'refresh',
-      existing_deck: 'https://docs.google.com/presentation/d/example',
+      adapt_existing: 'yes',
+      adapt_link: 'https://docs.google.com/presentation/d/example',
       file_format: 'Google Slides',
-      slide_count: '16-30',
+      has_count: 'yes',
+      count: 20,
       outline: 'Problem, how the pouch works, rollout timeline, results, pricing, next steps.',
     },
   },
@@ -354,6 +360,55 @@ const SAMPLES = [
       decision: 'Where we send policy outreach and sales resources.',
     },
   },
+  // Jo, a collaborator on Sam's Back-to-school project, adds her own request to it.
+  {
+    by: 'jo',
+    type: 'collateral',
+    title: 'Open-house one-pager for principals',
+    project: 'bts',
+    due: 12,
+    to: 'in_progress',
+    assignTo: 'dana',
+    watchers: ['sam'],
+    brief: {
+      ...base('Give principals one page they can hand to families at open house, explaining how the phone-free day works.', [
+        'Schools (K-12)',
+        'Parents & families',
+      ]),
+      piece: 'one_pager',
+      usage: ['Printed'],
+      print_qty: 200,
+      print_size: 'US Letter',
+      content_ready: 'partial',
+    },
+  },
+  // More of Sam's drafts (My requests → Drafts; delete needs the double opt-in).
+  {
+    by: 'sam',
+    type: 'copywriting',
+    title: 'Email to principals about pouch pick-up',
+    due: 20,
+    to: 'draft',
+    refs: true,
+    brief: { ...base('Remind principals where and when to pick up the pouches before the first day.', ['Schools (K-12)']) },
+  },
+  {
+    by: 'jo',
+    type: 'social_media',
+    title: 'Booth teaser posts for ASCD',
+    project: 'ascd',
+    due: 30,
+    to: 'pending_approval',
+    watchers: ['sam'],
+    brief: {
+      ...base('Get district leaders to visit the booth at ASCD Annual.', ['Schools (K-12)']),
+      platforms: ['LinkedIn'],
+      account: 'yondr',
+      has_count: 'yes',
+      count: 2,
+      content_idea: 'A booth teaser the week before, and a reminder on day one.',
+    },
+  },
 ];
 
 async function advance(call, s, projectRefs) {
@@ -369,8 +424,15 @@ async function advance(call, s, projectRefs) {
     due_date: day(Math.max(s.due, 2)),
     priority: s.priority || 'normal',
   });
+  if (s.refs)
+    await call(
+      who,
+      'PUT',
+      `/api/requests/${ref}/files?kind=reference&name=reference.png&purpose=reference&note=${encodeURIComponent('The look we liked last year; for tone only.')}`,
+      null,
+      png,
+    );
   if (s.to === 'draft') return ref;
-  if (s.refs) await call(who, 'PUT', `/api/requests/${ref}/files?kind=reference&name=reference.png`, null, png);
   await call(who, 'POST', `/api/requests/${ref}/actions/submit`, {});
   const approver = (await call(who, 'GET', `/api/requests/${ref}`)).request.approver_email || P.lead;
   if (s.to === 'pending_approval') return ref;
@@ -425,7 +487,8 @@ export async function seedDemo({ call, age = null, log = () => {}, parallel = fa
       event_date: day(p.event),
     });
     projectRefs[key] = d.project.ref;
-    log(`project           ${p.name} (${d.project.ref})`);
+    for (const m of p.members || []) await call(P[p.by], 'POST', `/api/projects/${d.project.ref}/members`, { email: P[m] });
+    log(`project           ${p.name} (${d.project.ref})${p.members ? ` · with ${p.members.join(', ')}` : ''}`);
   }
   const refs = {};
   const one = async (s) => {
@@ -434,6 +497,8 @@ export async function seedDemo({ call, age = null, log = () => {}, parallel = fa
     // Make some requests look older (quiet for a while, or overdue), then follow up on one.
     if (age && ref && (s.age || s.overdue)) await age(ref, { days: s.age || 3, ...(s.overdue ? { due_date: day(-2) } : {}) });
     if (ref && s.followup) await call(P[s.by], 'POST', `/api/requests/${ref}/actions/follow_up`, { note: s.followup });
+    // Following: the requester adds colleagues who want updates.
+    for (const w of s.watchers || []) await call(P[s.by], 'POST', `/api/requests/${ref}/watchers`, { email: P[w] });
     log(`${s.to.padEnd(17)} ${s.title}${ref ? ` (${ref})` : ''}${s.project ? ` · ${PROJECTS[s.project].name}` : ''}`);
   };
   // In order by default (stable refs for the CLI); `parallel` runs the requests side by side (the Worker's reset).

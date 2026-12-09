@@ -23,6 +23,7 @@ const ROUTES = [
   [/^\/reports$/, 'reports'],
   [/^\/admin(?:\/(?<tab>people|types|process|audit))?$/, 'admin'],
   [/^\/settings$/, 'settings'],
+  [/^\/profile$/, 'profile'],
   [/^\/help$/, 'help'],
 ];
 
@@ -62,7 +63,9 @@ async function render() {
   const route = match(path);
   updateNav(path);
   closeWork();
-  document.body.dataset.rail = route && RAIL_VIEWS.has(route.view) ? 'on' : 'off';
+  // The brief takes the full width: "Your work" is a drawer there (the Your work button), not a column.
+  const inBrief = route?.view === 'new' && route.params.ref;
+  document.body.dataset.rail = route && RAIL_VIEWS.has(route.view) && !inBrief ? 'on' : 'off';
   if (store.me) drawWork();
   if (!route) {
     setTitle('Not found');
@@ -139,6 +142,7 @@ export async function refreshCounts() {
     const d = await api.get('/api/me');
     store.me = d.me;
     store.counts = d.counts;
+    store.profile = d.profile || store.profile;
     setBell(d.counts.unread);
     updateNav(location.pathname.replace(/\/+$/, '') || '/');
   } catch {}
@@ -242,7 +246,7 @@ async function openInbox() {
                   (n) =>
                     html`<a
                       class="note ${n.read_at ? '' : 'unread'}"
-                      href="${n.ref ? `/requests/${n.ref}` : '/'}"
+                      href="${n.link || (n.ref ? `/requests/${n.ref}` : '/')}"
                       data-link
                       data-note="${n.id}"
                     >
@@ -299,6 +303,7 @@ function renderMeMenu() {
           </div>
         </div>
       </div>
+      <a href="/profile" data-link role="menuitem">${icon('user', 18)}Your profile</a>
       <a href="/settings" data-link role="menuitem">${icon('settings', 18)}Settings &amp; notifications</a>
       <a href="/help" data-link role="menuitem">${icon('help', 18)}Help &amp; how it works</a>
       <a href="https://auth.overyondrdev.com/logout?return=https%3A%2F%2Frequests.overyondrdev.com%2F" role="menuitem"

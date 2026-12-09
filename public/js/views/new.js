@@ -26,9 +26,7 @@ import {
   TYPES,
   TYPE_BY_ID,
   BASE_FIELDS,
-  DEPARTMENTS,
   PRIORITIES,
-  visibleFields,
   fieldError,
   briefScore,
   searchTypes,
@@ -38,8 +36,12 @@ import {
   stepOf,
   estimateSeconds,
   addBusinessDays,
+  askedFields,
+  audiencesFor,
+  FILE_PURPOSES,
 } from '../shared/catalog.js';
 import { briefDoc } from '../lib/brief-ui.js';
+import { profileFieldsHtml, readProfileFields, saveProfileFields, wireProfileFields } from '../lib/profile-ui.js';
 import { trackerHtml } from '../lib/brief-ui.js';
 
 // The steps of the brief come from the catalog (FLOW_STEPS); questions say which step asks them (stepOf).
@@ -158,9 +160,6 @@ async function picker(main, ctx) {
                         >
                         ${icon('arrowRight', 18)}</a
                       >
-                      <button type="button" class="icon-btn" data-del-draft="${d.ref}" aria-label="Delete draft ${d.title || d.ref}">
-                        ${icon('trash', 18)}
-                      </button>
                     </li>`,
                 )}
               </ul>
@@ -257,22 +256,6 @@ async function picker(main, ctx) {
     renderResults();
     sync();
   });
-  main.querySelector('[data-drafts]')?.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-del-draft]');
-    if (!b) return;
-    if (!(await confirmDialog('Delete this draft?', 'Its answers and files are deleted. This can’t be undone.', 'Delete draft', 'danger')))
-      return;
-    try {
-      await api.del(`/api/requests/${b.dataset.delDraft}`);
-      const li = b.closest('li');
-      const list = li.parentElement;
-      li.remove();
-      if (!list.children.length) list.closest('.drafts').remove();
-      toast('Draft deleted.');
-    } catch (err) {
-      toast(err.message, { error: true });
-    }
-  });
 }
 
 // =================================================================== wizard
@@ -309,6 +292,11 @@ async function wizard(main, ctx, ref) {
   const today = todayYmd();
   const usual = (store.usual || {})[type.id] || null;
   const names = { ...Object.fromEntries(people.map((p) => [p.email, p.name])), ...payload.names };
+  /** The requester's direct manager (profile: directory first), when they may approve. They approve the request. */
+  function managerApprover() {
+    const m = store.profile?.manager_email?.value || me.manager_email || '';
+    return m && m !== me.email && canApprove(people.find((p) => p.email === m)) ? m : '';
+  }
 
   const s = {
     step: 0,
@@ -317,13 +305,8 @@ async function wizard(main, ctx, ref) {
     brief: { ...(r.brief || {}) },
     due_date: r.due_date || '',
     priority: r.priority || 'normal',
-    department: r.department || me.department || '',
-    approver:
-      r.approver_email ||
-      (me.manager_email && me.manager_email !== me.email && canApprove(people.find((p) => p.email === me.manager_email))
-        ? me.manager_email
-        : '') ||
-      '',
+    department: r.department || store.profile?.department?.value || me.department || '',
+    approver: r.approver_email || managerApprover() || '',
     files: payload.files.filter((f) => f.kind === 'reference'),
     watchers: payload.watchers || [],
     errors: {},
@@ -332,7 +315,7 @@ async function wizard(main, ctx, ref) {
     project: payload.request.project_ref || '',
     projects: [...myProjects],
     newProject: false,
-    assistOpen: false,
+    allAudiences: false,
     assist: null, // { ai, title, suggestions: [{ field, value, state }] }
     assisted: '',
     activeMs: 0,
@@ -350,11 +333,12 @@ async function wizard(main, ctx, ref) {
   const deps = new Set(allFields.filter((f) => f.showIf).map((f) => f.showIf.field));
   const fieldStep = (id) => {
     if (id in TOP_STEP) return TOP_STEP[id];
+    if (id.startsWith('file-')) return SI.references;
     const f = allFields.find((x) => x.id === id);
     return f ? SI[stepOf(f)] : SI.goal;
   };
-  /** The questions shown now in a step (not the "Describe it" text, which has its own panel). */
-  const stepQs = (i) => visibleFields(type, s.brief).filter((f) => !f.assist && SI[stepOf(f)] === i);
+  /** The questions shown now in a step (retired questions and the old "Describe it" text are never asked). */
+  const stepQs = (i) => askedFields(type, s.brief).filter((f) => SI[stepOf(f)] === i);
 
   setTitle(isDraft ? `New ${type.name.toLowerCase()}` : `Edit ${r.ref}`);
   main.innerHTML = String(
@@ -403,6 +387,7 @@ async function wizard(main, ctx, ref) {
   );
 
   const form = main.querySelector('[data-form]');
+  wireProfileFields(form);
   const body = main.querySelector('[data-stepbody]');
   const side = main.querySelector('[data-side]');
 
@@ -427,10 +412,11 @@ async function wizard(main, ctx, ref) {
       const m = fieldError(f, s.brief[f.id]);
       if (m) e[f.id] = m;
     }
+    if (i === SI.references) for (const f of s.files) if (filePurposeError(f)) e[`file-${f.id}`] = filePurposeError(f);
     if (i === SI.timing) {
       if (!s.due_date) e.due_date = 'When do you need it?';
       else if (s.due_date < today) e.due_date = 'That date is in the past.';
-      if (needsApproval && !s.approver) e.approver_email = 'Choose who approves this (usually your manager).';
+      if (needsApproval && !s.approver) e.approver_email = 'Who is your direct manager? They approve your requests.';
       else if (s.approver && !EMAIL_RE.test(s.approver)) e.approver_email = 'Enter a full email address.';
       else if (s.approver === me.email) e.approver_email = 'Someone else needs to approve your request.';
       else if (approverNotAllowed(s.approver)) e.approver_email = NOT_APPROVER;
@@ -576,14 +562,14 @@ async function wizard(main, ctx, ref) {
     const desc = [f.help || f.examples ? `h-${f.id}` : '', `e-${f.id}`].filter(Boolean).join(' ');
     const a = html`data-f="${f.id}" aria-describedby="${desc}" aria-invalid="${err ? 'true' : 'false'}"
     ${f.required ? html`aria-required="true"` : ''}`;
+    // Short answers sit two to a row on wide screens (wizard.css); long ones take the full width.
+    const half = f.width === 'half' || (f.width !== 'full' && ['select', 'number', 'date', 'url', 'money'].includes(f.type));
     const wrap = (inner, group = false) =>
       group
-        ? html`<fieldset class="field fgroup ${f.width === 'half' ? 'half' : ''}" data-field="${f.id}">
+        ? html`<fieldset class="field fgroup ${half ? 'half' : ''}" data-field="${f.id}">
             ${label(f)}${helpEl(f)}${inner}${errEl(f.id, err)}
           </fieldset>`
-        : html`<div class="field ${f.width === 'half' ? 'half' : ''}" data-field="${f.id}">
-            ${label(f, id)}${helpEl(f)}${inner}${errEl(f.id, err)}
-          </div>`;
+        : html`<div class="field ${half ? 'half' : ''}" data-field="${f.id}">${label(f, id)}${helpEl(f)}${inner}${errEl(f.id, err)}</div>`;
     switch (f.type) {
       case 'text':
         return wrap(
@@ -603,12 +589,13 @@ async function wizard(main, ctx, ref) {
               class="textarea"
               id="${id}"
               ${a}
-              rows="4"
+              rows="${f.id === 'objective' ? 6 : 4}"
               ${f.maxLength ? html`maxlength="${f.maxLength}"` : ''}
               placeholder="${f.placeholder || ''}"
             >
 ${v ?? ''}</textarea>
-            ${f.maxLength ? html`<span class="count" data-count="${f.id}">${(v || '').length} / ${f.maxLength}</span>` : ''}`,
+            ${f.maxLength ? html`<span class="count" data-count="${f.id}">${(v || '').length} / ${f.maxLength}</span>` : ''}
+            ${f.id === 'objective' && isDraft ? assistHtml() : ''}`,
         );
       case 'select':
         return wrap(
@@ -645,12 +632,39 @@ ${v ?? ''}</textarea>
       }
       case 'multi': {
         const sel = Array.isArray(v) ? v : [];
-        return wrap(
-          html`<div class="chips" ${''}>
-            ${(f.options || []).map(optOf).map((o, i) => html`<label class="chip"><input type="checkbox" ${i === 0 ? html`id="${id}"` : ''} value="${o.value}" ${sel.includes(o.value) ? 'checked' : ''} data-f="${f.id}" aria-describedby="${desc}" />${icon('check', 14)}<span>${o.label}</span></label>`)}
-          </div>`,
-          true,
-        );
+        const chip = (o, i) =>
+          html`<label class="chip"
+            ><input
+              type="checkbox"
+              ${i === 0 ? html`id="${id}"` : ''}
+              value="${o.value}"
+              ${sel.includes(o.value) ? 'checked' : ''}
+              data-f="${f.id}"
+              aria-describedby="${desc}"
+            />${icon('check', 14)}<span>${o.label}</span></label
+          >`;
+        if (f.audienceByVertical) {
+          // The requester's vertical's audiences first; the rest one click away (all of them when the vertical is unknown).
+          const vertical = store.profile?.vertical?.value || '';
+          const { own, rest } = audiencesFor(vertical);
+          if (own.length) {
+            const showAll = s.allAudiences || sel.some((x) => rest.includes(x));
+            return wrap(
+              html`<p class="small muted aud-for">For ${vertical}</p>
+                <div class="chips">${own.map(optOf).map(chip)}</div>
+                ${
+                  showAll
+                    ? html`<p class="small muted aud-for">All audiences</p>
+                        <div class="chips">${rest.map(optOf).map((o) => chip(o, 1))}</div>`
+                    : html`<button type="button" class="link-btn small" data-all-aud aria-expanded="false">
+                        ${icon('plus', 14)}Show all audiences
+                      </button>`
+                }`,
+              true,
+            );
+          }
+        }
+        return wrap(html`<div class="chips">${(f.options || []).map(optOf).map(chip)}</div>`, true);
       }
       case 'date':
         return wrap(html`<input class="input date" id="${id}" type="date" min="${today}" ${a} value="${v ?? ''}" />`);
@@ -872,8 +886,57 @@ ${v ?? ''}</textarea>
     </div>`;
   }
 
+  // "Confirm your details": once per person, on their first request (users.profile_confirmed_at). The directory's values
+  // are read-only; the rest they fill in. Every request then says who asked and from where (snapshot at submit).
+  function profileCardHtml() {
+    const p = store.profile;
+    if (!isDraft || !p || !p.needs_confirm) return '';
+    return html`<section class="profile-card card" aria-labelledby="pc-h" data-profile-card>
+      <div class="pc-head">
+        <span class="pc-ico">${icon('user', 20)}</span>
+        <div>
+          <h3 id="pc-h">Confirm your details</h3>
+          <p class="small muted">
+            Once only. Every request you make shows who asked and where you work, so marketing can pitch it right and your manager approves
+            it. Change them any time on <a href="/profile" data-link target="_blank">Your profile</a>.
+          </p>
+        </div>
+      </div>
+      ${profileFieldsHtml(p, { prefix: 'pc', names })}
+      <div class="btn-row">
+        <button type="button" class="btn primary sm" data-profile-confirm>${icon('check', 16)}These are right</button>
+      </div>
+    </section>`;
+  }
+  async function confirmProfile(btn) {
+    const card = form.querySelector('[data-profile-card]');
+    const v = readProfileFields(card);
+    if ('vertical' in v && 'department' in v && !v.vertical && !v.department) {
+      toast('Choose your vertical, or your department if you aren’t in one.', { error: true });
+      return card.querySelector('[name="vertical"]')?.focus();
+    }
+    if (v.manager_email && !EMAIL_RE.test(v.manager_email)) {
+      toast('Type your manager’s name and pick them from the list.', { error: true });
+      return card.querySelector('[name="manager_email"]')?.focus();
+    }
+    btn.disabled = true;
+    try {
+      const p = await saveProfileFields(v, { confirm: true });
+      s.department = p.department.value || s.department;
+      const mgr = p.manager_email.value;
+      if (!s.approver && mgr && mgr !== me.email && canApprove(people.find((x) => x.email === mgr))) s.approver = mgr;
+      if (!s.brief.audience?.length) s.allAudiences = false;
+      rerenderKeepFocus();
+      form.querySelector('#f-title')?.focus();
+      toast('Thanks. Your details are saved.');
+    } catch (e) {
+      btn.disabled = false;
+      toast(e.message, { error: true });
+    }
+  }
+
   function titleField() {
-    return html`<div class="field" data-field="title">
+    return html`<div class="field half" data-field="title">
       <label class="label" for="f-title"
         >Give it a short name<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span></label
       >
@@ -898,7 +961,7 @@ ${v ?? ''}</textarea>
   if (s.project && !s.projects.some((p) => p.ref === s.project))
     s.projects.push({ ref: s.project, name: payload.request.project_name || s.project });
   function projectField() {
-    return html`<div class="field project-field" data-field="project">
+    return html`<div class="field half project-field" data-field="project">
       <label class="label" for="f-project">Part of a project? <span class="opt">Optional</span></label>
       <p class="hint" id="h-project">Group it with related requests, like everything for one event. You can change this later.</p>
       <select class="select" id="f-project" data-project aria-describedby="h-project">
@@ -970,7 +1033,9 @@ ${v ?? ''}</textarea>
   function renderBody() {
     const st = STEPS[s.step];
     let inner;
-    if (s.step === SI.goal) inner = html`${isDraft ? assistHtml() : ''}${titleField()}${projectField()}${stepFields(SI.goal)}`;
+    if (s.step === SI.goal)
+      inner = html`${profileCardHtml()}
+        <div class="fields">${titleField()}${projectField()}${stepQs(SI.goal).map(fieldHtml)}</div>`;
     else if (s.step === SI.timing) inner = timingHtml();
     else if (s.step === SI.references) inner = filesHtml();
     else if (s.step === SI.summary) inner = reviewHtml();
@@ -1036,7 +1101,7 @@ ${v ?? ''}</textarea>
     return html`<div class="fields">
       <div class="field" data-field="due_date">
         <label class="label" for="f-due_date"
-          >When do you need it?<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span></label
+          >When do you need this by?<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span></label
         >
         <p class="hint" id="h-due">The date it must be in your hands, ready to use.</p>
         <div class="due-row">
@@ -1082,46 +1147,7 @@ ${v ?? ''}</textarea>
           )}
         </div>
       </fieldset>
-      <div class="field" data-field="approver_email">
-        <label class="label" for="f-approver_email"
-          >Who approves
-          this?${needsApproval ? html`<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span>` : html`<span class="opt">Not needed</span>`}</label
-        >
-        ${
-          needsApproval
-            ? html`<p class="hint" id="h-appr">
-                  Usually your manager. Type their name and pick them from the Yondr directory. They get an email with your brief and
-                  approve it in one click.
-                </p>
-                <input
-                  class="input"
-                  id="f-approver_email"
-                  type="email"
-                  data-people
-                  data-top="approver"
-                  value="${s.approver}"
-                  placeholder="Type their name"
-                  aria-describedby="h-appr e-approver_email"
-                  aria-invalid="${s.errors.approver_email ? 'true' : 'false'}"
-                />
-                <div data-approver-chip>${approverChip()}</div>
-                ${!me.manager_email ? html`<p class="hint">Tip: set your manager in <a href="/settings" data-link>Settings</a> and we’ll fill this in next time.</p>` : ''}`
-            : html`<div class="turnaround ok">
-                ${icon('zap', 18)}
-                <p>
-                  ${settings.requiresApproval ? 'You’re a marketing lead, so this goes straight to the marketing queue.' : `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`}
-                </p>
-              </div>`
-        }
-        ${errEl('approver_email', s.errors.approver_email)}
-      </div>
-      <div class="field half" data-field="department">
-        <label class="label" for="f-department">Your team<span class="opt">Optional</span></label>
-        <select class="select" id="f-department" data-top="department">
-          <option value="">Choose…</option>
-          ${DEPARTMENTS.map((d) => html`<option ${s.department === d ? 'selected' : ''}>${d}</option>`)}
-        </select>
-      </div>
+      <div class="field" data-field="approver_email">${approvalHtml()}${errEl('approver_email', s.errors.approver_email)}</div>
       <fieldset class="field fgroup" data-field="watchers">
         <legend class="label">Who else should follow it?<span class="opt">Optional</span></legend>
         <p class="hint" id="h-watch">They get updates and can join the conversation.</p>
@@ -1142,6 +1168,53 @@ ${v ?? ''}</textarea>
         </ul>
       </fieldset>
     </div>`;
+  }
+  // Approval: the requester's direct manager approves (their profile, directory first). No "who approves" question;
+  // only when we don't know their manager yet do we ask who it is (and keep it on their profile).
+  function approvalHtml() {
+    if (!needsApproval)
+      return html`<p class="label">Approval</p>
+        <div class="turnaround ok">
+          ${icon('zap', 18)}
+          <p>
+            ${settings.requiresApproval ? 'You’re a marketing lead, so this goes straight to the marketing queue.' : `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`}
+          </p>
+        </div>`;
+    if (s.approver && EMAIL_RE.test(s.approver) && !approverNotAllowed(s.approver) && !s.askManager) {
+      const isMgr = s.approver === (store.profile?.manager_email?.value || me.manager_email);
+      return html`<p class="label">Approval</p>
+        <div class="approver-chip info" data-approver-info>
+          ${avatar(s.approver, nameOf(s.approver, names), 'sm')}
+          <span
+            ><strong>${nameOf(s.approver, names)}</strong>${isMgr ? ', your manager,' : ''} will be asked to approve it, by email and
+            here.</span
+          >
+        </div>
+        <p class="hint">
+          ${
+            store.profile?.manager_email?.source === 'directory'
+              ? 'Your manager comes from the company directory.'
+              : html`Not your manager? <button type="button" class="link-btn" data-ask-manager>Change it</button>`
+          }
+        </p>`;
+    }
+    return html`<label class="label" for="f-approver_email"
+        >Who is your direct manager?<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span></label
+      >
+      <p class="hint" id="h-appr">They approve your requests. Type their name and pick them; we’ll remember it on your profile.</p>
+      <input
+        class="input"
+        id="f-approver_email"
+        type="email"
+        data-people
+        data-top="approver"
+        value="${s.approver}"
+        placeholder="Type their name"
+        autocomplete="off"
+        aria-describedby="h-appr e-approver_email"
+        aria-invalid="${s.errors.approver_email ? 'true' : 'false'}"
+      />
+      <div data-approver-chip>${approverChip()}</div>`;
   }
   function watchersHtml() {
     return html`${s.watchers.map(
@@ -1176,8 +1249,11 @@ ${v ?? ''}</textarea>
       </div>
       ${stepQs(SI.references).map(fieldHtml)}
       <p class="hint asset-hint">
-        ${icon('external', 14)}Need a logo, photo or brand file? Find it in the
-        <a href="https://assets.overyondrdev.com/" target="_blank" rel="noopener">Asset Library</a> and paste its link above.
+        ${icon('external', 14)}<span
+          >Need a logo, photo or brand file? Find it in the
+          <a href="https://assets.overyondrdev.com/" target="_blank" rel="noopener">Asset Library</a> and paste its link above, or upload it
+          as “Use in the design”.</span
+        >
       </p>
     </div>`;
   }
@@ -1190,19 +1266,88 @@ ${v ?? ''}</textarea>
         </li>`,
     )}`;
   }
+  // Each file says why it's here (FILE_PURPOSES) plus a short note; saved as it changes (PATCH /api/files/:id).
   function filesListHtml() {
-    return html`${s.files.map(
-      (f) =>
-        html`<li class="file">
+    return html`${s.files.map((f) => {
+      const err = s.errors[`file-${f.id}`];
+      return html`<li class="file with-purpose" data-file="${f.id}">
+        <div class="file-top">
           ${/^image\/(png|jpeg|gif|webp|avif)$/.test(f.content_type || '') ? html`<img class="thumb" src="/api/files/${f.id}?inline=1" alt="" loading="lazy" />` : html`<span class="thumb ico">${icon('file', 20)}</span>`}
           <span class="file-txt"
             ><a href="/api/files/${f.id}" download>${f.name}</a
             ><span class="tiny muted">${bytes(f.size)} · added ${ago(f.created_at)}</span></span
           >
           <button type="button" class="icon-btn" data-file-del="${f.id}" aria-label="Remove ${f.name}">${icon('trash', 18)}</button>
-        </li>`,
-    )}`;
+        </div>
+        <div class="file-purpose">
+          <div class="sub">
+            <label class="small" for="fp-${f.id}">Why are you adding it?<span class="req" aria-hidden="true"> *</span></label>
+            <select
+              class="select sm"
+              id="fp-${f.id}"
+              data-file-purpose="${f.id}"
+              aria-required="true"
+              aria-invalid="${err ? 'true' : 'false'}"
+              aria-describedby="e-file-${f.id}"
+            >
+              <option value="">Choose…</option>
+              ${FILE_PURPOSES.map((o) => html`<option value="${o.value}" ${f.purpose === o.value ? 'selected' : ''}>${o.label}</option>`)}
+            </select>
+          </div>
+          <div class="sub grow">
+            <label class="small" for="fn-${f.id}"
+              >Note
+              ${f.purpose === 'other' ? html`<span class="req" aria-hidden="true">*</span>` : html`<span class="opt">Optional</span>`}</label
+            >
+            <input
+              class="input sm"
+              id="fn-${f.id}"
+              data-file-note="${f.id}"
+              maxlength="300"
+              value="${f.purpose_note || ''}"
+              placeholder="${f.purpose === 'other' ? 'What should we do with it?' : 'e.g. Use the photo on the cover; the old flyer is for tone only'}"
+            />
+          </div>
+          ${errEl(`file-${f.id}`, err)}
+        </div>
+      </li>`;
+    })}`;
   }
+  const filePurposeError = (f) =>
+    !f.purpose
+      ? 'Say why you’re adding this file.'
+      : f.purpose === 'other' && !(f.purpose_note || '').trim()
+        ? 'Explain in the note what it’s for.'
+        : '';
+  const fileTimers = {};
+  function saveFileDetails(f) {
+    clearTimeout(fileTimers[f.id]);
+    fileTimers[f.id] = setTimeout(async () => {
+      try {
+        await api.patch(`/api/files/${f.id}`, { purpose: f.purpose || null, note: f.purpose_note || '' });
+        s.saveState = 'saved';
+        s.savedAt = Date.now();
+        renderSaveState();
+      } catch (e) {
+        toast(e.message, { error: true });
+      }
+    }, 500);
+  }
+  form.addEventListener('input', (e) => {
+    const id = e.target.dataset.filePurpose || e.target.dataset.fileNote;
+    if (!id) return;
+    const f = s.files.find((x) => x.id === id);
+    if (!f) return;
+    if (e.target.dataset.filePurpose) f.purpose = e.target.value;
+    else f.purpose_note = e.target.value;
+    if (s.errors[`file-${id}`] && !filePurposeError(f)) setFieldError(`file-${id}`, '');
+    saveFileDetails(f);
+    if (e.target.dataset.filePurpose) {
+      paintFiles();
+      form.querySelector(`#fp-${id}`)?.focus();
+    }
+  });
+
   async function addFiles(list) {
     for (const file of list) {
       if (file.size > MAX_UPLOAD) {
@@ -1224,11 +1369,15 @@ ${v ?? ''}</textarea>
             paintUploads();
           },
         });
+        const before = new Set(s.files.map((f) => f.id));
         s.files = d.files.filter((f) => f.kind === 'reference');
         s.uploads = s.uploads.filter((x) => x !== u);
         paintUploads();
         paintFiles();
         renderSide();
+        // Ask why it's here straight away.
+        const added = s.files.find((f) => !before.has(f.id));
+        if (added && list.length === 1) form.querySelector(`#fp-${CSS.escape(added.id)}`)?.focus();
       } catch (e) {
         u.error = e.message;
         paintUploads();
@@ -1251,104 +1400,78 @@ ${v ?? ''}</textarea>
   // ----------------------------------------------------------------- describe it in your own words
   // The person writes a paragraph; the Worker suggests answers from it (Workers AI when available, a simple local
   // pass otherwise) and they confirm, edit or skip each one. Nothing is filled in without their click.
+  /** "Suggest answers" under the "In your own words" box: drafts answers to the other questions from that text. */
   function assistHtml() {
     const a = s.assist;
     const pending = a ? a.suggestions.filter((x) => x.state === 'new') : [];
-    return html`<section class="assist ${s.assistOpen ? 'open' : ''}" aria-labelledby="assist-h">
-      <button
-        type="button"
-        class="assist-toggle"
-        data-assist-toggle
-        aria-expanded="${s.assistOpen}"
-        aria-controls="assist-panel"
-        id="assist-h"
-      >
-        <span class="as-ico">${icon('sparkle', 18)}</span>
-        <span class="as-txt"
-          ><strong>Describe it in your own words</strong
-          ><span class="small muted">Write or paste a paragraph and we’ll suggest answers for you to check. Optional.</span></span
+    return html`<div class="assist-inline" data-assist>
+      <div class="assist-actions">
+        <button type="button" class="btn" data-assist-run>${icon('sparkle', 16)}Suggest answers from this</button>
+        <span class="tiny muted"
+          >${assistAi === false ? 'Suggestions come from your own words only.' : 'Suggestions are drafted by AI from your words only, never added facts. You check each one.'}</span
         >
-        ${icon(s.assistOpen ? 'chevronDown' : 'chevronRight', 18)}
-      </button>
-      <div class="assist-panel" id="assist-panel" ${s.assistOpen ? '' : 'hidden'}>
-        <label class="label" for="f-own">What do you need, as you’d tell a colleague?</label>
-        <textarea
-          class="textarea"
-          id="f-own"
-          data-f="own_words"
-          rows="5"
-          maxlength="4000"
-          placeholder="e.g. Parents at back-to-school night keep asking how the phone-free day works. I’d like a printed flyer we can hand out, explaining the pouch routine and who to contact."
-        >
-${s.brief.own_words || ''}</textarea>
-        <div class="assist-actions">
-          <button type="button" class="btn primary" data-assist-run>${icon('sparkle', 16)}Suggest answers</button>
-          <span class="tiny muted"
-            >${assistAi === false ? 'Suggestions come from your own words only.' : 'Suggestions are drafted by AI from your words only, never added facts. You check each one.'}</span
-          >
-        </div>
-        ${
-          a
-            ? html`<div class="suggestions" aria-live="polite">
-                <div class="spread">
-                  <p class="small">
-                    <strong
-                      >${a.suggestions.length ? `${plural(a.suggestions.length, 'suggestion')} from your words` : 'No answers found in that text yet. Add a little more detail, or answer below.'}</strong
-                    >${a.ai ? '' : html`<span class="tiny muted"> (without AI)</span>`}
-                  </p>
-                  ${pending.length > 1 ? html`<button type="button" class="btn sm" data-sg-all>${icon('check', 16)}Use all</button>` : ''}
-                </div>
-                ${s.assistNote ? html`<p class="assist-note small" role="status">${icon('check', 14)}${s.assistNote}</p>` : ''}
-                <ul class="sg-list">
-                  ${a.suggestions.map((x) => {
-                    const f =
-                      x.field === 'title' ? { id: 'title', label: 'Short name', type: 'text' } : allFields.find((y) => y.id === x.field);
-                    if (!f) return '';
-                    const shown = x.field === 'title' ? x.value : formatAnswer(f, x.value);
-                    return html`<li class="sg ${x.state}">
-                      <div class="sg-q small muted">${f.label}</div>
-                      <div class="sg-v">${shown}</div>
-                      ${
-                        x.state === 'new'
-                          ? html`<div class="sg-btns">
-                              <button
-                                type="button"
-                                class="btn sm primary"
-                                data-sg="${x.field}"
-                                data-sg-do="use"
-                                aria-label="Use suggestion for ${f.label}"
-                              >
-                                Use
-                              </button>
-                              <button
-                                type="button"
-                                class="btn sm"
-                                data-sg="${x.field}"
-                                data-sg-do="edit"
-                                aria-label="Use and edit suggestion for ${f.label}"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                class="btn sm ghost"
-                                data-sg="${x.field}"
-                                data-sg-do="skip"
-                                aria-label="Skip suggestion for ${f.label}"
-                              >
-                                Skip
-                              </button>
-                            </div>`
-                          : html`<span class="sg-state tiny">${x.state === 'used' ? html`${icon('check', 14)}Used` : 'Skipped'}</span>`
-                      }
-                    </li>`;
-                  })}
-                </ul>
-              </div>`
-            : ''
-        }
       </div>
-    </section>`;
+      ${
+        a
+          ? html`<div class="suggestions" aria-live="polite">
+              <div class="spread">
+                <p class="small">
+                  <strong
+                    >${a.suggestions.length ? `${plural(a.suggestions.length, 'suggestion')} from your words` : 'No answers found in that text yet. Add a little more detail, or answer below.'}</strong
+                  >${a.ai ? '' : html`<span class="tiny muted"> (without AI)</span>`}
+                </p>
+                ${pending.length > 1 ? html`<button type="button" class="btn sm" data-sg-all>${icon('check', 16)}Use all</button>` : ''}
+              </div>
+              ${s.assistNote ? html`<p class="assist-note small" role="status">${icon('check', 14)}${s.assistNote}</p>` : ''}
+              <ul class="sg-list">
+                ${a.suggestions.map((x) => {
+                  const f =
+                    x.field === 'title' ? { id: 'title', label: 'Short name', type: 'text' } : allFields.find((y) => y.id === x.field);
+                  if (!f) return '';
+                  const shown = x.field === 'title' ? x.value : formatAnswer(f, x.value);
+                  return html`<li class="sg ${x.state}">
+                    <div class="sg-q small muted">${f.label}</div>
+                    <div class="sg-v">${shown}</div>
+                    ${
+                      x.state === 'new'
+                        ? html`<div class="sg-btns">
+                            <button
+                              type="button"
+                              class="btn sm primary"
+                              data-sg="${x.field}"
+                              data-sg-do="use"
+                              aria-label="Use suggestion for ${f.label}"
+                            >
+                              Use
+                            </button>
+                            <button
+                              type="button"
+                              class="btn sm"
+                              data-sg="${x.field}"
+                              data-sg-do="edit"
+                              aria-label="Use and edit suggestion for ${f.label}"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              class="btn sm ghost"
+                              data-sg="${x.field}"
+                              data-sg-do="skip"
+                              aria-label="Skip suggestion for ${f.label}"
+                            >
+                              Skip
+                            </button>
+                          </div>`
+                        : html`<span class="sg-state tiny">${x.state === 'used' ? html`${icon('check', 14)}Used` : 'Skipped'}</span>`
+                    }
+                  </li>`;
+                })}
+              </ul>
+            </div>`
+          : ''
+      }
+    </div>`;
   }
   let assistAi = null;
   api
@@ -1356,10 +1479,10 @@ ${s.brief.own_words || ''}</textarea>
     .then((d) => (assistAi = !!d.ai))
     .catch(() => (assistAi = false));
   async function runAssist(btn) {
-    const text = (s.brief.own_words || '').trim();
+    const text = (s.brief.objective || '').trim();
     if (text.length < 15) {
       toast('Write a sentence or two first.', { error: true });
-      return form.querySelector('#f-own')?.focus();
+      return form.querySelector('#f-objective')?.focus();
     }
     btn.disabled = true;
     btn.innerHTML = String(html`<span class="spinner"></span>Reading your words…`);
@@ -1457,12 +1580,21 @@ ${s.brief.own_words || ''}</textarea>
         priority: s.priority,
         approver: s.approver,
         needsApproval,
-        department: s.department,
         watchers: s.watchers,
         files: s.files,
         names,
         errors: errs,
         editable: true,
+        requester: store.profile
+          ? {
+              name: store.profile.name.value,
+              title: store.profile.title.value,
+              vertical: store.profile.vertical.value,
+              department: store.profile.department.value,
+              region: store.profile.needs_region ? store.profile.region.value : '',
+              manager: store.profile.manager_email.value,
+            }
+          : null,
       })}
       <div class="what-next">
         <h3 class="h-small">After you submit</h3>
@@ -1476,7 +1608,7 @@ ${s.brief.own_words || ''}</textarea>
     const i = s.editing;
     const inner =
       i === SI.goal
-        ? html`${titleField()}${stepFields(SI.goal)}`
+        ? html`<div class="fields">${titleField()}${stepQs(SI.goal).map(fieldHtml)}</div>`
         : i === SI.timing
           ? timingHtml()
           : i === SI.references
@@ -1564,6 +1696,7 @@ ${s.brief.own_words || ''}</textarea>
       renderBody();
     } else if (s.step !== SI.summary && step !== s.step) return go(step, id);
     const el =
+      (id.startsWith('file-') && form.querySelector(`#fp-${CSS.escape(id.slice(5))}`)) ||
       form.querySelector(`#f-${CSS.escape(id)}`) ||
       form.querySelector(`[data-f="${id}"]`) ||
       form.querySelector(`[data-field="${id}"] input, [data-field="${id}"] select, [data-field="${id}"] textarea`) ||
@@ -1638,7 +1771,11 @@ ${s.brief.own_words || ''}</textarea>
     else if (top === 'approver') {
       s.approver = t.value.trim().toLowerCase();
       delete s.errors.approver_email;
-      form.querySelector('[data-approver-chip]').innerHTML = String(approverChip());
+      const chip = form.querySelector('[data-approver-chip]');
+      if (chip) chip.innerHTML = String(approverChip());
+      // Their manager, kept on their profile (unless the directory already knows it).
+      if (e.type === 'change' && EMAIL_RE.test(s.approver) && s.approver !== me.email && !approverNotAllowed(s.approver))
+        if (store.profile?.manager_email?.source !== 'directory') saveProfileFields({ manager_email: s.approver }).catch(() => {});
     }
     scheduleSave();
     renderSide();
@@ -1689,11 +1826,16 @@ ${s.brief.own_words || ''}</textarea>
       return main.querySelector('#eip-h')?.focus();
     }
     if ('editDone' in b.dataset) return closeEditInPlace();
-    if ('assistToggle' in b.dataset) {
-      s.assistOpen = !s.assistOpen;
+    if ('profileConfirm' in b.dataset) return confirmProfile(b);
+    if ('askManager' in b.dataset) {
+      s.askManager = true;
       rerenderKeepFocus();
-      if (s.assistOpen) form.querySelector('#f-own')?.focus();
-      return;
+      return form.querySelector('#f-approver_email')?.focus();
+    }
+    if ('allAud' in b.dataset) {
+      s.allAudiences = true;
+      rerenderKeepFocus();
+      return form.querySelector('[data-field="audience"] .chips:last-of-type input')?.focus();
     }
     if ('assistRun' in b.dataset) return runAssist(b);
     if (b.dataset.sg) return onSuggestion(b.dataset.sg, b.dataset.sgDo);
@@ -1816,16 +1958,11 @@ ${s.brief.own_words || ''}</textarea>
     if ('changeType' in b.dataset) {
       const v = await dialog({
         title: 'Change the type of request?',
-        text: 'Each kind of work has its own questions, so you’ll start a new brief. Keep this one as a draft, or delete it.',
-        body: html`<label class="checkbox"><input type="checkbox" name="del" /> Delete this draft</label>`,
+        text: 'Each kind of work has its own questions, so you’ll start a new brief. This one stays in your drafts (delete drafts from My requests → Drafts).',
         confirm: 'Choose another type',
       });
       if (v === null) return;
-      if (v.del) {
-        clearTimeout(timer);
-        s.dirty = false;
-        await api.del(`/api/requests/${r.ref}`).catch(() => {});
-      } else await queueSave();
+      await queueSave();
       ctx.navigate('/new');
     }
   });
@@ -1940,11 +2077,6 @@ ${s.brief.own_words || ''}</textarea>
     }
     if (e.key === 'Escape') {
       if (s.editing !== null) return closeEditInPlace();
-      if (s.assistOpen && form.contains(document.activeElement) && document.activeElement.closest('.assist')) {
-        s.assistOpen = false;
-        rerenderKeepFocus();
-        form.querySelector('[data-assist-toggle]')?.focus();
-      }
     }
   }
   document.addEventListener('keydown', onShortcut);

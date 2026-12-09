@@ -1,7 +1,8 @@
 // The redesigned intake and tracking, clicked the way a person uses it (staging only):
 // Home search → suggested type → focused brief → summary → submit (timed, as a realistic person), "Something else",
-// "Describe it in your own words" (with and without AI), autosave and resume, attachments (picker and drag-and-drop),
-// editing the summary in place, each role's tracking view, answering a "Waiting on you" question, a phone at 375 px,
+// the one-time "Confirm your details" card, "In your own words" with suggestions (with and without AI), audiences by
+// vertical, autosave and resume, attachments with their purpose (picker and drag-and-drop), drafts deleted only from My
+// requests with a double opt-in, editing the summary in place, each role's tracking view, answering a "Waiting on you" question, a phone at 375 px,
 // the keyboard-only path, and no endless animations.
 import { expect, test } from '@playwright/test';
 import { day, P, pageAs } from './helpers.mjs';
@@ -82,11 +83,21 @@ test('a new employee finds the right type from Home and submits a good brief in 
   await noEndlessAnimations(page, 'brief');
   await h.read();
 
-  // Goal
+  // Goal: the first time, Sam checks the details the directory filled in (one click), then says it in their own words.
+  const card = page.locator('[data-profile-card]');
+  if (await card.count()) {
+    await expect(card).toContainText('From the company directory');
+    await expect(card).toContainText('Education');
+    await h.click(card.getByRole('button', { name: 'These are right' }));
+    await expect(card).toHaveCount(0);
+  }
   await h.type(
     page.locator('#f-objective'),
-    'Parents at back-to-school night ask how the phone-free day works. Give them a simple flyer that explains the pouch routine and who to contact, so they feel confident supporting it at home.',
+    'Parents at back-to-school night ask how the phone-free day works. I need a simple flyer that explains the pouch routine and who to contact, so they feel confident supporting it at home.',
   );
+  // Sam works in Education: those audiences come first, the rest one click away.
+  await expect(page.locator('[data-field="audience"]')).toContainText('For Education');
+  await expect(page.locator('[data-field="audience"] label.chip', { hasText: 'Investors' })).toHaveCount(0);
   await h.click(page.locator('label.chip', { hasText: 'Parents & families' }));
   await h.click(cont(page));
   await h.read();
@@ -95,21 +106,25 @@ test('a new employee finds the right type from Home and submits a good brief in 
   await h.click(page.locator('label.chip', { hasText: 'Printed' }));
   await h.type(page.locator('#f-print_qty'), '300');
   await h.click(page.locator('label.choice', { hasText: 'No, please write it' }));
+  await h.click(cont(page));
+  await h.read();
+  // Message
+  // The outline is on the Message step now.
   await h.type(
     page.locator('#f-sections'),
     'How the pouch works, what a normal day looks like, what to do in an emergency, who to contact.',
   );
-  await h.click(cont(page));
-  await h.read();
-  // Message
   await h.type(page.locator('#f-key_message'), 'A phone-free day is simple, and here is how it works for your child.');
   await h.type(page.locator('#f-must_include'), 'School logo next to the Yondr logo. Contact line for the front office. No prices.');
   await h.click(cont(page));
   await h.read();
-  // Timing: a quick date, why, and the approver comes from Sam's manager.
+  // Timing: "When do you need this by?", why; nobody is asked who approves: Sam's manager does.
+  await expect(page.getByText('When do you need this by?')).toBeVisible();
   await h.click(page.locator('.due-chips .chip').filter({ hasText: 'In 2 weeks' }));
   await h.type(page.locator('#f-due_reason'), 'Back-to-school night');
-  await expect(page.locator('#f-approver_email')).toHaveValue(P.morgan);
+  await expect(page.locator('#f-approver_email')).toHaveCount(0);
+  await expect(page.locator('[data-approver-info]')).toContainText('Morgan Manager, your manager,');
+  await expect(page.locator('#f-department')).toHaveCount(0);
   await h.click(cont(page));
   await h.read();
   // References: skip.
@@ -117,9 +132,11 @@ test('a new employee finds the right type from Home and submits a good brief in 
   await h.read();
   // Summary: the readable brief, then submit.
   const doc = page.getByRole('article', { name: 'The brief' });
-  for (const sec of ['Goal', 'Audience', 'Deliverables', 'Key message and must-haves', 'Deadline', 'Approvals and people'])
+  for (const sec of ['Goal', 'Audience', 'Deliverables', 'Key message and must-haves', 'Deadline', 'Approvals and people', 'Requested by'])
     await expect(doc.getByRole('heading', { name: sec })).toBeVisible();
   await expect(doc).toContainText('Back-to-school night');
+  await expect(doc.locator('[data-sec="requester"]')).toContainText('Education');
+  await expect(doc.locator('[data-sec="requester"]')).toContainText('West');
   await h.click(page.locator('[data-submit]'));
   await page.waitForURL(new RegExp(`/requests/${timedRef}/submitted$`));
   const seconds = h.seconds();
@@ -132,6 +149,14 @@ test('a new employee finds the right type from Home and submits a good brief in 
   expect(seconds).toBeLessThan(300);
   expect(slower).toBeLessThan(300);
   expect(await statusOf(page, timedRef)).toBe('pending_approval');
+  // The request keeps who asked and from where, as it was at submit.
+  const snap = (await (await page.context().request.get(`/api/requests/${timedRef}`)).json()).request;
+  expect(snap).toMatchObject({
+    requester_vertical: 'Education',
+    requester_region: 'West',
+    requester_manager: P.morgan,
+    approver_email: P.morgan,
+  });
 
   // The page recorded the time on the brief; the report shows it (owner).
   const owner = await pageAs(browser, P.owner);
@@ -174,28 +199,33 @@ test('"Something else" from Home, and "Make another request"', async ({ browser 
   await page.context().close();
 });
 
-test('"Describe it in your own words": suggestions to use, edit or skip; the flow still works if suggestions fail', async ({ browser }) => {
+test('"In your own words": one box, suggestions to use, edit or skip; the flow still works if suggestions fail', async ({ browser }) => {
   const page = await pageAs(browser, P.jo);
   await page.goto('/');
   await settle(page);
   await page.getByRole('link', { name: /^One-pager, brochure or sell sheet/ }).click();
   await page.waitForURL(/\/edit$/);
-  const toggle = page.getByRole('button', { name: /Describe it in your own words/ });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  // Step 1 order: the name, then the one "In your own words" box, then the audience.
+  await expect(page.locator('#f-objective')).toBeVisible();
+  const order = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-stepbody] .fields > [data-field]')].map((e) => e.getAttribute('data-field')),
+  );
+  expect(order.slice(0, 4)).toEqual(['title', 'project', 'objective', 'audience']);
+  await expect(page.getByText('Describe it in your own words')).toHaveCount(0);
   await page
-    .locator('#f-own')
+    .locator('#f-objective')
     .fill(
       'Parents at back-to-school night keep asking how the phone-free day works. I need a printed flyer, about 300 copies, explaining the pouch routine and who to contact. Our old one is at https://drive.example.com/folder',
     );
-  await page.getByRole('button', { name: 'Suggest answers', exact: true }).click();
+  await page.getByRole('button', { name: 'Suggest answers from this' }).click();
   const list = page.locator('.sg');
   await expect(list.first()).toBeVisible({ timeout: 30_000 });
   // Whatever produced them (Workers AI or the local pass), every suggestion is grounded: nothing about investors etc.
   const text = await page.locator('.suggestions').innerText();
   expect(text).not.toMatch(/Investors|Policymakers/);
-  // Skip one, use one, edit one, then use the rest.
+  // The box itself is never "suggested" back.
+  await expect(page.locator('.sg', { hasText: 'In your own words' })).toHaveCount(0);
+  // Jo works in Commercial, so "Parents & families" is under "All audiences": using the suggestion shows it, ticked.
   const audience = page.locator('.sg', { hasText: 'Who is it for' });
   await expect(audience).toContainText('Parents & families');
   await audience.getByRole('button', { name: /^Use suggestion/ }).click();
@@ -206,15 +236,9 @@ test('"Describe it in your own words": suggestions to use, edit or skip; the flo
     await link.getByRole('button', { name: /^Skip suggestion/ }).click();
     await expect(page.locator('.sg', { hasText: 'Links to examples' })).toContainText('Skipped');
   }
-  const goal = page.locator('.sg', { hasText: 'What is this for' });
-  await goal.getByRole('button', { name: /^Use and edit suggestion/ }).click();
-  await expect(page.locator('#f-objective')).toBeFocused();
-  await expect(page.locator('#f-objective')).not.toHaveValue('');
+  const editable = page.locator('.sg.new').first();
+  if (await editable.count()) await editable.getByRole('button', { name: /^Use and edit suggestion/ }).click();
   if (await page.locator('[data-sg-all]').count()) await page.locator('[data-sg-all]').click();
-  // Esc closes the panel.
-  await page.locator('#f-own').focus();
-  await page.keyboard.press('Escape');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.context().close();
 
   // If the suggestion service fails, the person is told and simply answers the questions.
@@ -224,19 +248,22 @@ test('"Describe it in your own words": suggestions to use, edit or skip; the flo
   );
   await p2.goto('/new/collateral');
   await p2.waitForURL(/\/edit$/);
-  await p2.getByRole('button', { name: /Describe it in your own words/ }).click();
-  await p2.locator('#f-own').fill('A flyer for parents about the phone-free day.');
-  await p2.getByRole('button', { name: 'Suggest answers', exact: true }).click();
+  await p2.locator('#f-objective').fill('A flyer for parents about the phone-free day, for back-to-school night.');
+  await p2.getByRole('button', { name: 'Suggest answers from this' }).click();
   await expect(p2.getByText('Suggestions aren’t available right now.')).toBeVisible();
   await p2.locator('#f-title').fill('Parent flyer');
-  await p2.locator('#f-objective').fill('Explain the phone-free day to parents.');
+  // Jo's vertical's audiences come first; "Show all audiences" reveals the rest.
+  await expect(p2.locator('[data-field="audience"]')).toContainText('For Commercial');
+  await p2.getByRole('button', { name: 'Show all audiences' }).click();
   await p2.locator('label.chip', { hasText: 'Parents & families' }).click();
   await cont(p2).click();
   await expect(p2.getByText(/Step 2 of 6/)).toBeVisible();
   await p2.context().close();
 });
 
-test('drafts autosave and resume from Home; attachments by picker and drag-and-drop; drafts can be deleted', async ({ browser }) => {
+test('drafts autosave and resume from Home; each file says why it is there; drafts are deleted only from My requests, twice confirmed', async ({
+  browser,
+}) => {
   const page = await pageAs(browser, P.sam);
   await page.goto('/new/presentation');
   await page.waitForURL(/\/edit$/);
@@ -244,10 +271,12 @@ test('drafts autosave and resume from Home; attachments by picker and drag-and-d
   await page.locator('#f-title').fill('Autosave check deck');
   await page.locator('#f-objective').fill('Walk new partners through how a phone-free school day works.');
   await expect(page.locator('[data-save]')).toContainText(/Saved/, { timeout: 10_000 });
-  // Leave and come back through Home → Pick up where you left off → Resume.
+  // Leave and come back through Home → Drafts → Resume (Home has no delete).
+  await page.setViewportSize({ width: 1024, height: 900 });
   await page.goto('/');
   await settle(page);
   const draft = page.locator('.draft2', { hasText: 'Autosave check deck' });
+  await expect(draft.getByRole('button', { name: /Delete/ })).toHaveCount(0);
   await draft.getByRole('link', { name: /^Resume/ }).click();
   await expect(page.locator('#f-objective')).toHaveValue('Walk new partners through how a phone-free school day works.');
 
@@ -265,12 +294,28 @@ test('drafts autosave and resume from Home; attachments by picker and drag-and-d
   await page.locator('[data-drop]').dispatchEvent('dragover', { dataTransfer: dt });
   await page.locator('[data-drop]').dispatchEvent('drop', { dataTransfer: dt });
   await expect(page.locator('.file-list')).toContainText('partner-logo.png');
+  // Each file asks why it's here; "Other" needs a note. Continue says so until it's answered.
+  await cont(page).click();
+  await expect(page.locator('.file-list .error-text:not([hidden])').first()).toContainText('Say why you’re adding this file.');
+  const logo = page.locator('.file-list li', { hasText: 'partner-logo.png' });
+  await logo.getByLabel(/Why are you adding it/).selectOption('use');
+  await logo.getByLabel(/Note/).fill('Put it next to our logo on the cover');
+  await expect(page.locator('[data-save]')).toContainText(/Saved/, { timeout: 10_000 });
   await page.locator('[data-f="reference_links"]').first().fill('https://assets.overyondrdev.com/a/example');
   await page.getByRole('button', { name: 'Add another link' }).click();
   await expect(page.locator('[data-f="reference_links"]')).toHaveCount(2);
   await page.getByRole('button', { name: 'Remove link 2' }).click();
   await page.getByRole('button', { name: 'Remove old-deck-notes.txt' }).click();
   await expect(page.locator('.file-list')).not.toContainText('old-deck-notes.txt');
+  const saved = (await (await page.context().request.get(`/api/requests/${ref}`)).json()).files;
+  expect(saved.find((f) => f.name === 'partner-logo.png')).toMatchObject({
+    purpose: 'use',
+    purpose_note: 'Put it next to our logo on the cover',
+  });
+  // The summary shows it.
+  await page.locator('.step-btn', { hasText: 'Summary' }).click();
+  await expect(page.getByRole('article', { name: 'The brief' })).toContainText('Use in the design: Put it next to our logo on the cover');
+  await page.locator('.step-btn', { hasText: 'References' }).click();
   await page.getByRole('button', { name: /^Back/ }).click();
   await expect(page.getByText(/Step 4 of 6/)).toBeVisible();
   // "What would make this brief great" nudges jump to their question.
@@ -278,13 +323,27 @@ test('drafts autosave and resume from Home; attachments by picker and drag-and-d
   const tip = page.locator('.tip').first();
   await tip.click();
   await expect(page.locator('main :focus')).toHaveCount(1);
-  // Delete the draft from Home.
-  await page.goto('/');
+  // No delete inside the brief ("Change type" keeps the draft).
+  await expect(page.getByRole('button', { name: /Delete/ })).toHaveCount(0);
+  // Delete it from My requests → Drafts: the button, then a dialog that needs "I understand" ticked.
+  await page.goto('/requests');
   await settle(page);
-  await page.getByRole('button', { name: 'Delete draft Autosave check deck' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete draft' }).click();
-  await expect(page.locator('.draft2', { hasText: 'Autosave check deck' })).toHaveCount(0);
+  const drafts = page.locator('[data-group="drafts"]');
+  await expect(page.locator('[data-group]')).toHaveCount(3);
+  await drafts.getByRole('button', { name: 'Delete draft Autosave check deck' }).click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByRole('button', { name: 'Delete draft' }).click();
+  await expect(dlg).toBeVisible(); // not ticked yet: nothing happens
+  expect(await statusOf(page, ref)).toBe('draft');
+  await dlg.getByLabel(/I understand/).check();
+  await dlg.getByRole('button', { name: 'Delete draft' }).click();
+  await expect(drafts.locator('.g-row', { hasText: 'Autosave check deck' })).toHaveCount(0);
   expect(await statusOf(page, ref)).toBe('HTTP 404');
+  // The API refuses a delete without the confirmation.
+  const other = (await (await page.context().request.post('/api/requests', { headers: H, data: { type_id: 'copywriting' } })).json())
+    .request;
+  expect((await page.context().request.delete(`/api/requests/${other.ref}`, { headers: H })).status()).toBe(400);
+  expect((await page.context().request.delete(`/api/requests/${other.ref}?confirm=delete`, { headers: H })).status()).toBe(200);
   await page.context().close();
 });
 
@@ -417,7 +476,7 @@ test('keyboard only: from the search field to a submitted brief', async ({ brows
   await page.keyboard.press('Enter');
   await page.waitForURL(/\/edit$/);
   const ref = page.url().match(/MR-\d+/)[0];
-  // Title is prefilled from the search; the goal field has focus.
+  // Title is prefilled from the search; the "In your own words" box has focus.
   await expect(page.locator('#f-objective')).toBeFocused();
   await page.keyboard.type('Help partners pitch a phone-free day to district leaders.');
   // Tab to the audience chips; Space ticks one.
@@ -428,12 +487,16 @@ test('keyboard only: from the search field to a submitted brief', async ({ brows
   // Details for a deck: radio groups with arrow keys, the format select, Enter on a text field continues.
   await page.locator('[data-f="purpose"]').first().focus();
   await page.keyboard.press('Space');
-  await page.locator('[data-f="starting_point"]').first().focus();
-  await page.keyboard.press('Space');
   await page.locator('#f-file_format').focus();
   await page.keyboard.press('ArrowDown');
-  await page.locator('#f-presenter').focus();
-  await page.keyboard.type('Kai, Partnerships Manager');
+  // "Is there a specific number of slides?" Yes → how many (the yes/no number question).
+  await expect(page.getByText('Is there a specific number of slides?')).toBeVisible();
+  await expect(page.locator('#f-count')).toHaveCount(0);
+  await page.locator('[data-f="has_count"][value="yes"]').focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#f-count')).toBeVisible();
+  await page.locator('#f-count').focus();
+  await page.keyboard.type('12');
   await page.keyboard.press('Enter');
   await expect(page.getByText(/Step 3 of 6/)).toBeVisible();
   // Alt+← goes back, Ctrl+Enter forward.
