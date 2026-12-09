@@ -85,6 +85,46 @@ async function people() {
 
 const base = (objective, audience) => ({ objective, audience, region: ['United States'] });
 const SAMPLES = [
+  // Sam's own work in every state a requester meets (the home page and video walk-through use these).
+  {
+    by: 'sam',
+    type: 'social_media',
+    title: 'LinkedIn posts for the spring webinar',
+    due: 16,
+    to: 'needs_info',
+    ask: 'Should these go out from the Yondr page, or from your profile too? And do you have a speaker photo we can use?',
+    brief: {
+      ...base('Get district leaders to register for the spring webinar.', ['Schools (K-12)']),
+      platforms: ['LinkedIn'],
+      account: 'yondr',
+      post_count: 3,
+      content_idea: 'A save-the-date, a speaker spotlight and a last-call reminder.',
+    },
+  },
+  {
+    by: 'sam',
+    type: 'collateral',
+    title: 'Parent FAQ handout for open house',
+    due: 9,
+    to: 'in_review',
+    brief: {
+      ...base('Answer the questions parents ask most at open house, so staff can point to one page.', ['Parents & families']),
+      piece: 'faq',
+      usage: ['Printed', 'Emailed as PDF'],
+      print_qty: 250,
+      print_size: 'US Letter',
+      content_ready: 'partial',
+      key_message: 'The phone-free day is simple, and here is who to ask.',
+    },
+  },
+  {
+    by: 'sam',
+    type: 'video',
+    title: 'Short explainer for the district website',
+    due: 25,
+    to: 'draft',
+    brief: { ...base('Show how the pouch works in under a minute.', ['Parents & families', 'Schools (K-12)']) },
+  },
   {
     by: 'sam',
     type: 'presentation',
@@ -339,7 +379,7 @@ async function advance(s) {
   if (s.to === 'needs_info')
     return void (await call(maker, 'POST', `/api/requests/${ref}/comments`, {
       kind: 'question',
-      body: 'Which court systems is this for, and do you have the latest pricing sheet?',
+      body: s.ask || 'Which court systems is this for, and do you have the latest pricing sheet?',
       blocking: true,
     }));
   if (s.to === 'on_hold')

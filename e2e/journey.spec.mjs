@@ -16,26 +16,27 @@ test('requester briefs and submits a copywriting request', async ({ browser }) =
   await expect(page).toHaveURL(/\/requests\/MR-\d+\/edit/);
   ref = page.url().match(/MR-\d+/)[0];
 
-  // Step 1: the brief.
+  // Goal.
   await page.getByLabel(/Give it a short name/).fill(TITLE);
   await page.getByLabel(/What is this for, and what should it achieve/).fill('Re-engage districts that asked for pricing last spring.');
   await page.locator('label.chip', { hasText: 'Schools (K-12)' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
-  // Step 2: details for copywriting.
+  // Details for copywriting.
   await page.locator('label.choice', { hasText: 'Email' }).first().click();
   await page.locator('label.choice', { hasText: 'Write it new' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
-  // Step 3: timing and people (the approver defaults to the requester's manager).
+  // Message (optional), then timing and approval (the approver defaults to the requester's manager).
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('#f-due_date').fill(day(30));
   await expect(page.locator('#f-approver_email')).toHaveValue(P.morgan);
   await page.getByRole('button', { name: 'Continue' }).click();
 
-  // Step 4: files and links (none), then review and submit.
+  // References (none), then the summary and submit.
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[data-submit]').click();
-  await page.waitForURL(new RegExp(`/requests/${ref}$`));
+  await page.waitForURL(new RegExp(`/requests/${ref}/submitted$`));
   await expect.poll(() => statusOf(page)).toBe('pending_approval');
   await page.context().close();
 });
@@ -79,9 +80,9 @@ test('requester sees it in review, accepts it and sees it delivered', async ({ b
   await page.locator('[data-act="accept"]').first().click();
   await confirmDialog(page);
   await expect.poll(() => statusOf(page)).toBe('completed');
-  // What the requester sees: the progress bar ends at "Delivered", and the request is listed as delivered.
+  // What the requester sees: the tracker ends at "Done", and the request is listed as delivered.
   await page.reload();
-  await expect(page.getByRole('navigation', { name: 'Progress' }).getByText('Delivered')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Progress' }).getByText('Done', { exact: true })).toBeVisible();
   await page.goto('/requests');
   await expect(page.getByRole('main').getByText(TITLE)).toBeVisible();
   await page.context().close();

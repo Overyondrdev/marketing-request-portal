@@ -3,9 +3,35 @@
 **https://requests.overyondrdev.com** — one place for anyone at Yondr to ask marketing for work, get it approved,
 and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade show kits and everything between.
 
-- **A brief that asks the right questions.** 25 request types in 8 categories (including sales kits), each with its own questions; answers
-  reveal follow-up questions only when they apply. A live _brief strength_ meter and tips show what would save a round
-  of questions. Requesters say when they need it; whoever picks the work up gives an estimated delivery date.
+- **"What do you need from Marketing?"** Home starts with one search field: type a few words ("a flyer for
+  back-to-school night") and it suggests the closest request types as you type (`suggestTypes()` in `catalog.js`:
+  stop words, plurals and everyday synonyms), with _Something else_ always offered; the words become the draft's title.
+  Below it: popular types as cards (`FEATURED`), drafts to pick up, and **your requests** as cards with a five-step
+  tracker (Submitted → Approved → In progress → Ready for your review → Done; `TRACKER`/`trackerOf()` in
+  `workflow.js`), who's on it, the due date, and the one thing you need to do (`nextAction()`: "Answer 1 question",
+  "Review the work", "Revise and resubmit", "Approve or decline"). A card shows how long a type usually takes only from
+  real delivered requests (median, at least 3); there is no fixed turnaround per type.
+- **A brief that takes a few minutes and gives a designer what they need.** 25 request types in 8 categories, each with
+  its own questions; answers reveal follow-up questions only when they apply. The brief is six focused steps (Goal,
+  Details, Message, Timing, References, Summary; `FLOW_STEPS`), with a progress bar and "About n min left" estimated
+  from the questions still shown (`estimateSeconds()`). Good and vague example answers sit under key questions
+  (`examples`). Quick dates (in 1 week / 2 weeks / a month, plus the usual time when there is data), "why that date",
+  the approver prefilled from your manager. _What would make this brief great_ lists 1–3 nudges that jump to the
+  question. Drafts save as you type. The summary is the brief as a manager and designer read it (goal, audience,
+  deliverables, key message and must-haves, references, deadline and why, approvals), and each section is edited in
+  place. After submitting: what happens next, who acts, and a link to track it (`/requests/:ref/submitted`).
+  Keyboard: Enter continues from a text field, Ctrl/Cmd+Enter from anywhere, Alt+← goes back, Esc closes panels.
+- **Describe it in your own words** (optional, first step). The person writes a paragraph and gets suggested answers to
+  Use, Edit or Skip (or Use all). `src/api/assist.ts`: Workers AI (binding `AI`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
+  the same as yondr-ops and yondr-feedback) restructures only what they wrote; the Worker then drops any answer that
+  isn't a valid option or isn't grounded in the text (most of its words must come from the paragraph; numbers and links
+  must appear in it; no dates). Without AI (no binding, an error, the per-person limit of 20 per 10 minutes) a local
+  pass suggests the goal, the options and audiences the text names, and its links. The paragraph is kept with the brief
+  (`own_words`) for the designer. `GET /api/assist` says whether AI is on; `POST /api/assist/brief` `{ type_id, text }`.
+- **Time to submit** is measured (migration `0004_brief_timing.sql`): when the draft started, the first submission, the
+  seconds the brief was on screen and in use (counted by the page while visible and touched in the last minute, sent
+  with autosaves, capped) and whether "Describe it" was used. Reports → _Time to submit a brief_: median minutes in
+  use, the share under 5 minutes, median clock time, and how many used "Describe it".
 - **Approval.** Requests go to the requester's manager (set once in Settings, changeable per request) by email and
   in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
   it on every save, submission and approval. Approvers approve, decline with a reason, or ask a question first. A lead
@@ -102,6 +128,8 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 | `public/js/shared/catalog.js`                   | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
 | `public/js/shared/workflow.js`                  | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
 | `public/js/app.js`, `public/js/views/*`         | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
+| `public/js/lib/brief-ui.js`                     | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
+| `src/api/assist.ts`                             | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
 | `public/css/*`                                  | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
 | `migrations/`                                   | D1 schema (`yondr-marketing-requests-db`)                                                                    |
 | `test/`                                         | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
@@ -139,7 +167,30 @@ npm run format                        # fix formatting
 
 **Adding or changing a request type** is a change to `public/js/shared/catalog.js` only: add it to `TYPES` with its
 questions. The form, validation, brief score, emails, exports and reports pick it up. Keep ids stable (they are stored
-with requests). `test/shared.test.ts` checks the catalog is well formed.
+with requests). `test/shared.test.ts` checks the catalog is well formed. A type is:
+
+```js
+{
+  id: 'flyer_pack',               // stable: stored with requests
+  category: 'design',             // one of CATEGORIES
+  name: 'Flyer pack',
+  icon: 'page',                   // a name from ICONS in public/js/lib/ui.js
+  requiresApproval: true,         // leads can override per type in People & routing
+  summary: 'One line people recognise it by.',
+  keywords: ['flyer', 'handout'], // words people type on Home (also add everyday synonyms to SYNONYMS)
+  deliverables: 'What they get.',
+  fields: [                       // its own questions, asked in the Details step
+    { id: 'piece', label: 'What piece?', type: 'cards', required: true, options: [{ value: 'a5', label: 'A5 flyer' }, …] },
+    { id: 'qty', label: 'How many?', type: 'number', showIf: { field: 'piece', equals: 'a5' }, weight: 1 },
+  ],
+  // optional: titleExample, departments: ['Sales'], verticals: ['Schools (K-12)'] (see typesFor())
+}
+```
+
+To put a type on Home, add its id to `FEATURED`. A question can be moved to another step with `step` (`FLOW_STEPS` ids),
+and can show `examples: { good, avoid }` (clearly generic; never invented facts or figures). **Departments and verticals
+later:** tag types with `departments` / `verticals` and filter with `typesFor({ department, vertical })` (untagged types
+are for everyone); Home already lists `typesFor({})`, so a per-department home is a one-line change.
 
 **Changing the database:** add a new numbered file in `migrations/` (never edit an applied one) and run
 `npm run migrate:local`. Deploys apply new migrations before the new code goes live.

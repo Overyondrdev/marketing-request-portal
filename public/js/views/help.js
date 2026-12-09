@@ -20,7 +20,15 @@ const FAQ = [
   ],
   [
     'How do I see where my request is?',
-    'Open it. The progress bar shows each stage with dates, and “Waiting on” shows exactly who has the next move. You also get a notification at every step.',
+    'Home lists your requests with a five-step tracker (Submitted, Approved, In progress, Ready for your review, Done), who is working on it, the due date, and anything you need to do, such as “Answer 1 question”. Open a request for the dates of each step and the whole conversation. You also get a notification at every step.',
+  ],
+  [
+    'What is “Describe it in your own words”?',
+    'An optional shortcut on the first step of a brief: write or paste a paragraph about what you need, and the portal suggests answers to the questions from your words. You use, edit or skip each one; nothing is added until you choose it, and nothing is invented. The paragraph is kept with your brief for the designer.',
+  ],
+  [
+    'How long does a brief take?',
+    'A few minutes. The brief asks only the questions that matter for the kind of work, one short step at a time, and shows about how long is left. Drafts save as you type, so you can stop and pick it up later from Home.',
   ],
   [
     'Where are ads reviewed?',

@@ -6,6 +6,9 @@ export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
       wrangler: { configPath: './wrangler.jsonc' },
+      // No Cloudflare account in tests or CI: the Workers AI binding stays local (calls fail, and the "Describe it"
+      // suggestions fall back to the no-AI path, which test/assist.test.ts covers; it stubs env.AI for the AI path).
+      remoteBindings: false,
       miniflare: {
         // Test-only: migrations to apply, and a local identity (the Access check is tested separately).
         bindings: {

@@ -37,7 +37,7 @@ test('only people marked as approvers can be chosen to approve', async ({ browse
   expect(ok.status()).toBe(200);
   // The wizard says so too, before anything is saved.
   await sam.goto(`/requests/${ref}/edit`);
-  await sam.getByRole('button', { name: /Timing & people/ }).click();
+  await sam.getByRole('button', { name: /Timing/ }).click();
   await sam.locator('#f-approver_email').fill(P.kai);
   await sam.locator('#f-due_date').focus();
   await expect(sam.locator('#e-approver_email')).toContainText('aren’t set up to approve');

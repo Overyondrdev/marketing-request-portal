@@ -8,6 +8,7 @@ import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
+import { assistBrief, assistStatus } from './api/assist';
 import { reminders } from './cron';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
@@ -26,6 +27,8 @@ const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/people$/, (env) => directory(env)],
   ['GET', /^\/api\/catalog$/, (env) => catalogSettings(env)],
   ['GET', /^\/api\/home$/, (env, _c, me) => home(env, me)],
+  ['GET', /^\/api\/assist$/, (env) => assistStatus(env)],
+  ['POST', /^\/api\/assist\/brief$/, (env, _c, me, req) => assistBrief(env, me, req)],
   ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email))],
   [
     'POST',

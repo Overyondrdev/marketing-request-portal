@@ -1,6 +1,14 @@
 // Requests: list, home summary, create (draft), read, edit, and every workflow action.
 
-import { TYPE_BY_ID, validateBrief, cleanBrief, briefScore, visibleFields, formatAnswer } from '../../public/js/shared/catalog.js';
+import {
+  TYPE_BY_ID,
+  validateBrief,
+  cleanBrief,
+  briefScore,
+  visibleFields,
+  formatAnswer,
+  businessDaysBetween,
+} from '../../public/js/shared/catalog.js';
 import {
   ACTIONS,
   STATUSES,
@@ -35,6 +43,10 @@ const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
   assignee_email, awaiting_email, department, due_date, estimated_date, brief_score, revision_count, rating, created_at, updated_at, submitted_at,
   approved_at, started_at, first_delivery_at, completed_at, closed_at`;
+
+// Open questions addressed to the person asking (bound as the first parameter): their next action on a request.
+const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
+  AND c.resolved_at IS NULL AND c.to_email = ?1) AS my_questions`;
 
 function summary(r: Req | any) {
   return {
@@ -130,10 +142,11 @@ export async function list(env: Env, me: Me, url: URL) {
   const { results } = await env.DB.prepare(
     `SELECT ${LIST_COLUMNS},
        (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind IN ('comment','question')) AS comment_count,
-       (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question' AND c.resolved_at IS NULL) AS open_questions
+       (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question' AND c.resolved_at IS NULL) AS open_questions,
+       ${MY_QUESTIONS}
      FROM requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order} LIMIT ${limit}`,
   )
-    .bind(...args)
+    .bind(me.email, ...args)
     .all<any>();
   const items = results.map(summary);
   const names = await namesFor(
@@ -149,7 +162,7 @@ export async function home(env: Env, me: Me) {
   const stmts = [
     // Waiting on me (as requester, approver, assignee, or a question addressed to me).
     env.DB.prepare(
-      `SELECT ${LIST_COLUMNS} FROM requests WHERE
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE
         (requester_email = ?1 AND status IN ('in_review','rejected'))
         OR (approver_email = ?1 AND status = 'pending_approval')
         OR (status = 'needs_info' AND COALESCE(awaiting_email, requester_email) = ?1)
@@ -158,13 +171,18 @@ export async function home(env: Env, me: Me) {
        ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date LIMIT 100`,
     ).bind(me.email),
     env.DB.prepare(
-      `SELECT ${LIST_COLUMNS} FROM requests WHERE requester_email = ? AND (status NOT IN ('completed','cancelled') OR closed_at > ?)
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE requester_email = ?1 AND (status NOT IN ('completed','cancelled') OR closed_at > ?2)
        ORDER BY updated_at DESC LIMIT 100`,
     ).bind(me.email, new Date(Date.now() - 14 * 864e5).toISOString()),
     env.DB.prepare(
-      `SELECT ${LIST_COLUMNS} FROM requests WHERE status NOT IN ('draft','completed','cancelled')
-        AND id IN (SELECT request_id FROM watchers WHERE email = ?) ORDER BY updated_at DESC LIMIT 50`,
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE status NOT IN ('draft','completed','cancelled')
+        AND id IN (SELECT request_id FROM watchers WHERE email = ?1) ORDER BY updated_at DESC LIMIT 50`,
     ).bind(me.email),
+    // How long each type usually takes, from real delivered requests (submitted → delivered, last 12 months).
+    env.DB.prepare(
+      `SELECT type_id, submitted_at, completed_at FROM requests WHERE status = 'completed' AND submitted_at IS NOT NULL
+        AND completed_at > ? ORDER BY completed_at DESC LIMIT 1000`,
+    ).bind(new Date(Date.now() - 365 * 864e5).toISOString()),
   ];
   if (isMarketing(me)) {
     stmts.push(
@@ -189,7 +207,34 @@ export async function home(env: Env, me: Me) {
     env,
     [...waiting, ...mine, ...watching].flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
   );
-  return json({ waiting, mine, watching, names, team: isMarketing(me) ? res[3].results[0] : null });
+  return json({
+    waiting,
+    mine,
+    watching,
+    names,
+    usual: usualDays(res[3].results as any[]),
+    team: isMarketing(me) ? res[4].results[0] : null,
+  });
+}
+
+/**
+ * Typical working days from submission to delivery per type: the median, only for types with at least 3 delivered
+ * requests (there is no fixed turnaround per type; the assignee estimates each request).
+ */
+export function usualDays(rows: { type_id: string; submitted_at: string; completed_at: string }[]) {
+  const by: Record<string, number[]> = {};
+  for (const r of rows) {
+    const d = businessDaysBetween(r.submitted_at.slice(0, 10), r.completed_at.slice(0, 10));
+    if (d >= 0) (by[r.type_id] ||= []).push(d);
+  }
+  const out: Record<string, { days: number; n: number }> = {};
+  for (const [t, xs] of Object.entries(by)) {
+    if (xs.length < 3) continue;
+    xs.sort((a, b) => a - b);
+    const m = xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2;
+    out[t] = { days: Math.max(1, Math.round(m)), n: xs.length };
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ create a draft
@@ -213,10 +258,10 @@ export async function create(env: Env, me: Me, request: Request) {
   // The requester's manager is the default approver, if they may approve.
   const approver = me.manager_email && !(await approverProblem(env, me.manager_email)) ? me.manager_email : null;
   const row = await env.DB.prepare(
-    `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at,
+       brief_started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(typeId, type.category, title, me.email, approver, me.department, JSON.stringify(brief), ts, ts)
+    .bind(typeId, type.category, title, me.email, approver, me.department, JSON.stringify(brief), ts, ts, ts)
     .first<{ id: number }>();
   const id = row!.id;
   await env.DB.prepare('UPDATE requests SET ref = ? WHERE id = ?').bind(refOf(id), id).run();
@@ -295,6 +340,18 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
     changed.push(col);
   };
 
+  // Brief timing (Reports → time to submit): the requester's own draft only; never logged as an edit.
+  if (r.status === 'draft' && rel.requester) {
+    const secs = Math.round(Number(b.active_seconds));
+    if (Number.isFinite(secs) && secs > 0) {
+      sets.push('brief_active_seconds = MIN(COALESCE(brief_active_seconds, 0) + ?, 86400)');
+      args.push(Math.min(secs, 600));
+    }
+    if (b.assisted === 'ai' || b.assisted === 'local') {
+      sets.push('brief_assisted = ?');
+      args.push(b.assisted === 'ai' ? 1 : 2);
+    }
+  }
   if ('title' in b) set('title', str(b.title, 160));
   if ('brief' in b && editBrief) {
     if (!b.brief || typeof b.brief !== 'object') fail(400, 'The brief should be an object.');
@@ -439,6 +496,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         submitted_at: r.submitted_at && action === 'submit' ? r.submitted_at : ts,
         decided_at: null,
       });
+      if (!(r as any).first_submitted_at) updates.first_submitted_at = ts;
       detail.brief_score = score;
       if (!needsApproval) {
         to = 'approved';

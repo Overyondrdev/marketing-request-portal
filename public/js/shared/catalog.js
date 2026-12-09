@@ -1,24 +1,30 @@
 // The request catalog: every kind of work marketing takes on, and the questions that make a complete brief for it.
 // Shared by the browser (renders the form) and the Worker (validates and scores briefs), so it must stay plain,
 // dependency-free JavaScript. Admins can switch types off and change approval and default assignee from
-// the portal (type_settings); everything else is edited here.
+// the portal (type_settings); everything else is edited here. README "Adding or changing a request type".
 //
 // Field types: text, textarea, select, cards (big single-choice tiles), multi (chips), date, daterange, number,
 // money, url, links (several URLs), toggle, address.
 // showIf: { field, equals | in | truthy } shows a question only when it applies.
 // weight: how much an optional answer adds to the brief score (required answers weigh 3).
-// There is no fixed turnaround per type: whoever picks the work up estimates its delivery date (workflow.js).
+// step: which step of the brief asks it (FLOW_STEPS ids). Type questions default to 'details'.
+// examples: { good, avoid } shown under a question as a good and a weak answer (clearly generic, no facts or figures).
+// Types may carry `departments` and `verticals` tags (typesFor() filters by them; untagged = for everyone), and
+// `titleExample`. There is no fixed turnaround per type: whoever picks the work up estimates its delivery date
+// (workflow.js); Home shows how long a type usually takes only from real delivered requests.
 
 /** @typedef {{ value: string, label: string, hint?: string }} Option */
+/** @typedef {{ good?: string, avoid?: string }} Examples */
 /** @typedef {{ field: string, equals?: any, in?: any[], truthy?: boolean }} Cond */
 /**
  * @typedef {{ id: string, label: string, type: string, required?: boolean, help?: string, placeholder?: string,
  *   options?: (string|Option)[], showIf?: Cond, min?: number, max?: number, maxLength?: number, weight?: number,
- *   width?: 'half'|'full', example?: string }} Field
+ *   width?: 'half'|'full', example?: string, step?: string, examples?: Examples, assist?: boolean }} Field
  */
 /**
  * @typedef {{ id: string, category: string, name: string, summary: string, icon: string, keywords: string[],
- *   requiresApproval: boolean, deliverables: string, fields: Field[], adLibrary?: boolean }} RequestType
+ *   requiresApproval: boolean, deliverables: string, fields: Field[], adLibrary?: boolean, titleExample?: string,
+ *   departments?: string[], verticals?: string[] }} RequestType
  */
 
 export const CATEGORIES = [
@@ -73,21 +79,52 @@ export const PRIORITIES = [
   { value: 'urgent', label: 'Urgent', hint: 'Blocking a deal, launch or event' },
 ];
 
-// Questions every request answers (step 2, "The brief"). Type questions follow in step 3.
+// The steps of the brief, in order. Each base question names its step; a type's own questions are 'details'.
+// `minutes` is only a fallback: the page estimates time left from the questions actually shown (estimateSeconds).
+export const FLOW_STEPS = [
+  { id: 'goal', label: 'Goal', title: 'What is it for?', lede: 'The goal and the audience matter more than the format.' },
+  {
+    id: 'details',
+    label: 'Details',
+    title: 'The specifics',
+    lede: 'Questions for this kind of work. Skip what you don’t know; marketing will ask.',
+  },
+  {
+    id: 'message',
+    label: 'Message',
+    title: 'What should it say?',
+    lede: 'The one thing people must take away, and anything it must include or avoid.',
+  },
+  { id: 'timing', label: 'Timing', title: 'When, and who approves it', lede: 'The date you need it, why, and who signs it off.' },
+  {
+    id: 'references',
+    label: 'References',
+    title: 'Show what you mean',
+    lede: 'Drafts, examples, logos, data or links. Anything that helps.',
+  },
+  { id: 'summary', label: 'Summary', title: 'Check your brief', lede: 'This is what your manager and the marketing team will read.' },
+];
+
+// Questions every request answers. Type questions follow in the 'details' step.
 /** @type {Field[]} */
 export const BASE_FIELDS = [
   {
     id: 'objective',
+    step: 'goal',
     label: 'What is this for, and what should it achieve?',
     type: 'textarea',
     required: true,
     help: 'The business goal, not the format. What should people think, feel or do after seeing it?',
-    placeholder:
-      'e.g. Help our sales team win district-wide deals by showing superintendents the results other districts have seen in their first year.',
+    placeholder: 'e.g. Help families understand how the phone-free day works, so they support it at home.',
+    examples: {
+      good: 'Give parents at back-to-school night a simple explanation of the phone-free day, so they know what to expect and who to ask.',
+      avoid: 'Make a flyer.',
+    },
     maxLength: 2000,
   },
   {
     id: 'audience',
+    step: 'goal',
     label: 'Who is it for?',
     type: 'multi',
     required: true,
@@ -96,37 +133,70 @@ export const BASE_FIELDS = [
   },
   {
     id: 'audience_detail',
+    step: 'goal',
     label: 'Anything specific about the audience?',
     type: 'text',
     weight: 1,
-    placeholder: 'e.g. Superintendents and principals in Texas districts already piloting Yondr',
+    placeholder: 'e.g. Principals in districts that already use pouches',
     maxLength: 300,
   },
-  { id: 'region', label: 'Where will it be used?', type: 'multi', options: REGIONS, weight: 1 },
   {
     id: 'key_message',
+    step: 'message',
     label: 'The one thing they must take away',
     type: 'text',
     weight: 2,
-    placeholder: 'e.g. Phone-free schools see fewer disciplinary incidents and more engaged students.',
+    help: 'One plain sentence. If they remember nothing else, they remember this.',
+    placeholder: 'e.g. Starting is simple, and we help at every step.',
     maxLength: 300,
   },
   {
     id: 'must_include',
+    step: 'message',
     label: 'Must include or avoid',
     type: 'textarea',
     weight: 1,
     help: 'Required logos, legal lines, product names, facts that must be checked, things not to say.',
+    placeholder: 'e.g. Partner logo next to ours. No prices. Contact line for the front office.',
     maxLength: 2000,
+  },
+  { id: 'region', step: 'message', label: 'Where will it be used?', type: 'multi', options: REGIONS, weight: 1 },
+  {
+    id: 'due_reason',
+    step: 'timing',
+    label: 'Why that date?',
+    type: 'text',
+    weight: 1,
+    help: 'An event, a launch, a meeting? It helps marketing plan, and tells your manager what’s at stake.',
+    placeholder: 'e.g. Back-to-school night is on that evening',
+    maxLength: 300,
   },
   {
     id: 'reference_links',
+    step: 'references',
     label: 'Links to examples, drafts or shared folders',
     type: 'links',
     weight: 2,
-    help: 'Google Drive, Dropbox, Figma, examples you like: anything that shows what you mean.',
+    help: 'Google Drive, Dropbox, Figma, the Asset Library, examples you like: anything that shows what you mean.',
+  },
+  {
+    // Filled by "Describe it in your own words" (never asked as a question): kept so the designer sees how the
+    // requester put it.
+    id: 'own_words',
+    step: 'goal',
+    label: 'In your own words',
+    type: 'textarea',
+    weight: 0,
+    assist: true,
+    maxLength: 4000,
   },
 ];
+
+/** The step a question is asked in. */
+export const stepOf = (f) => f.step || 'details';
+
+// The request types shown as cards on Home (the rest are one click away under "All request types").
+export const FEATURED = ['presentation', 'collateral', 'graphic_design', 'social_media', 'email_campaign', 'event_support', 'video'];
 
 const yesNo = [
   { value: 'yes', label: 'Yes' },
@@ -214,7 +284,7 @@ export const TYPES = [
       },
       { id: 'publication', label: 'Which publication?', type: 'text', required: true, showIf: { field: 'publish_where', equals: 'guest' } },
       { id: 'topic', label: 'Topic or working title', type: 'text', required: true, maxLength: 200 },
-      { id: 'byline', label: 'Whose name goes on it?', type: 'text', weight: 2, placeholder: 'e.g. Graham Dugoni, Founder & CEO' },
+      { id: 'byline', label: 'Whose name goes on it?', type: 'text', weight: 2, placeholder: 'e.g. Name and job title' },
       {
         id: 'sources',
         label: 'Sources, data or people to interview',
@@ -1610,6 +1680,124 @@ export function searchTypes(q, types = TYPES) {
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s)
     .map((x) => x.t);
+}
+
+// Everyday words that mean the same thing as a catalog keyword (the intent search on Home).
+const SYNONYMS = {
+  flier: 'flyer',
+  leaflet: 'flyer',
+  handouts: 'handout',
+  pamphlet: 'brochure',
+  slide: 'slides',
+  slidedeck: 'deck',
+  powerpoint: 'powerpoint',
+  vid: 'video',
+  clip: 'video',
+  reel: 'video',
+  photos: 'photo',
+  picture: 'photo',
+  posters: 'poster',
+  banners: 'banner',
+  signs: 'sign',
+  ads: 'ad',
+  advert: 'ad',
+  advertising: 'ad',
+  emails: 'email',
+  newsletters: 'newsletter',
+  webpage: 'page',
+  booth: 'booth',
+  conference: 'conference',
+  logo: 'logo',
+  logos: 'logo',
+  template: 'template',
+  templates: 'template',
+  shirt: 'shirts',
+  tshirt: 't-shirts',
+  posts: 'post',
+};
+const STOP = new Set(
+  'a an and the for of to in on at by with from my our we i me need needs want would like some new please about into this that it is be can help make create get do some few any'.split(
+    ' ',
+  ),
+);
+const norm = (w) => {
+  const x = w.replace(/[^a-z0-9-]/g, '');
+  if (SYNONYMS[x]) return SYNONYMS[x];
+  return x.length > 3 && x.endsWith('s') && !x.endsWith('ss') ? x.slice(0, -1) : x;
+};
+
+/**
+ * Forgiving intent search for Home: "flyer for back to school night" → the closest types, best first.
+ * Unlike searchTypes, not every word has to match: stop words are ignored, plurals and everyday synonyms count, and
+ * multi-word keywords ("trade show") match as phrases. Returns at most `limit` types with a score above zero.
+ */
+export function suggestTypes(q, types = TYPES, limit = 3) {
+  const text =
+    ' ' +
+    String(q || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9 -]/g, ' ')
+      .replace(/\s+/g, ' ') +
+    ' ';
+  const words = text
+    .trim()
+    .split(' ')
+    .filter((w) => w && !STOP.has(w))
+    .map(norm)
+    .filter((w) => w.length > 1);
+  if (!words.length) return [];
+  return types
+    .filter((t) => t.id !== 'other')
+    .map((t) => {
+      let s = 0;
+      const kws = t.keywords.map((k) => k.toLowerCase());
+      for (const k of kws) if (k.includes(' ') && text.includes(' ' + k + ' ')) s += 8;
+      const name = t.name.toLowerCase();
+      const hay = [name, t.summary.toLowerCase(), ...kws].join(' ');
+      for (const w of words) {
+        if (kws.includes(w)) s += 6;
+        else if (w.length >= 3 && kws.some((k) => k.split(/[\s-]/).includes(w))) s += 4;
+        else if (w.length >= 4 && kws.some((k) => k.startsWith(w))) s += 3;
+        else if (w.length >= 3 && new RegExp(`\\b${w.replace(/[^a-z0-9]/g, '')}`).test(name)) s += 3;
+        else if (w.length >= 4 && hay.includes(w)) s += 1;
+      }
+      return { t, s };
+    })
+    .filter((x) => x.s >= 3)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, limit)
+    .map((x) => x.t);
+}
+
+/**
+ * The types for a department or vertical, ready for per-department portals later: a type with no `departments`
+ * (or `verticals`) tag is for everyone. Today nothing is tagged, so every type shows.
+ * @param {{ department?: string, vertical?: string }} [filter]
+ */
+export function typesFor(filter = {}, types = TYPES) {
+  const ok = (tags, v) => !v || !Array.isArray(tags) || !tags.length || tags.includes(v);
+  return types.filter((t) => ok(t.departments, filter.department) && ok(t.verticals, filter.vertical));
+}
+
+// Rough seconds a person needs per kind of question (reading, choosing, typing a typical answer).
+const SECONDS = {
+  text: 20,
+  textarea: 45,
+  select: 8,
+  cards: 6,
+  multi: 10,
+  date: 10,
+  daterange: 15,
+  number: 8,
+  money: 8,
+  url: 15,
+  links: 15,
+  toggle: 4,
+  address: 60,
+};
+/** About how long these questions take, in seconds (for "About 3 min left"). */
+export function estimateSeconds(fields) {
+  return fields.reduce((n, f) => n + (f.assist ? 0 : (SECONDS[f.type] ?? 15)), 0);
 }
 
 /** A readable version of an answer, for summaries, emails and exports. */

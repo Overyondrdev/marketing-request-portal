@@ -87,6 +87,7 @@ describe('catalog', () => {
         talk_length: 30,
         file_format: 'Google Slides',
         outline: 'Problem, product, proof, plan, pricing and next steps for the district.',
+        due_reason: 'The district board meets that week',
       },
       { refs: 1, title: 'District deck', dueDate: '2027-01-05' },
     );

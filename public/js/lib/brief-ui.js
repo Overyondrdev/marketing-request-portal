@@ -1,0 +1,167 @@
+// Shared pieces of the redesigned intake and tracking: the five-step tracker, the compact request card (Home), and
+// the readable brief (the summary before submitting and the request page). Rules come from workflow.js and
+// catalog.js; nothing here is type-specific.
+
+import { html, icon, avatar, nameOf, fmtDate, formatDue } from './ui.js';
+import { TRACKER, trackerOf, nextAction, STATUSES } from '../shared/workflow.js';
+import { BASE_FIELDS, FLOW_STEPS, visibleFields, formatAnswer, stepOf, PRIORITIES } from '../shared/catalog.js';
+
+/**
+ * The tracker: five plain steps and a sentence about now.
+ * @param {any} r  a request (status, prior_status, approver/assignee emails)
+ * @param {{ names?: Record<string,string>, compact?: boolean, dates?: Record<string,string|null>, me?: any, id?: string }} [o]
+ */
+export function trackerHtml(r, { names = {}, compact = false, dates = {}, me = null, id = '' } = {}) {
+  const t = trackerOf(r, (e) => nameOf(e, names), me?.email);
+  const done = r.status === 'completed';
+  const label = (s) => (s.id === 'review' && me && r.requester_email !== me.email ? 'Requester review' : s.label);
+  const steps = TRACKER.map((s, i) => {
+    const state = done || i < t.index ? 'done' : i === t.index ? 'current' : 'todo';
+    return { ...s, label: label(s), state, when: state !== 'todo' ? dates[s.id] : null };
+  });
+  const current = steps[t.index];
+  if (compact)
+    return html`<div class="trk compact ${t.tone ? `tone-${t.tone}` : ''}">
+      <ol class="trk-bar" aria-label="Progress: ${current ? `step ${t.index + 1} of 5, ${current.label}` : t.note}">
+        ${steps.map((s) => html`<li class="trk-seg ${s.state}"><span class="visually-hidden">${s.label}${s.state === 'done' ? ' (done)' : s.state === 'current' ? ' (now)' : ''}</span></li>`)}
+      </ol>
+      <p class="trk-now"><strong>${current ? current.label : STATUSES[r.status]?.label || r.status}</strong> · ${t.note}</p>
+    </div>`;
+  return html`<nav class="trk full ${t.tone ? `tone-${t.tone}` : ''}" aria-label="Progress" ${id ? html`id="${id}"` : ''}>
+    <ol>
+      ${steps.map(
+        (s, i) =>
+          html`<li class="trk-step ${s.state}" ${s.state === 'current' && !done ? html`aria-current="step"` : ''}>
+            <span class="trk-dot" aria-hidden="true">${s.state === 'done' ? icon('check', 14) : i + 1}</span>
+            <span class="trk-text"
+              ><span class="trk-label">${s.label}</span>${s.when ? html`<span class="trk-date">${fmtDate(s.when)}</span>` : ''}</span
+            >
+            ${s.state === 'done' ? html`<span class="visually-hidden">(done)</span>` : ''}
+          </li>`,
+      )}
+    </ol>
+    <p class="trk-note" role="status">
+      ${icon(t.tone === 'warn' ? 'question' : t.tone === 'bad' ? 'alert' : 'info', 16)}<span>${t.note}</span>
+    </p>
+  </nav>`;
+}
+
+/** A compact card for "Your requests": title, tracker, who's on it, due date and the one next action. */
+export function requestCard(r, { me, names = {}, i = 0, showRequester = false } = {}) {
+  const next = nextAction(me, r);
+  const who = r.assignee_email && !['draft', 'pending_approval', 'rejected'].includes(r.status) ? r.assignee_email : null;
+  const open = STATUSES[r.status]?.open;
+  const href = `/requests/${r.ref}${next?.kind === 'answer' ? '#your-move' : ''}`;
+  return html`<li class="rcard rise ${next ? 'has-next' : ''}" style="--i:${Math.min(i, 8)}">
+    <div class="rcard-top">
+      <a class="rcard-title" href="${href}" data-link>${r.title || 'Untitled request'}</a>
+      ${next ? html`<a class="next-chip" href="${href}" data-link>${icon('arrowRight', 14)}${next.label}</a>` : ''}
+    </div>
+    <p class="rcard-meta small">
+      <span class="ref">${r.ref}</span
+      ><span>${r.type_name}</span>${showRequester ? html`<span>From ${nameOf(r.requester_email, names)}</span>` : ''}
+    </p>
+    ${trackerHtml(r, { names, compact: true, me })}
+    <p class="rcard-facts small">
+      ${who ? html`<span class="fact">${avatar(who, nameOf(who, names), 'xs')}<span>${nameOf(who, names)}</span></span>` : html`<span class="fact muted">${icon('user', 14)}Not assigned yet</span>`}
+      ${r.due_date ? html`<span class="fact ${r.overdue && open ? 'late' : ''}">${icon('calendar', 14)}${formatDue(r.due_date, open && r.status !== 'in_review')}</span>` : ''}
+      ${r.estimated_date && open && r.status !== 'in_review' ? html`<span class="fact">${icon('clock', 14)}Estimated ${fmtDate(r.estimated_date)}</span>` : ''}
+    </p>
+  </li>`;
+}
+
+// ------------------------------------------------------------------ the readable brief
+
+const has = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length);
+
+/**
+ * The brief as a manager and a designer read it: Goal, Audience, Deliverables, Message, References, Timing,
+ * Approvals. Sections map to the brief's steps (catalog FLOW_STEPS) so editing a section edits that step.
+ * @param {any} type
+ * @param {{ title: string, brief: any, due_date?: string, priority?: string, approver?: string, needsApproval?: boolean,
+ *   department?: string, watchers?: any[], files?: any[], names?: Record<string,string>, errors?: Record<string,string>,
+ *   editable?: boolean, showTitle?: boolean, answer?: (f: any, v: any) => any }} b
+ */
+export function briefDoc(type, b) {
+  const brief = b.brief || {};
+  const names = b.names || {};
+  const errs = b.errors || {};
+  const vis = visibleFields(type, brief);
+  const val = (f) => (b.answer ? b.answer(f, brief[f.id]) : formatAnswer(f, brief[f.id]));
+  const rows = (fields) =>
+    fields
+      .filter((f) => !f.assist && (has(brief[f.id]) || errs[f.id]))
+      .map((f) => row(f.label.replace(/\?$/, ''), has(brief[f.id]) ? val(f) : '', f.id, f.type === 'textarea'));
+  const row = (label, value, id, wide = false) =>
+    errs[id]
+      ? html`<div class="bd-row bad ${wide ? 'wide' : ''}">
+          <dt>${label}</dt>
+          <dd><button type="button" class="link-btn bad-text" data-fix="${id}">${icon('alert', 14)}${errs[id]}</button></dd>
+        </div>`
+      : value
+        ? html`<div class="bd-row ${wide ? 'wide' : ''}">
+            <dt>${label}</dt>
+            <dd>${value}</dd>
+          </div>`
+        : '';
+  const byStep = (step) => vis.filter((f) => stepOf(f) === step);
+  const goal = byStep('goal').filter((f) => f.id === 'objective');
+  const audience = byStep('goal').filter((f) => f.id !== 'objective');
+  const sec = (id, step, title, ic, inner, extra = '') =>
+    html`<section class="bd-sec" data-sec="${id}" aria-labelledby="bd-${id}">
+      <div class="bd-head">
+        <h3 id="bd-${id}">${icon(ic, 18)}${title}</h3>
+        ${b.editable ? html`<button type="button" class="btn sm ghost" data-edit-step="${step}" aria-label="Edit ${title.toLowerCase()}">${icon('edit', 16)}Edit</button>` : ''}
+      </div>
+      ${extra}
+      <dl class="bd-list">${inner}</dl>
+    </section>`;
+  const due = b.due_date ? fmtDate(b.due_date, { weekday: true, year: true }) : '';
+  const prio = PRIORITIES.find((p) => p.value === b.priority);
+  const own = brief.own_words;
+  return html`<article class="brief-doc" aria-label="The brief">
+    ${
+      b.showTitle === false
+        ? ''
+        : html`<header class="bd-title">
+            <p class="eyebrow">${type.name}</p>
+            ${errs.title ? html`<p><button type="button" class="link-btn bad-text" data-fix="title">${icon('alert', 14)}${errs.title}</button></p>` : html`<h2 class="bd-h">${b.title || 'Untitled request'}</h2>`}
+          </header>`
+    }
+    ${sec('goal', 'goal', 'Goal', 'target', rows(goal))} ${sec('audience', 'goal', 'Audience', 'users', rows(audience))}
+    ${sec('deliverables', 'details', 'Deliverables', 'shapes', rows(byStep('details')), html`<p class="bd-note small">${icon('checkCircle', 14)}<span>You’ll get: ${type.deliverables}</span></p>`)}
+    ${sec('message', 'message', 'Key message and must-haves', 'message', rows(byStep('message')))}
+    ${sec(
+      'references',
+      'references',
+      'References',
+      'link',
+      html`${rows(byStep('references'))}${row('Files', (b.files || []).map((f) => f.name).join(', '), 'references')}`,
+    )}
+    ${sec(
+      'timing',
+      'timing',
+      'Deadline',
+      'calendar',
+      html`${row('Needed by', due, 'due_date')}${rows(byStep('timing'))}${row('Priority', prio ? `${prio.label}: ${prio.hint}` : '', 'priority')}`,
+    )}
+    ${sec(
+      'approvals',
+      'timing',
+      'Approvals and people',
+      'checkCircle',
+      html`${b.needsApproval ? row('Approver', b.approver ? nameOf(b.approver, names) : '', 'approver_email') : row('Approval', 'Not needed: goes straight to marketing', 'x')}
+      ${row('Team', b.department || '', 'department')}${row('Following', (b.watchers || []).map((w) => nameOf(w.email, names)).join(', '), 'watchers')}`,
+    )}
+    ${
+      own
+        ? html`<details class="bd-own">
+            <summary>${icon('chat', 16)}${b.editable ? 'In your own words' : 'In the requester’s own words'}</summary>
+            <p class="rq-pre">${own}</p>
+          </details>`
+        : ''
+    }
+  </article>`;
+}
+
+export { FLOW_STEPS, BASE_FIELDS };

@@ -12,6 +12,7 @@ const ROUTES = [
   [/^\/new$/, 'new'],
   [/^\/new\/(?<type>[\w-]+)$/, 'new'],
   [/^\/requests\/(?<ref>MR-\d+)\/edit$/i, 'new'],
+  [/^\/requests\/(?<ref>MR-\d+)\/submitted$/i, 'new', { submitted: true }],
   [/^\/requests\/(?<ref>MR-\d+)$/i, 'request'],
   [/^\/requests$/, 'list'],
   [/^\/approvals$/, 'list', { scope: 'approvals' }],
@@ -70,7 +71,9 @@ async function render() {
     main.scrollTop = 0;
     window.scrollTo({ top: 0 });
     cleanup = await mod.default(main, { params: route.params, query, path, navigate, refreshCounts });
-    if (id === renderId && !location.hash) main.focus({ preventScroll: true });
+    // Move focus to the new screen, unless the screen already put it somewhere useful (e.g. the brief's first question).
+    const a = document.activeElement;
+    if (id === renderId && !location.hash && !(a && a !== main && main.contains(a))) main.focus({ preventScroll: true });
   } catch (e) {
     if (id !== renderId) return;
     console.error(e);

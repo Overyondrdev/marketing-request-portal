@@ -7,6 +7,7 @@ import { store, loadPeople, loadSettings, skipsMyApproval, canApprove } from '..
 import {
   html,
   icon,
+  plural,
   dialog,
   confirmDialog,
   toast,
@@ -31,41 +32,33 @@ import {
   fieldError,
   briefScore,
   searchTypes,
+  suggestTypes,
   formatAnswer,
+  FLOW_STEPS,
+  stepOf,
+  estimateSeconds,
+  addBusinessDays,
 } from '../shared/catalog.js';
+import { briefDoc } from '../lib/brief-ui.js';
+import { trackerHtml } from '../lib/brief-ui.js';
 
-const STEPS = [
-  {
-    id: 'brief',
-    label: 'The brief',
-    title: 'Tell us what it’s for',
-    lede: 'The goal and the audience matter more than the format. A few clear sentences save a round of questions.',
-  },
-  {
-    id: 'details',
-    label: 'Details',
-    title: 'The specifics',
-    lede: 'Questions for this kind of work. Skip what you don’t know; marketing will ask.',
-  },
-  {
-    id: 'timing',
-    label: 'Timing & people',
-    title: 'When, and who’s involved',
-    lede: 'Your due date, who approves it, and who else should follow along.',
-  },
-  {
-    id: 'files',
-    label: 'Files & links',
-    title: 'Show us what you mean',
-    lede: 'Drafts, examples, old versions, logos, data. Anything that helps.',
-  },
-  { id: 'review', label: 'Review', title: 'Check and send', lede: 'Here’s the brief marketing will see.' },
-];
-const TOP_STEP = { title: 0, due_date: 2, approver_email: 2, priority: 2, department: 2 };
+// The steps of the brief come from the catalog (FLOW_STEPS); questions say which step asks them (stepOf).
+const STEPS = FLOW_STEPS;
+const SI = Object.fromEntries(STEPS.map((st, i) => [st.id, i]));
+const TOP_STEP = {
+  title: SI.goal,
+  due_date: SI.timing,
+  approver_email: SI.timing,
+  priority: SI.timing,
+  department: SI.timing,
+  watchers: SI.timing,
+  references: SI.references,
+};
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export default async function newRequest(main, ctx) {
   const { params, query } = ctx;
+  if (params.ref && params.submitted) return submitted(main, ctx, params.ref);
   if (params.ref) return wizard(main, ctx, params.ref);
   if (params.type) {
     if (!TYPE_BY_ID[params.type]) {
@@ -193,7 +186,9 @@ async function picker(main, ctx) {
   function renderResults() {
     const pool = state.cat ? enabled.filter((t) => t.category === state.cat) : enabled;
     if (state.q.trim()) {
-      const found = searchTypes(state.q, pool);
+      // Exact keyword matches first; otherwise the forgiving intent search ("flyer for back to school night").
+      let found = searchTypes(state.q, pool);
+      if (!found.length) found = suggestTypes(state.q, pool, 6);
       resultsEl.innerHTML = String(
         found.length
           ? html`<p class="small muted result-count">${found.length} match${found.length === 1 ? '' : 'es'}</p>
@@ -296,6 +291,7 @@ async function wizard(main, ctx, ref) {
   const NOT_APPROVER =
     'They aren’t set up to approve requests. Choose someone marked as an approver (usually your manager), or ask a marketing lead to mark them as one.';
   const today = todayYmd();
+  const usual = (store.usual || {})[type.id] || null;
   const names = { ...Object.fromEntries(people.map((p) => [p.email, p.name])), ...payload.names };
 
   const s = {
@@ -315,6 +311,12 @@ async function wizard(main, ctx, ref) {
     files: payload.files.filter((f) => f.kind === 'reference'),
     watchers: payload.watchers || [],
     errors: {},
+    reached: 0,
+    editing: null,
+    assistOpen: false,
+    assist: null, // { ai, title, suggestions: [{ field, value, state }] }
+    assisted: '',
+    activeMs: 0,
     linkRows: {},
     uploads: [],
     saveState: 'idle',
@@ -323,12 +325,17 @@ async function wizard(main, ctx, ref) {
     dirty: false,
   };
 
-  const baseStepFields = BASE_FIELDS.filter((f) => f.id !== 'reference_links').map((f) => f.id);
   const refLinkField = BASE_FIELDS.find((f) => f.id === 'reference_links');
   const typeIds = new Set(type.fields.map((f) => f.id));
   const allFields = [...BASE_FIELDS, ...type.fields];
   const deps = new Set(allFields.filter((f) => f.showIf).map((f) => f.showIf.field));
-  const fieldStep = (id) => (id in TOP_STEP ? TOP_STEP[id] : id === 'references' || id === 'reference_links' ? 3 : typeIds.has(id) ? 1 : 0);
+  const fieldStep = (id) => {
+    if (id in TOP_STEP) return TOP_STEP[id];
+    const f = allFields.find((x) => x.id === id);
+    return f ? SI[stepOf(f)] : SI.goal;
+  };
+  /** The questions shown now in a step (not the "Describe it" text, which has its own panel). */
+  const stepQs = (i) => visibleFields(type, s.brief).filter((f) => !f.assist && SI[stepOf(f)] === i);
 
   setTitle(isDraft ? `New ${type.name.toLowerCase()}` : `Edit ${r.ref}`);
   main.innerHTML = String(
@@ -363,8 +370,8 @@ async function wizard(main, ctx, ref) {
               </div>`
             : ''
         }
+        <div class="flow-progress" data-progress></div>
         <nav aria-label="Steps"><ol class="steps" data-steps></ol></nav>
-        <div class="step-mobile" data-step-mobile aria-hidden="true"></div>
       </header>
       <div class="wiz">
         <form class="wiz-main card" data-form novalidate>
@@ -396,33 +403,31 @@ async function wizard(main, ctx, ref) {
 
   function stepErrors(i) {
     const e = {};
-    if (i === 0) {
-      if (s.title.trim().length < 3) e.title = 'Give the request a short name.';
-      for (const f of visibleFields(type, s.brief))
-        if (baseStepFields.includes(f.id)) {
-          const m = fieldError(f, s.brief[f.id]);
-          if (m) e[f.id] = m;
-        }
-    } else if (i === 1) {
-      for (const f of visibleFields(type, s.brief))
-        if (typeIds.has(f.id)) {
-          const m = fieldError(f, s.brief[f.id]);
-          if (m) e[f.id] = m;
-        }
-    } else if (i === 2) {
+    if (i === SI.goal && s.title.trim().length < 3) e.title = 'Give the request a short name.';
+    for (const f of stepQs(i)) {
+      const m = fieldError(f, s.brief[f.id]);
+      if (m) e[f.id] = m;
+    }
+    if (i === SI.timing) {
       if (!s.due_date) e.due_date = 'When do you need it?';
       else if (s.due_date < today) e.due_date = 'That date is in the past.';
       if (needsApproval && !s.approver) e.approver_email = 'Choose who approves this (usually your manager).';
       else if (s.approver && !EMAIL_RE.test(s.approver)) e.approver_email = 'Enter a full email address.';
       else if (s.approver === me.email) e.approver_email = 'Someone else needs to approve your request.';
       else if (approverNotAllowed(s.approver)) e.approver_email = NOT_APPROVER;
-    } else if (i === 3 && refLinkField) {
-      const m = fieldError(refLinkField, s.brief.reference_links);
-      if (m) e.reference_links = m;
     }
     return e;
   }
-  const allErrors = () => ({ ...stepErrors(0), ...stepErrors(1), ...stepErrors(2), ...stepErrors(3) });
+  const allErrors = () => Object.assign({}, ...STEPS.slice(0, -1).map((_, i) => stepErrors(i)));
+  /** About how long the steps from `from` on take, in whole minutes (at least 1). */
+  const minutesLeft = (from) => {
+    let secs = 0;
+    for (let i = from; i < STEPS.length - 1; i++) secs += estimateSeconds(stepQs(i).filter((f) => s.brief[f.id] === undefined));
+    if (from <= SI.goal && !s.title) secs += 15;
+    if (from <= SI.timing) secs += (s.due_date ? 0 : 15) + (needsApproval && !s.approver ? 15 : 0);
+    secs += 30; // reading the summary
+    return Math.max(1, Math.round(secs / 60));
+  };
 
   // ----------------------------------------------------------------- saving
   let timer = null;
@@ -458,8 +463,15 @@ async function wizard(main, ctx, ref) {
       s.dirty = false;
       s.saveState = 'saving';
       renderSaveState();
+      // Time on the brief (Reports → time to submit) and whether "Describe it" was used, sent with the draft.
+      const secs = isDraft ? Math.floor(s.activeMs / 1000) : 0;
+      const assisted = isDraft ? s.assisted : '';
+      s.activeMs -= secs * 1000;
+      s.assisted = '';
       try {
         const p = payloadForSave();
+        if (secs > 0) p.active_seconds = secs;
+        if (assisted) p.assisted = assisted;
         const d = await api.patch(`/api/requests/${r.ref}`, p);
         r.approver_email = d.request.approver_email;
         s.saveState = 'saved';
@@ -467,6 +479,8 @@ async function wizard(main, ctx, ref) {
         s.saveError = '';
       } catch (e) {
         s.dirty = true;
+        s.activeMs += secs * 1000;
+        s.assisted = s.assisted || assisted;
         s.saveState = 'error';
         s.saveError = e.message;
       }
@@ -474,6 +488,13 @@ async function wizard(main, ctx, ref) {
     });
     return chain;
   }
+  // Count the time the brief is on screen and in use (a key, click or scroll in the last minute).
+  let lastUse = Date.now();
+  const markUse = () => (lastUse = Date.now());
+  ['keydown', 'pointerdown', 'input', 'scroll'].forEach((ev) => document.addEventListener(ev, markUse, { passive: true, capture: true }));
+  const activeTicker = setInterval(() => {
+    if (isDraft && document.visibilityState === 'visible' && Date.now() - lastUse < 60_000) s.activeMs += 1000;
+  }, 1000);
   function renderSaveState() {
     const el = main.querySelector('[data-save]');
     if (!el) return;
@@ -508,10 +529,23 @@ async function wizard(main, ctx, ref) {
 
   // ----------------------------------------------------------------- fields
   function label(f, forId) {
-    const inner = html`${f.label}${f.required ? html`<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span>` : html`<span class="opt">Optional</span>`}`;
+    const inner = html`${f.label}${f.required ? html`<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span>` : html` <span class="opt">Optional</span>`}`;
     return forId ? html`<label class="label" for="${forId}">${inner}</label>` : html`<legend class="label">${inner}</legend>`;
   }
-  const helpEl = (f) => (f.help ? html`<p class="hint" id="h-${f.id}">${f.help}</p>` : '');
+  const helpEl = (f) =>
+    f.help || f.examples
+      ? html`<div class="hint" id="h-${f.id}">
+          ${f.help ? html`<p>${f.help}</p>` : ''}
+          ${
+            f.examples
+              ? html`<div class="examples">
+                  ${f.examples.good ? html`<p class="ex good"><span class="ex-tag">${icon('check', 12)}Clear</span>${f.examples.good}</p>` : ''}
+                  ${f.examples.avoid ? html`<p class="ex avoid"><span class="ex-tag">${icon('x', 12)}Too vague</span>${f.examples.avoid}</p>` : ''}
+                </div>`
+              : ''
+          }
+        </div>`
+      : '';
   const errEl = (id, msg) =>
     html`<p class="error-text" id="e-${id}" ${msg ? '' : 'hidden'}>${icon('alert', 16)}<span>${msg || ''}</span></p>`;
   const optOf = (o) => (typeof o === 'string' ? { value: o, label: o } : o);
@@ -520,7 +554,7 @@ async function wizard(main, ctx, ref) {
     const v = s.brief[f.id];
     const err = s.errors[f.id];
     const id = `f-${f.id}`;
-    const desc = [f.help ? `h-${f.id}` : '', `e-${f.id}`].filter(Boolean).join(' ');
+    const desc = [f.help || f.examples ? `h-${f.id}` : '', `e-${f.id}`].filter(Boolean).join(' ');
     const a = html`data-f="${f.id}" aria-describedby="${desc}" aria-invalid="${err ? 'true' : 'false'}"
     ${f.required ? html`aria-required="true"` : ''}`;
     const wrap = (inner, group = false) =>
@@ -776,10 +810,11 @@ ${v ?? ''}</textarea>
 
   // ----------------------------------------------------------------- steps
   function renderSteps() {
-    const errs = s.step === 4 ? allErrors() : null;
+    const last = STEPS.length - 1;
+    const errs = s.step === last ? allErrors() : null;
     main.querySelector('[data-steps]').innerHTML = String(
       html`${STEPS.map((st, i) => {
-        const done = i < s.step || (i < 4 && Object.keys(stepErrors(i)).length === 0 && (i !== 0 || s.title));
+        const done = i < s.step || (i < last && i <= s.reached && Object.keys(stepErrors(i)).length === 0 && (i !== 0 || s.title));
         const bad = errs && Object.keys(errs).some((k) => fieldStep(k) === i);
         return html`<li>
           <button
@@ -793,15 +828,20 @@ ${v ?? ''}</textarea>
         </li>`;
       })}`,
     );
-    main.querySelector('[data-step-mobile]').innerHTML = String(
-      html`<span>Step ${s.step + 1} of ${STEPS.length} · <strong>${STEPS[s.step].label}</strong></span
-        ><span class="bar"><span style="--w:${((s.step + 1) / STEPS.length) * 100}%"></span></span>`,
+    const pct = Math.round((s.step / last) * 100);
+    main.querySelector('[data-progress]').innerHTML = String(
+      html`<div class="fp-text small">
+          <span>Step ${s.step + 1} of ${STEPS.length} · <strong>${STEPS[s.step].label}</strong></span>
+          <span class="fp-time" data-time-left>${s.step === last ? 'Ready to submit' : `About ${minutesLeft(s.step)} min left`}</span>
+        </div>
+        <div class="fp-bar" role="progressbar" aria-label="Brief progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+          <span style="--w:${Math.max(4, pct)}%"></span>
+        </div>`,
     );
   }
 
-  function stepFields(ids) {
-    const vis = visibleFields(type, s.brief).filter((f) => ids.includes(f.id));
-    return html`<div class="fields">${vis.map(fieldHtml)}</div>`;
+  function stepFields(i) {
+    return html`<div class="fields">${stepQs(i).map(fieldHtml)}</div>`;
   }
 
   function errorSummary() {
@@ -813,46 +853,46 @@ ${v ?? ''}</textarea>
     </div>`;
   }
 
+  function titleField() {
+    return html`<div class="field" data-field="title">
+      <label class="label" for="f-title"
+        >Give it a short name<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span></label
+      >
+      <p class="hint" id="h-title">How you’d refer to it in a meeting. It’s the title everyone sees.</p>
+      <input
+        class="input input-lg"
+        id="f-title"
+        type="text"
+        data-top="title"
+        maxlength="160"
+        value="${s.title}"
+        placeholder="${placeholderTitle(type)}"
+        aria-describedby="h-title e-title"
+        aria-invalid="${s.errors.title ? 'true' : 'false'}"
+        aria-required="true"
+      />
+      ${errEl('title', s.errors.title)}
+    </div>`;
+  }
+
   function renderBody() {
     const st = STEPS[s.step];
     let inner;
-    if (s.step === 0) {
-      inner = html`<div class="field" data-field="title">
-          <label class="label" for="f-title"
-            >Give it a short name<span class="req" aria-hidden="true"> *</span><span class="visually-hidden"> (required)</span></label
-          >
-          <p class="hint" id="h-title">How you’d refer to it in a meeting. It’s the title everyone sees.</p>
-          <input
-            class="input input-lg"
-            id="f-title"
-            type="text"
-            data-top="title"
-            maxlength="160"
-            value="${s.title}"
-            placeholder="${placeholderTitle(type)}"
-            aria-describedby="h-title e-title"
-            aria-invalid="${s.errors.title ? 'true' : 'false'}"
-            aria-required="true"
-          />
-          ${errEl('title', s.errors.title)}
-        </div>
-        ${stepFields(baseStepFields)}`;
-    } else if (s.step === 1) {
-      inner = type.fields.length ? stepFields([...typeIds]) : html`<p class="muted">No extra questions for this one. Continue.</p>`;
-    } else if (s.step === 2) {
-      inner = timingHtml();
-    } else if (s.step === 3) {
-      inner = filesHtml();
-    } else {
-      inner = reviewHtml();
+    if (s.step === SI.goal) inner = html`${isDraft ? assistHtml() : ''}${titleField()}${stepFields(SI.goal)}`;
+    else if (s.step === SI.timing) inner = timingHtml();
+    else if (s.step === SI.references) inner = filesHtml();
+    else if (s.step === SI.summary) inner = reviewHtml();
+    else {
+      const qs = stepQs(s.step);
+      inner = qs.length ? stepFields(s.step) : html`<p class="muted">No questions here for this kind of request. Continue.</p>`;
     }
     body.innerHTML = String(
       html`<div class="step-intro">
-          <p class="eyebrow">Step ${s.step + 1} of ${STEPS.length}</p>
-          <h2 id="step-h" tabindex="-1">${st.title}</h2>
+          <h2 id="step-h" tabindex="-1">${s.step === SI.details ? type.name : st.title}</h2>
           <p class="muted">${st.lede}</p>
         </div>
-        ${errorSummary()}${inner}`,
+        ${errorSummary()}
+        <div class="step-body ${reduceMotion() ? '' : 'slide-in'}">${inner}</div>`,
     );
     renderFoot();
   }
@@ -871,6 +911,7 @@ ${v ?? ''}</textarea>
     else primary = html`<button type="submit" class="btn primary lg" data-savechanges>${icon('check', 18)}Save changes</button>`;
     foot.innerHTML = String(
       html`${s.step > 0 ? html`<button type="button" class="btn ghost" data-back>${icon('arrowLeft', 18)}Back</button>` : html`<span></span>`}
+        <span class="kbd-hint small muted" aria-hidden="true">${last ? '' : html`<kbd>Enter</kbd> to continue`}</span>
         <div class="btn-row">
           ${!isDraft && !last ? html`<button type="button" class="btn" data-savechanges ${s.dirty ? '' : 'disabled'}>Save changes</button>` : ''}${primary}
         </div>`,
@@ -886,6 +927,18 @@ ${v ?? ''}</textarea>
           >
         </div>`
       : '';
+  }
+  /** Quick due dates: the usual time for this type when there is real data, and plain calendar shortcuts. */
+  function dueChips() {
+    const add = (n) => {
+      const d = new Date(today + 'T12:00:00');
+      d.setDate(d.getDate() + n);
+      return d.toISOString().slice(0, 10);
+    };
+    const out = [];
+    if (usual) out.push({ label: `Usual (${usual.days} working days)`, date: addBusinessDays(today, usual.days) });
+    out.push({ label: 'In 1 week', date: add(7) }, { label: 'In 2 weeks', date: add(14) }, { label: 'In a month', date: add(30) });
+    return out;
   }
   function timingHtml() {
     return html`<div class="fields">
@@ -907,15 +960,21 @@ ${v ?? ''}</textarea>
             aria-required="true"
           />
         </div>
-        <div class="turnaround ok" id="turn">
-          ${icon('clock', 18)}
-          <p>
-            <strong>How timing works:</strong> whoever picks up your request estimates when it will be ready. You’ll see that date on the
-            request and get a notification, with a flag if it’s later than the date you need.
-          </p>
+        <div class="due-chips" role="group" aria-label="Quick dates">
+          ${dueChips().map(
+            (c) =>
+              html`<button type="button" class="chip" data-use-date="${c.date}" aria-pressed="${s.due_date === c.date}">
+                ${c.label}<span class="small muted">${fmtDate(c.date, { weekday: true })}</span>
+              </button>`,
+          )}
         </div>
+        <p class="hint" id="turn">
+          ${icon('clock', 14)} ${usual ? `${type.name} requests are usually delivered in about ${usual.days} working days.` : ''} Whoever
+          picks it up gives an estimated date, and you’ll be told if it’s later than this.
+        </p>
         ${errEl('due_date', s.errors.due_date)}
       </div>
+      ${stepQs(SI.timing).map(fieldHtml)}
       <fieldset class="field fgroup" data-field="priority">
         <legend class="label">How important is it?</legend>
         <div class="choices with-hints four" role="radiogroup">
@@ -1023,7 +1082,11 @@ ${v ?? ''}</textarea>
           ${filesListHtml()}
         </ul>
       </div>
-      ${refLinkField ? fieldHtml(refLinkField) : ''}
+      ${stepQs(SI.references).map(fieldHtml)}
+      <p class="hint asset-hint">
+        ${icon('external', 14)}Need a logo, photo or brand file? Find it in the
+        <a href="https://assets.overyondrdev.com/" target="_blank" rel="noopener">Asset Library</a> and paste its link above.
+      </p>
     </div>`;
   }
   function uploadsHtml() {
@@ -1093,32 +1156,196 @@ ${v ?? ''}</textarea>
     if (el) el.innerHTML = String(filesListHtml());
   };
 
-  // ----------------------------------------------------------------- review step
+  // ----------------------------------------------------------------- describe it in your own words
+  // The person writes a paragraph; the Worker suggests answers from it (Workers AI when available, a simple local
+  // pass otherwise) and they confirm, edit or skip each one. Nothing is filled in without their click.
+  function assistHtml() {
+    const a = s.assist;
+    const pending = a ? a.suggestions.filter((x) => x.state === 'new') : [];
+    return html`<section class="assist ${s.assistOpen ? 'open' : ''}" aria-labelledby="assist-h">
+      <button
+        type="button"
+        class="assist-toggle"
+        data-assist-toggle
+        aria-expanded="${s.assistOpen}"
+        aria-controls="assist-panel"
+        id="assist-h"
+      >
+        <span class="as-ico">${icon('sparkle', 18)}</span>
+        <span class="as-txt"
+          ><strong>Describe it in your own words</strong
+          ><span class="small muted">Write or paste a paragraph and we’ll suggest answers for you to check. Optional.</span></span
+        >
+        ${icon(s.assistOpen ? 'chevronDown' : 'chevronRight', 18)}
+      </button>
+      <div class="assist-panel" id="assist-panel" ${s.assistOpen ? '' : 'hidden'}>
+        <label class="label" for="f-own">What do you need, as you’d tell a colleague?</label>
+        <textarea
+          class="textarea"
+          id="f-own"
+          data-f="own_words"
+          rows="5"
+          maxlength="4000"
+          placeholder="e.g. Parents at back-to-school night keep asking how the phone-free day works. I’d like a printed flyer we can hand out, explaining the pouch routine and who to contact."
+        >
+${s.brief.own_words || ''}</textarea>
+        <div class="assist-actions">
+          <button type="button" class="btn primary" data-assist-run>${icon('sparkle', 16)}Suggest answers</button>
+          <span class="tiny muted"
+            >${assistAi === false ? 'Suggestions come from your own words only.' : 'Suggestions are drafted by AI from your words only, never added facts. You check each one.'}</span
+          >
+        </div>
+        ${
+          a
+            ? html`<div class="suggestions" aria-live="polite">
+                <div class="spread">
+                  <p class="small">
+                    <strong
+                      >${a.suggestions.length ? `${plural(a.suggestions.length, 'suggestion')} from your words` : 'No answers found in that text yet. Add a little more detail, or answer below.'}</strong
+                    >${a.ai ? '' : html`<span class="tiny muted"> (without AI)</span>`}
+                  </p>
+                  ${pending.length > 1 ? html`<button type="button" class="btn sm" data-sg-all>${icon('check', 16)}Use all</button>` : ''}
+                </div>
+                <ul class="sg-list">
+                  ${a.suggestions.map((x) => {
+                    const f =
+                      x.field === 'title' ? { id: 'title', label: 'Short name', type: 'text' } : allFields.find((y) => y.id === x.field);
+                    if (!f) return '';
+                    const shown = x.field === 'title' ? x.value : formatAnswer(f, x.value);
+                    return html`<li class="sg ${x.state}">
+                      <div class="sg-q small muted">${f.label}</div>
+                      <div class="sg-v">${shown}</div>
+                      ${
+                        x.state === 'new'
+                          ? html`<div class="sg-btns">
+                              <button
+                                type="button"
+                                class="btn sm primary"
+                                data-sg="${x.field}"
+                                data-sg-do="use"
+                                aria-label="Use suggestion for ${f.label}"
+                              >
+                                Use
+                              </button>
+                              <button
+                                type="button"
+                                class="btn sm"
+                                data-sg="${x.field}"
+                                data-sg-do="edit"
+                                aria-label="Use and edit suggestion for ${f.label}"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                class="btn sm ghost"
+                                data-sg="${x.field}"
+                                data-sg-do="skip"
+                                aria-label="Skip suggestion for ${f.label}"
+                              >
+                                Skip
+                              </button>
+                            </div>`
+                          : html`<span class="sg-state tiny">${x.state === 'used' ? html`${icon('check', 14)}Used` : 'Skipped'}</span>`
+                      }
+                    </li>`;
+                  })}
+                </ul>
+              </div>`
+            : ''
+        }
+      </div>
+    </section>`;
+  }
+  let assistAi = null;
+  api
+    .get('/api/assist')
+    .then((d) => (assistAi = !!d.ai))
+    .catch(() => (assistAi = false));
+  async function runAssist(btn) {
+    const text = (s.brief.own_words || '').trim();
+    if (text.length < 15) {
+      toast('Write a sentence or two first.', { error: true });
+      return form.querySelector('#f-own')?.focus();
+    }
+    btn.disabled = true;
+    btn.innerHTML = String(html`<span class="spinner"></span>Reading your words…`);
+    try {
+      const d = await api.post('/api/assist/brief', { type_id: type.id, text, answers: s.brief });
+      const list = d.suggestions.map((x) => ({ ...x, state: 'new' }));
+      if (d.title && s.title.trim().length < 3) list.unshift({ field: 'title', value: d.title, state: 'new' });
+      s.assist = { ai: d.ai, suggestions: list };
+      s.assisted = d.ai ? 'ai' : 'local';
+      scheduleSave();
+    } catch (e) {
+      toast(e.message, { error: true });
+    }
+    rerenderKeepFocus();
+    form.querySelector('.sg.new button, .suggestions')?.focus?.();
+  }
+  function applySuggestion(x) {
+    if (x.field === 'title') s.title = String(x.value);
+    else s.brief[x.field] = x.value;
+    if (Array.isArray(x.value) && allFields.find((f) => f.id === x.field)?.type === 'links') s.linkRows[x.field] = [...x.value];
+    delete s.errors[x.field];
+    x.state = 'used';
+  }
+  function onSuggestion(field, what) {
+    const x = s.assist?.suggestions.find((y) => y.field === field);
+    if (!x) return;
+    if (what === 'skip') x.state = 'skipped';
+    else applySuggestion(x);
+    scheduleSave();
+    renderSide();
+    if (what === 'edit') {
+      const step = fieldStep(field);
+      if (step === s.step) {
+        rerenderKeepFocus();
+        return focusField(field);
+      }
+      return go(step, field);
+    }
+    rerenderKeepFocus();
+    (form.querySelector('.sg.new button') || form.querySelector('[data-assist-run]'))?.focus();
+  }
+  function useAllSuggestions() {
+    for (const x of s.assist?.suggestions || []) if (x.state === 'new') applySuggestion(x);
+    scheduleSave();
+    renderSide();
+    rerenderKeepFocus();
+    toast('Suggestions added. Check them as you go.');
+    form.querySelector('#f-title')?.focus();
+  }
+  function closeEditInPlace() {
+    const i = s.editing;
+    const errs = stepErrors(i);
+    for (const k of Object.keys(s.errors)) if (fieldStep(k) === i) delete s.errors[k];
+    Object.assign(s.errors, errs);
+    if (Object.keys(errs).length) {
+      renderBody();
+      return focusField(Object.keys(errs)[0]);
+    }
+    s.editing = null;
+    renderBody();
+    renderSteps();
+    renderSide();
+    if (isDraft && s.dirty) queueSave();
+    const sec = {
+      [SI.goal]: 'goal',
+      [SI.details]: 'deliverables',
+      [SI.message]: 'message',
+      [SI.timing]: 'timing',
+      [SI.references]: 'references',
+    }[i];
+    main.querySelector(`[data-sec="${sec}"] [data-edit-step]`)?.focus();
+  }
+
+  // ----------------------------------------------------------------- summary step
   function reviewHtml() {
     const errs = allErrors();
-    const sec = (i, title, rows) =>
-      html`<section class="sum-sec">
-        <div class="sum-head">
-          <h3>${title}</h3>
-          <button type="button" class="btn sm ghost" data-goto="${i}">${icon('edit', 16)}Edit</button>
-        </div>
-        <dl class="sum">${rows.filter(Boolean)}</dl>
-      </section>`;
-    const row = (lab, val, id) => {
-      const e = errs[id];
-      if (!val && !e) return '';
-      return html`<div class="sum-row ${e ? 'bad' : ''}">
-        <dt>${lab}</dt>
-        <dd>${e ? html`<button type="button" class="link-btn bad-text" data-fix="${id}">${icon('alert', 14)}${e}</button>` : val}</dd>
-      </div>`;
-    };
-    const fieldRows = (ids) =>
-      visibleFields(type, s.brief)
-        .filter((f) => ids.includes(f.id))
-        .map((f) => row(f.label.replace(/\?$/, ''), formatAnswer(f, s.brief[f.id]), f.id));
-    const sc = score();
     const nErr = Object.keys(errs).length;
-    return html` ${
+    if (s.editing !== null && s.editing !== undefined) return editInPlaceHtml();
+    return html`${
         nErr
           ? html`<div class="err-summary" role="alert">
               ${icon('alert', 18)}
@@ -1129,51 +1356,63 @@ ${v ?? ''}</textarea>
             </div>`
           : ''
       }
-      <div class="review-top">
-        <div class="meter-card ${sc.score >= 80 ? 'great' : sc.score >= 55 ? 'good' : 'low'}">
-          <div class="meter-n"><span>${sc.score}</span><small>/100</small></div>
-          <div>
-            <strong>Brief strength: ${strengthWord(sc.score)}</strong>
-            <p class="small muted">
-              ${sc.score >= 80 ? 'Marketing has what they need to start.' : 'Optional answers below can save a round of questions.'}
-            </p>
-          </div>
-        </div>
+      ${briefDoc(type, {
+        title: s.title,
+        brief: s.brief,
+        due_date: s.due_date,
+        priority: s.priority,
+        approver: s.approver,
+        needsApproval,
+        department: s.department,
+        watchers: s.watchers,
+        files: s.files,
+        names,
+        errors: errs,
+        editable: true,
+      })}
+      <div class="what-next">
+        <h3 class="h-small">After you submit</h3>
         <ol class="next-steps compact">
           ${nextSteps()}
         </ol>
-      </div>
-      ${sec(0, 'The brief', [row('Title', s.title, 'title'), ...fieldRows(baseStepFields)])}
-      ${type.fields.length ? sec(1, 'Details', fieldRows([...typeIds])) : ''}
-      ${sec(2, 'Timing & people', [
-        row('Needed by', s.due_date ? fmtDate(s.due_date, { weekday: true, year: true }) : '', 'due_date'),
-        row('Priority', PRIORITIES.find((p) => p.value === s.priority)?.label, 'priority'),
-        needsApproval ? row('Approver', s.approver ? nameOf(s.approver, names) : '', 'approver_email') : row('Approval', 'Not needed', 'x'),
-        row('Team', s.department, 'department'),
-        row('Following', s.watchers.map((w) => nameOf(w.email, names)).join(', '), 'watchers'),
-      ])}
-      ${sec(3, 'Files & links', [
-        row('Files', s.files.map((f) => f.name).join('\n') || 'None', 'references'),
-        refLinkField ? row('Links', formatAnswer(refLinkField, s.brief.reference_links), 'reference_links') : '',
-      ])}`;
+      </div>`;
   }
-  const strengthWord = (n) => (n >= 80 ? 'great' : n >= 55 ? 'good' : n >= 30 ? 'getting there' : 'just started');
+  // Editing one section of the summary in place: that step's questions, then "Done" back to the summary.
+  function editInPlaceHtml() {
+    const i = s.editing;
+    const inner =
+      i === SI.goal
+        ? html`${titleField()}${stepFields(SI.goal)}`
+        : i === SI.timing
+          ? timingHtml()
+          : i === SI.references
+            ? filesHtml()
+            : stepFields(i);
+    return html`<section class="edit-in-place" aria-labelledby="eip-h">
+      <div class="bd-head">
+        <h3 id="eip-h" tabindex="-1">${icon('edit', 18)}Editing: ${STEPS[i].label}</h3>
+        <button type="button" class="btn sm primary" data-edit-done>${icon('check', 16)}Done</button>
+      </div>
+      ${inner}
+    </section>`;
+  }
+  const strengthWord = (n) => (n >= 80 ? 'Great brief' : n >= 55 ? 'Good brief' : n >= 30 ? 'Getting there' : 'Just started');
   function nextSteps() {
     const steps = [
       needsApproval
-        ? `${s.approver && EMAIL_RE.test(s.approver) ? nameOf(s.approver, names) : 'Your approver'} approves it`
-        : 'Goes straight to marketing',
-      'Marketing assigns a creator',
-      'They create it and ask questions here',
-      'You review and accept',
-      'Delivered',
+        ? `${s.approver && EMAIL_RE.test(s.approver) ? nameOf(s.approver, names) : 'Your approver'} approves it (they get an email)`
+        : 'It goes straight to the marketing team',
+      'Marketing picks it up and gives you an estimated date',
+      'Questions and drafts come to you here',
+      'You review the work and accept it',
     ];
     return html`${steps.map((t, i) => html`<li><span class="ns-dot">${i + 1}</span>${t}</li>`)}`;
   }
 
-  // ----------------------------------------------------------------- side panel
+  // ----------------------------------------------------------------- side panel: what would make this brief great
   function renderSide() {
     const sc = score();
+    const tone = sc.score >= 80 ? 'great' : sc.score >= 55 ? 'good' : 'low';
     side.innerHTML = String(
       html`<div class="side-card card">
         <div class="side-type">
@@ -1183,41 +1422,28 @@ ${v ?? ''}</textarea>
             >${isDraft ? html`<button type="button" class="link-btn small" data-change-type>Change type</button>` : html`<span class="tiny muted">${r.ref}</span>`}
           </div>
         </div>
-        <div class="strength ${sc.score >= 80 ? 'great' : sc.score >= 55 ? 'good' : 'low'}">
+        <div class="strength ${tone}">
           <div class="spread">
-            <span class="small"><strong>Brief strength</strong></span
-            ><span class="small mono"><strong>${sc.score}</strong>/100</span>
+            <span class="small"><strong>${strengthWord(sc.score)}</strong></span>
+            <span class="tiny muted">${sc.score}%</span>
           </div>
           <div class="bar" role="meter" aria-label="Brief strength" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${sc.score}">
             <span style="--w:${sc.score}%"></span>
           </div>
-          <p class="tiny muted">
-            ${sc.score >= 80 ? 'Great brief. Marketing can start right away.' : 'The more complete, the fewer questions later.'}
-          </p>
         </div>
+        <h3 class="side-h great-h">${icon('sparkle', 16)}What would make this brief great</h3>
         ${
           sc.tips.length
             ? html`<ul class="tips">
                 ${sc.tips.map(
                   (t) =>
                     html`<li>
-                      <button type="button" class="tip" data-fix="${t.field}">${icon('sparkle', 16)}<span>${t.text}</span></button>
+                      <button type="button" class="tip" data-fix="${t.field}">${icon('arrowRight', 16)}<span>${t.text}</span></button>
                     </li>`,
                 )}
               </ul>`
-            : ''
+            : html`<p class="small">Nothing more needed. Marketing has what they need to start.</p>`
         }
-        <div class="side-sec">
-          <p class="side-h">${icon('clock', 16)}Timing</p>
-          ${s.due_date ? html`<p class="small">You need it by <strong>${fmtDate(s.due_date, { weekday: true })}</strong>.</p>` : ''}
-          <p class="small">When marketing picks it up, they’ll estimate a delivery date and you’ll be notified.</p>
-        </div>
-        <div class="side-sec">
-          <p class="side-h">${icon('route', 16)}What happens next</p>
-          <ol class="next-steps">
-            ${nextSteps()}
-          </ol>
-        </div>
         <p class="tiny muted deliver">${icon('checkCircle', 14)}You’ll get: ${type.deliverables}</p>
       </div>`,
     );
@@ -1226,6 +1452,8 @@ ${v ?? ''}</textarea>
   // ----------------------------------------------------------------- navigation
   function go(i, focusId) {
     s.step = Math.max(0, Math.min(STEPS.length - 1, i));
+    s.reached = Math.max(s.reached, s.step);
+    s.editing = null;
     renderSteps();
     renderBody();
     renderSide();
@@ -1240,7 +1468,11 @@ ${v ?? ''}</textarea>
   }
   function focusField(id) {
     const step = fieldStep(id);
-    if (step !== s.step) return go(step, id);
+    // From the summary, fix an answer in place (that section opens for editing) instead of leaving the summary.
+    if (s.step === SI.summary && step !== SI.summary && s.editing !== step) {
+      s.editing = step;
+      renderBody();
+    } else if (s.step !== SI.summary && step !== s.step) return go(step, id);
     const el =
       form.querySelector(`#f-${CSS.escape(id)}`) ||
       form.querySelector(`[data-f="${id}"]`) ||
@@ -1341,7 +1573,9 @@ ${v ?? ''}</textarea>
       const group = t.closest('[data-field]');
       if (group && group.contains(e.relatedTarget)) return;
       const f = allFields.find((x) => x.id === t.dataset.f);
-      if (f && f.type !== 'cards' && f.type !== 'multi') setFieldError(f.id, fieldError(f, s.brief[f.id]));
+      // On leaving a field, check what was typed; "this one is needed" waits for Continue (don't scold an empty field).
+      if (f && f.type !== 'cards' && f.type !== 'multi' && (s.brief[f.id] !== undefined || s.errors[f.id]))
+        setFieldError(f.id, fieldError(f, s.brief[f.id]));
     } else if (t.dataset.top === 'title' && s.title && s.title.trim().length < 3) setFieldError('title', 'Give the request a short name.');
     else if (t.dataset.top === 'approver' && s.approver && !EMAIL_RE.test(s.approver))
       setFieldError('approver_email', 'Type their name and pick them from the list, or enter their full email address.');
@@ -1353,6 +1587,21 @@ ${v ?? ''}</textarea>
     if (!b) return;
     if (b.dataset.goto !== undefined) return go(Number(b.dataset.goto));
     if (b.dataset.fix) return focusField(b.dataset.fix);
+    if (b.dataset.editStep) {
+      s.editing = SI[b.dataset.editStep];
+      renderBody();
+      return main.querySelector('#eip-h')?.focus();
+    }
+    if ('editDone' in b.dataset) return closeEditInPlace();
+    if ('assistToggle' in b.dataset) {
+      s.assistOpen = !s.assistOpen;
+      rerenderKeepFocus();
+      if (s.assistOpen) form.querySelector('#f-own')?.focus();
+      return;
+    }
+    if ('assistRun' in b.dataset) return runAssist(b);
+    if (b.dataset.sg) return onSuggestion(b.dataset.sg, b.dataset.sgDo);
+    if ('sgAll' in b.dataset) return useAllSuggestions();
     if ('back' in b.dataset) return go(s.step - 1);
     if (b.dataset.useDate) {
       s.due_date = b.dataset.useDate;
@@ -1525,13 +1774,8 @@ ${v ?? ''}</textarea>
       const d = await api.post(`/api/requests/${r.ref}/actions/submit`, {});
       s.dirty = false;
       cleanup();
-      const to =
-        d.request.status === 'pending_approval'
-          ? `Sent to ${nameOf(d.request.approver_email, d.names)} for approval.`
-          : 'Sent to the marketing team.';
-      toast(`${d.request.ref} submitted. ${to} We’ll keep you posted.`, { timeout: 7000 });
       ctx.refreshCounts?.();
-      ctx.navigate(`/requests/${d.request.ref}`, { replace: true });
+      ctx.navigate(`/requests/${d.request.ref}/submitted`, { replace: true });
     } catch (err) {
       btn.disabled = false;
       renderFoot();
@@ -1543,7 +1787,7 @@ ${v ?? ''}</textarea>
   }
 
   async function saveChanges(resubmit) {
-    const errs = resubmit ? allErrors() : { ...stepErrors(0), ...stepErrors(1) };
+    const errs = resubmit ? allErrors() : { ...stepErrors(SI.goal), ...stepErrors(SI.details), ...stepErrors(SI.message) };
     if (Object.keys(errs).length) {
       s.errors = errs;
       const first = Object.keys(errs).sort((a, b) => fieldStep(a) - fieldStep(b))[0];
@@ -1573,21 +1817,106 @@ ${v ?? ''}</textarea>
     if (cleaned) return;
     cleaned = true;
     clearInterval(savedTicker);
+    clearInterval(activeTicker);
+    ['keydown', 'pointerdown', 'input', 'scroll'].forEach((ev) => document.removeEventListener(ev, markUse, { capture: true }));
+    document.removeEventListener('keydown', onShortcut);
     window.removeEventListener('beforeunload', beforeUnload);
     if (isDraft && (s.dirty || timer)) queueSave();
   }
 
   // Start on the first step with something missing when resuming a draft with content.
+  // Keyboard: Ctrl/Cmd+Enter continues (or submits) from anywhere, Alt+← goes back, Esc closes what's open.
+  function onShortcut(e) {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      if (s.editing !== null) return closeEditInPlace();
+      return form.requestSubmit(form.querySelector('[data-next], [data-submit], [data-resubmit], [type="submit"]'));
+    }
+    if (e.key === 'ArrowLeft' && e.altKey && s.step > 0) {
+      e.preventDefault();
+      return go(s.step - 1);
+    }
+    if (e.key === 'Escape') {
+      if (s.editing !== null) return closeEditInPlace();
+      if (s.assistOpen && form.contains(document.activeElement) && document.activeElement.closest('.assist')) {
+        s.assistOpen = false;
+        rerenderKeepFocus();
+        form.querySelector('[data-assist-toggle]')?.focus();
+      }
+    }
+  }
+  document.addEventListener('keydown', onShortcut);
+  // Enter in a people field picks from the directory list; it must not move to the next step.
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && e.target.matches('input[data-people]')) e.preventDefault();
+  });
+
+  // Resuming a draft with answers: start on the first step with something missing.
   renderSaveState();
-  if (isDraft && s.title) {
-    const firstIncomplete = [0, 1, 2].find((i) => Object.keys(stepErrors(i)).length);
-    s.step = firstIncomplete ?? 3;
+  if (isDraft && Object.keys(s.brief).some((k) => k !== 'own_words')) {
+    const firstIncomplete = STEPS.slice(0, SI.summary).findIndex((_, i) => Object.keys(stepErrors(i)).length);
+    s.step = firstIncomplete === -1 ? SI.summary : firstIncomplete;
+    s.reached = s.step;
   }
   renderSteps();
   renderBody();
   renderSide();
-  if (s.step === 0) main.querySelector('#f-title')?.focus({ preventScroll: true });
+  if (s.step === 0) main.querySelector(s.title ? '#f-objective' : '#f-title')?.focus({ preventScroll: true });
   return cleanup;
+}
+
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// =================================================================== after submitting
+// What happens next, who acts next, when they'll hear back, and a link to track it. Route /requests/:ref/submitted.
+async function submitted(main, ctx, ref) {
+  main.innerHTML = String(spinner());
+  const d = await api.get(`/api/requests/${encodeURIComponent(ref)}`);
+  const r = d.request;
+  if (r.status === 'draft') return ctx.navigate(`/requests/${r.ref}/edit`, { replace: true });
+  const names = d.names || {};
+  const approval = r.status === 'pending_approval';
+  setTitle(`${r.ref} submitted`);
+  main.innerHTML = String(
+    html`<div class="page narrow done-page">
+      <section class="done-card rise" aria-labelledby="done-h">
+        <span class="done-ico" aria-hidden="true">${icon('check', 30)}</span>
+        <p class="eyebrow">${r.ref} · ${r.type_name}</p>
+        <h1 id="done-h" tabindex="-1">Your request is in</h1>
+        <p class="lede">
+          ${
+            approval
+              ? html`<strong>${nameOf(r.approver_email, names)}</strong> has been asked to approve it, by email and here.`
+              : html`It went straight to the marketing team.`
+          }
+          You’ll get a notification at every step.
+        </p>
+        ${trackerHtml(r, { names, me: store.me })}
+        <h2 class="h-small">What happens next</h2>
+        <ol class="next-steps">
+          ${
+            approval
+              ? html`<li>
+                  <span class="ns-dot">1</span>${nameOf(r.approver_email, names)} approves it. If it waits more than 2 working days, they
+                  get a reminder.
+                </li>`
+              : ''
+          }
+          <li><span class="ns-dot">${approval ? 2 : 1}</span>Marketing picks it up and gives you an estimated delivery date.</li>
+          <li>
+            <span class="ns-dot">${approval ? 3 : 2}</span>If they have a question, it shows up on your home page as “Waiting on you”.
+          </li>
+          <li><span class="ns-dot">${approval ? 4 : 3}</span>You review the work, ask for changes or accept it.</li>
+        </ol>
+        <div class="btn-row">
+          <a class="btn primary lg" href="/requests/${r.ref}" data-link>${icon('eye', 18)}Track this request</a>
+          <a class="btn lg" href="/" data-link>${icon('plus', 18)}Make another request</a>
+        </div>
+      </section>
+    </div>`,
+  );
+  main.querySelector('#done-h')?.focus({ preventScroll: true });
 }
 
 // A title hint. Types can set `titleExample` in the catalog; otherwise a generic pattern.

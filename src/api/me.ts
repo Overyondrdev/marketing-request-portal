@@ -8,6 +8,7 @@ import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { emailEnabled } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
 import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
+import { usualDays } from './requests';
 
 export async function whoami(env: Env, me: Me) {
   const counts = await env.DB.prepare(
@@ -77,7 +78,14 @@ export async function directory(env: Env) {
 /** Admin overrides for each request type (enabled, approval). Assignees stay internal. */
 export async function catalogSettings(env: Env) {
   const s = await typeSettings(env);
+  const { results } = await env.DB.prepare(
+    `SELECT type_id, submitted_at, completed_at FROM requests WHERE status = 'completed' AND submitted_at IS NOT NULL
+      AND completed_at > ? ORDER BY completed_at DESC LIMIT 1000`,
+  )
+    .bind(new Date(Date.now() - 365 * 864e5).toISOString())
+    .all<any>();
   return json({
+    usual: usualDays(results),
     settings: Object.fromEntries(
       TYPES.map((t) => {
         const e = effective(t.id, s[t.id]);

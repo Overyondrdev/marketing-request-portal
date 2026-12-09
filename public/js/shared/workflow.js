@@ -211,3 +211,78 @@ export function canView(me, req, isWatcher = false) {
   if (req.status === 'draft') return rel.requester;
   return rel.requester || rel.approver || rel.assignee || rel.marketing || isWatcher;
 }
+
+// ------------------------------------------------------------------ what requesters see
+// The simple tracker on Home and on the request page: five plain steps, whatever the internal status.
+export const TRACKER = [
+  { id: 'submitted', label: 'Submitted' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'review', label: 'Ready for your review' },
+  { id: 'done', label: 'Done' },
+];
+const TRACK_OF = {
+  draft: -1,
+  pending_approval: 0,
+  rejected: 0,
+  approved: 1,
+  in_progress: 2,
+  on_hold: 2,
+  in_review: 3,
+  completed: 4,
+};
+
+/**
+ * Where a request is on the tracker: `index` is the current step (-1 = not submitted yet), `note` a plain
+ * sentence about what is happening now, `tone` 'warn' | 'bad' | 'muted' when something is off the happy path.
+ * @param {any} req  needs status, prior_status; approver/assignee emails make the note specific
+ * @param {(email: string) => string} [name]
+ * @param {string} [meEmail]  the viewer: notes about them say "you"
+ */
+export function trackerOf(req, name = (e) => e, meEmail = '') {
+  const isMe = (e) => !!e && e === meEmail;
+  const base = req.status === 'needs_info' ? req.prior_status || 'pending_approval' : req.status;
+  const index = req.status === 'cancelled' ? -1 : (TRACK_OF[base] ?? -1);
+  const who = (e, fallback) => (e ? name(e) : fallback);
+  /** @type {Record<string, [string, string?]>} */
+  const notes = {
+    draft: ['Draft: not sent yet'],
+    pending_approval: [
+      isMe(req.approver_email) ? 'Waiting for you to approve' : `Waiting for ${who(req.approver_email, 'approval')} to approve`,
+    ],
+    rejected: ['Not approved: revise the brief and resubmit', 'bad'],
+    needs_info: ['Marketing asked a question: work continues once it’s answered', 'warn'],
+    approved: [
+      isMe(req.assignee_email)
+        ? 'Yours to start'
+        : req.assignee_email
+          ? `${name(req.assignee_email)} will start soon`
+          : 'Approved: waiting for marketing to pick it up',
+    ],
+    in_progress: [isMe(req.assignee_email) ? 'You’re working on it' : `${who(req.assignee_email, 'Marketing')} is working on it`],
+    on_hold: ['On hold for now', 'muted'],
+    in_review: ['Have a look, then accept it or ask for changes'],
+    completed: ['Delivered'],
+    cancelled: ['Cancelled', 'muted'],
+  };
+  const [note, tone = ''] = notes[req.status] || [STATUSES[req.status]?.label || req.status];
+  return { index, note, tone };
+}
+
+/**
+ * The one thing this person needs to do on this request now, or null.
+ * `my_questions`: open questions addressed to them (the list API and Home send it).
+ * @returns {{ label: string, kind: 'answer'|'review'|'revise'|'approve'|'finish'|'start'|'rate' } | null}
+ */
+export function nextAction(me, req) {
+  const rel = relation(me, req);
+  const q = Number(req.my_questions || 0);
+  if (req.status === 'draft' && rel.requester) return { label: 'Finish and submit', kind: 'finish' };
+  if (q > 0 || (req.status === 'needs_info' && (req.awaiting_email || req.requester_email) === me.email))
+    return { label: `Answer ${q > 1 ? q + ' questions' : '1 question'}`, kind: 'answer' };
+  if (req.status === 'in_review' && rel.requester) return { label: 'Review the work', kind: 'review' };
+  if (req.status === 'rejected' && rel.requester) return { label: 'Revise and resubmit', kind: 'revise' };
+  if (req.status === 'pending_approval' && rel.approver && !rel.requester) return { label: 'Approve or decline', kind: 'approve' };
+  if (req.status === 'approved' && rel.assignee) return { label: 'Start work', kind: 'start' };
+  return null;
+}

@@ -28,7 +28,8 @@ import {
   todayYmd,
   estimateLabel,
 } from '../lib/ui.js';
-import { STAGES, stageOf, STATUSES, ACTIONS } from '../shared/workflow.js';
+import { STATUSES, ACTIONS } from '../shared/workflow.js';
+import { trackerHtml, briefDoc } from '../lib/brief-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
@@ -105,7 +106,7 @@ export default async function view(main, ctx) {
     const focusId = document.activeElement?.id;
     main.innerHTML = String(
       html`<div class="page rq">
-        ${header(r, type)} ${banner(r)} ${stepper(r)}
+        ${header(r, type)} ${stepper(r)} ${banner(r)}
         <div class="rq-grid">
           <div class="rq-main">
             ${actionBar(r)} ${briefCard(r, type)} ${deliverablesCard(r, type)} ${referencesCard(r)} ${conversationCard(r)}
@@ -175,12 +176,38 @@ export default async function view(main, ctx) {
           ${icon('question', 18)}Ask a question
         </button>`;
     } else if (myQs.length) {
-      title = r.status === 'needs_info' ? 'Marketing needs an answer from you' : `${first(nm(myQs[0].author_email))} asked you a question`;
-      text =
-        r.status === 'needs_info' ? 'Work is paused until you answer. It picks up again as soon as you reply.' : myQs[0].body.slice(0, 160);
-      buttons = html`<button type="button" class="btn lime" data-act="goto-question" data-id="${myQs[0].id}">
-        ${icon('message', 18)}Answer the question
-      </button>`;
+      // "Waiting on you": the question itself and an answer box, right at the top.
+      const q = myQs[0];
+      title = myQs.length > 1 ? `${myQs.length} questions are waiting on you` : `${first(nm(q.author_email))} asked you a question`;
+      text = r.status === 'needs_info' ? 'Work is paused until you answer. It picks up again as soon as you reply.' : '';
+      return html`<section class="rq-banner tone-you rise" id="your-move" aria-labelledby="ym-h">
+        <div class="rq-banner-text">
+          <p class="eyebrow">Waiting on you</p>
+          <h2 id="ym-h">${title}</h2>
+          ${text ? html`<p>${text}</p>` : ''}
+          <blockquote class="ym-q">
+            <span class="small">${nm(q.author_email)} asked:</span>
+            <span class="rq-pre">${q.body}</span>
+          </blockquote>
+          <form class="ym-answer" data-reply="${q.id}">
+            <label class="label" for="ym-reply-${q.id}">Your answer</label>
+            <textarea
+              class="textarea"
+              id="ym-reply-${q.id}"
+              rows="3"
+              maxlength="10000"
+              data-reply-text="${q.id}"
+              placeholder="Write your answer…"
+            >
+${replies[q.id] || ''}</textarea>
+            <div class="btn-row">
+              <button type="submit" class="btn lime">${icon('message', 18)}Send answer</button>
+              ${myQs.length > 1 ? html`<button type="button" class="btn ghost-light" data-act="goto-question" data-id="${myQs[1].id}">Next question</button>` : ''}
+              <span class="tiny">Ctrl + Enter to send</span>
+            </div>
+          </form>
+        </div>
+      </section>`;
     } else if (r.status === 'in_review' && rel.requester) {
       title = 'The work is ready for your review';
       text = d.request.links.some((l) => l.url.startsWith(AD_LIBRARY))
@@ -238,55 +265,16 @@ export default async function view(main, ctx) {
     const ev = d.events;
     const last = (...acts) => [...ev].reverse().find((e) => acts.includes(e.action));
     const firstEv = (...acts) => ev.find((e) => acts.includes(e.action));
-    let status = r.status;
-    let current = stageOf(r);
-    if (status === 'cancelled') {
-      const c = last('cancel');
-      current = stageOf({ status: c?.from_status || 'draft', prior_status: r.prior_status });
-    }
-    const idx = STAGES.findIndex((s) => s.id === current);
     const submit = last('submit', 'resubmit');
-    const autoApproved = submit?.to_status === 'approved';
-    const approvedAt = last('approve')?.created_at || (autoApproved ? submit.created_at : null);
+    const auto = submit?.to_status === 'approved' ? submit.created_at : null;
     const dates = {
-      brief: submit?.created_at || firstEv('created')?.created_at,
-      approval: approvedAt || (status === 'rejected' ? last('reject')?.created_at : null),
-      queue: last('assign')?.created_at || approvedAt,
-      production: firstEv('start')?.created_at,
-      review: last('deliver')?.created_at,
-      done: last('accept', 'complete')?.created_at,
+      submitted: submit?.created_at || null,
+      approved: last('approve')?.created_at || auto,
+      in_progress: firstEv('start')?.created_at || null,
+      review: last('deliver')?.created_at || null,
+      done: last('accept', 'complete')?.created_at || null,
     };
-    const special = {
-      needs_info: { label: 'Waiting on an answer', tone: 'warn' },
-      on_hold: { label: 'On hold', tone: 'muted' },
-      rejected: { label: 'Not approved', tone: 'bad' },
-      cancelled: { label: 'Cancelled', tone: 'bad' },
-    }[status];
-    const label = (s) =>
-      s.id === 'approval' && autoApproved && !last('approve')
-        ? 'Approval not needed'
-        : s.id === 'review' && !d.me.relation.requester
-          ? 'Requester review'
-          : s.label;
-    return html`<nav class="rq-steps" aria-label="Progress">
-      <ol>
-        ${STAGES.map((s, i) => {
-          const state = status === 'completed' || i < idx ? 'done' : i === idx ? 'current' : 'todo';
-          const when = state !== 'todo' ? dates[s.id] : null;
-          return html`<li
-            class="st-${state} ${state === 'current' && special ? `st-${special.tone}` : ''}"
-            ${state === 'current' && status !== 'completed' ? html`aria-current="step"` : ''}
-          >
-            <span class="dotc" aria-hidden="true">${state === 'done' ? icon('check', 14) : i + 1}</span>
-            <span class="st-text"
-              ><span class="st-label">${label(s)}</span>
-              ${state === 'current' && special ? html`<span class="st-note">${special.label}</span>` : when ? html`<span class="st-date">${fmtDate(when)}</span>` : ''}
-            </span>
-            ${state === 'done' ? html`<span class="visually-hidden">(done)</span>` : ''}
-          </li>`;
-        })}
-      </ol>
-    </nav>`;
+    return trackerHtml(r, { names: names(), dates, me: me() });
   }
 
   // ---------------------------------------------------------------- actions
@@ -649,26 +637,6 @@ export default async function view(main, ctx) {
 
   function briefCard(r, type) {
     if (!type) return '';
-    const brief = r.brief || {};
-    const fields = visibleFields(type, brief).filter(
-      (f) => brief[f.id] !== undefined && brief[f.id] !== '' && !(Array.isArray(brief[f.id]) && !brief[f.id].length),
-    );
-    const baseIds = new Set(BASE_FIELDS.map((f) => f.id));
-    const section = (title, list) =>
-      list.length
-        ? html`<section class="rq-brief-sec">
-            <h3>${title}</h3>
-            <dl class="rq-answers">
-              ${list.map(
-                (f) =>
-                  html`<div class="rq-ans ${f.type === 'textarea' ? 'wide' : ''}">
-                    <dt>${f.label}</dt>
-                    <dd>${answerHtml(f, brief[f.id])}</dd>
-                  </div>`,
-              )}
-            </dl>
-          </section>`
-        : '';
     const canEdit = d.me.can_edit && EDIT_STATUSES.includes(r.status);
     return html`<section class="card rq-card" aria-labelledby="h-brief">
       <div class="card-head">
@@ -679,18 +647,20 @@ export default async function view(main, ctx) {
         </div>
       </div>
       <div class="card-body">
-        ${section(
-          'Goal and audience',
-          fields.filter((f) => baseIds.has(f.id)),
-        )}
-        ${section(
-          type.name,
-          fields.filter((f) => !baseIds.has(f.id)),
-        )}
-        ${!fields.length ? html`<p class="muted">No answers yet.</p>` : ''}
-        <p class="rq-deliv-note">
-          ${icon('target', 16)}<span><strong>What you’ll get:</strong> ${type.deliverables}</span>
-        </p>
+        ${briefDoc(type, {
+          title: r.title,
+          showTitle: false,
+          brief: r.brief || {},
+          due_date: r.due_date,
+          priority: r.priority,
+          approver: r.approver_email,
+          needsApproval: !!r.approver_email,
+          department: r.department,
+          watchers: d.watchers,
+          files: d.files.filter((f) => f.kind === 'reference'),
+          names: names(),
+          answer: answerHtml,
+        })}
       </div>
     </section>`;
   }
@@ -1622,7 +1592,7 @@ ${composer.text}</textarea>
 
 function aOrAn(name) {
   const n = String(name || 'request').toLowerCase();
-  return (/^[aeiou]/.test(n) ? 'an ' : 'a ') + n;
+  return (/^[aeiou]/.test(n) && !/^(one|uni|use|eu)/.test(n) ? 'an ' : 'a ') + n;
 }
 function hostOf(u) {
   try {

@@ -9,7 +9,7 @@ import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
 const WIDTHS = [375, 768, 1280];
 // This portal's cards and board columns, and the staging ribbon (staging only, never on the live portal).
 const OPTS = {
-  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card`,
+  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card, .rcard, .tcard-link, .draft2, .sg, .done-card`,
   ignore: `${LAYOUT_DEFAULTS.ignore}, [role="note"][aria-label="Staging"]`,
   // The brief's sticky Back / Continue bar on phones floats over the scrolling form on purpose (solid background).
   overlays: `${LAYOUT_DEFAULTS.overlays}, .wiz-foot`,
@@ -95,6 +95,30 @@ for (const width of WIDTHS) {
         problems.push(e.message.split('\n\n')[0]);
       }
     }
+    // The confirmation after submitting (a submitted request of Sam's).
+    const sub = await sam.context().request.post('/api/requests', {
+      headers: { 'x-requested-with': 'mrp' },
+      data: { type_id: 'copywriting', title: `Submitted ${width}` },
+    });
+    const sref = (await sub.json()).request.ref;
+    await sam.context().request.patch(`/api/requests/${sref}`, {
+      headers: { 'x-requested-with': 'mrp' },
+      data: {
+        due_date: new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10),
+        brief: { objective: 'Layout check of the confirmation page.', audience: ['Workplaces'], copy_for: 'email', scope: 'new' },
+      },
+    });
+    await sam.context().request.post(`/api/requests/${sref}/actions/submit`, { headers: { 'x-requested-with': 'mrp' }, data: {} });
+    await checkAll(
+      sam,
+      [
+        ['submitted', `/requests/${sref}/submitted`],
+        ['home with requests', '/'],
+        ['a submitted request', `/requests/${sref}`],
+      ],
+      width,
+      problems,
+    );
     await sam.context().close();
 
     // The owner sees every page: queue, reports, People & routing, settings.

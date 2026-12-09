@@ -49,6 +49,10 @@
   // Briefs' reference files and deliverables. Private: files are only served through the Worker, after a permission check.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-files" }],
 
+  // Workers AI (the same binding yondr-ops and yondr-feedback use): "Describe it in your own words" suggestions
+  // (src/api/assist.ts). Optional: without it the brief works the same, with simpler suggestions.
+  "ai": { "binding": "AI" },
+
   // Reminders: approvals waiting, proofs waiting for review, due soon and overdue work. Weekdays 14:05 and 19:05 UTC
   // (9:05 and 14:05 US Eastern in winter).
   "triggers": { "crons": ["5 14,19 * * 1-5"] },
@@ -88,6 +92,7 @@
         },
       ],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-staging-files" }],
+      "ai": { "binding": "AI" },
       // No reminder emails on staging.
       "triggers": { "crons": [] },
     },

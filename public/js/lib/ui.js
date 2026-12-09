@@ -23,7 +23,9 @@ export const raw = (s) => new Safe(String(s ?? ''));
 const part = (v) => (v instanceof Safe ? v.s : Array.isArray(v) ? v.map(part).join('') : v === false || v == null ? '' : esc(v));
 export function html(strings, ...values) {
   let out = strings[0];
-  for (let i = 0; i < values.length; i++) out += part(values[i]) + strings[i + 1];
+  // A boolean as a whole attribute value (aria-pressed="${on}") is written "true"/"false"; elsewhere false renders nothing.
+  for (let i = 0; i < values.length; i++)
+    out += (typeof values[i] === 'boolean' && strings[i].endsWith('="') ? String(values[i]) : part(values[i])) + strings[i + 1];
   return new Safe(out);
 }
 
@@ -164,6 +166,13 @@ export function dueLabel(ymd, open = true) {
   if (n === 1) return html`<span class="due soon">Due tomorrow</span>`;
   if (n <= 3) return html`<span class="due soon">Due in ${n} days</span>`;
   return html`<span class="due" title="${fmtDate(ymd, { weekday: true })}">Due ${fmtDate(ymd)}</span>`;
+}
+/** Plain-text due date: "Due in 3 days", "Due today", "2 days late", "Due Dec 30". */
+export function formatDue(ymd, open = true) {
+  const n = daysUntil(ymd);
+  if (!open || n > 3) return `Due ${fmtDate(ymd)}`;
+  if (n < 0) return `${-n} day${n === -1 ? '' : 's'} late`;
+  return n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : `Due in ${n} days`;
 }
 export const money = (n) => (n == null || n === '' ? '' : '$' + Number(n).toLocaleString('en-US'));
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
