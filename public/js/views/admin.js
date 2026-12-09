@@ -389,7 +389,9 @@ function auditTab(out, audit, people) {
         ${det.default_assignee ? `goes to ${nameOf(det.default_assignee, names)}` : 'lead triages'}${det.requires_approval === null || det.requires_approval === undefined ? '' : det.requires_approval ? ', approval required' : ', no approval'}`;
     }
     if (a.action === 'process_updated') {
-      const parts = Object.entries(det).map(([k, v]) => `“${PROCESS_SETTINGS[k]?.label || k}” ${v ? 'on' : 'off'}`);
+      const parts = Object.entries(det).map(
+        ([k, v]) => `“${PROCESS_SETTINGS[k]?.label || k}” ${typeof v === 'number' ? `to ${v}` : v ? 'on' : 'off'}`,
+      );
       return html`changed the process: ${parts.join(', ')}`;
     }
     return html`${a.action} ${a.target || ''}`;
@@ -542,20 +544,37 @@ async function processTab(out) {
                     <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
                     <p class="small muted" id="ph-${x.key}">${x.help}</p>
                     <p class="tiny muted">
-                      ${x.value === x.default ? 'As the portal has always worked (the default).' : `Changed from the default (${x.default ? 'on' : 'off'}).`}
+                      ${x.value === x.default ? 'As the portal has always worked (the default).' : `Changed from the default (${x.type === 'number' ? x.default : x.default ? 'on' : 'off'}).`}
                       ${x.updated_by ? ` Last changed by ${nameOf(x.updated_by, names)} ${ago(x.updated_at)}.` : ''}
                     </p>
                   </div>
-                  <label class="switch"
-                    ><input
-                      type="checkbox"
-                      role="switch"
-                      data-key="${x.key}"
-                      aria-labelledby="pl-${x.key}"
-                      aria-describedby="ph-${x.key}"
-                      ${x.value ? 'checked' : ''}
-                      ${d.can_edit ? '' : 'disabled'} /><span></span
-                  ></label>
+                  ${
+                    x.type === 'number'
+                      ? html`<input
+                          class="input num process-num"
+                          type="number"
+                          inputmode="numeric"
+                          min="${x.min}"
+                          max="${x.max}"
+                          step="1"
+                          data-key="${x.key}"
+                          data-num
+                          value="${x.value}"
+                          aria-labelledby="pl-${x.key}"
+                          aria-describedby="ph-${x.key}"
+                          ${d.can_edit ? '' : 'disabled'}
+                        />`
+                      : html`<label class="switch"
+                          ><input
+                            type="checkbox"
+                            role="switch"
+                            data-key="${x.key}"
+                            aria-labelledby="pl-${x.key}"
+                            aria-describedby="ph-${x.key}"
+                            ${x.value ? 'checked' : ''}
+                            ${d.can_edit ? '' : 'disabled'} /><span></span
+                        ></label>`
+                  }
                 </li>`,
             )}
           </ul>
@@ -566,11 +585,11 @@ async function processTab(out) {
   out.addEventListener('change', async (e) => {
     const key = e.target.dataset.key;
     if (!key) return;
-    const v = e.target.checked;
+    const v = 'num' in e.target.dataset ? Number(e.target.value) : e.target.checked;
     try {
       d = await api.put('/api/admin/process', { [key]: v });
       draw();
-      toast(`${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${v ? 'on' : 'off'}.`);
+      toast(`${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${typeof v === 'number' ? v : v ? 'on' : 'off'}.`);
       loadMe().catch(() => {});
       out.querySelector(`[data-key="${key}"]`)?.focus();
     } catch (err) {

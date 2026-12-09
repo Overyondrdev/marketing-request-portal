@@ -253,6 +253,9 @@ export function requestRow(r, { me, names = {}, showRequester = false, i = 0 } =
         ><span class="ref">${r.ref}</span><span>${r.type_name}</span>
         ${showRequester ? html`<span>${nameOf(r.requester_email, names)}</span>` : ''} ${estimateLabel(r)}${priorityLabel(r.priority)}
         ${r.open_questions ? html`<span class="prio p-high">${icon('question', 14)}${plural(r.open_questions, 'open question')}</span>` : ''}
+        ${r.followup_open ? html`<span class="prio p-high">${icon('bell', 14)}Update asked for</span>` : ''}
+        ${r.quiet_days ? html`<span class="quiet">${icon('clock', 14)}No update for ${r.quiet_days} days</span>` : ''}
+        ${r.project_name ? html`<span class="proj-tag">${icon('board', 14)}${r.project_name}</span>` : ''}
       </span>
     </div>
     <div class="side-meta">

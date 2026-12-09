@@ -155,10 +155,13 @@ export async function getProcess(env: Env, me: Me) {
   }>();
   const meta = Object.fromEntries(results.map((r) => [r.key, r]));
   return json({
-    settings: Object.entries(PROCESS_SETTINGS).map(([key, def]) => ({
+    settings: Object.entries(PROCESS_SETTINGS).map(([key, def]: [string, any]) => ({
       key,
       label: def.label,
       help: def.help,
+      type: def.type || 'boolean',
+      min: def.min,
+      max: def.max,
       default: def.default,
       value: values[key],
       updated_by: meta[key]?.updated_by || null,
@@ -172,18 +175,22 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
   if (!isAdmin(me)) fail(403, 'Only admins can change how the process works.');
   const b = await body(request);
   const before = await processConfig(env);
-  const changes: Record<string, boolean> = {};
+  const changes: Record<string, boolean | number> = {};
   for (const [key, v] of Object.entries(b)) {
-    if (!(key in PROCESS_SETTINGS)) fail(400, 'Unknown setting.');
-    if (typeof v !== 'boolean') fail(400, 'Settings are on or off.');
-    if (v !== before[key]) changes[key] = v;
+    const def = (PROCESS_SETTINGS as Record<string, any>)[key];
+    if (!def) fail(400, 'Unknown setting.');
+    if (def.type === 'number') {
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < def.min || v > def.max)
+        fail(400, `Choose a whole number from ${def.min} to ${def.max}.`);
+    } else if (typeof v !== 'boolean') fail(400, 'Settings are on or off.');
+    if (v !== before[key]) changes[key] = v as boolean | number;
   }
   for (const [key, v] of Object.entries(changes))
     await env.DB.prepare(
       `INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
-      .bind(key, v ? '1' : '0', me.email, now())
+      .bind(key, typeof v === 'number' ? String(v) : v ? '1' : '0', me.email, now())
       .run();
   if (Object.keys(changes).length) await audit(env, me.email, 'process_updated', null, changes);
   return getProcess(env, me);

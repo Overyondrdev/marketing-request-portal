@@ -153,6 +153,7 @@ describe('process settings', () => {
     expect(d.settings.map((s: any) => [s.key, s.value])).toEqual([
       ['leads_skip_approval', true],
       ['complete_without_acceptance', true],
+      ['stale_days', 5],
     ]);
     expect((await call(REQ, 'GET', '/api/admin/process')).status).toBe(403);
     expect((await call(LEAD, 'PUT', '/api/admin/process', { leads_skip_approval: false })).status).toBe(403);

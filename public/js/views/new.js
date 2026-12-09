@@ -71,7 +71,9 @@ export default async function newRequest(main, ctx) {
       const title = String(query.title || '')
         .trim()
         .slice(0, 160);
-      const d = await api.post('/api/requests', { type_id: params.type, ...(title ? { title } : {}) });
+      // ?project= starts the draft in that project, with its shared context (goal, audience, date) prefilled.
+      const project = /^PJ-\d+$/i.test(query.project || '') ? query.project.toUpperCase() : undefined;
+      const d = await api.post('/api/requests', { type_id: params.type, ...(title ? { title } : {}), ...(project ? { project } : {}) });
       return ctx.navigate(`/requests/${d.request.ref}/edit`, { replace: true });
     } catch (e) {
       toast(e.message, { error: true });
@@ -105,11 +107,21 @@ async function picker(main, ctx) {
   ]);
   const enabled = TYPES.filter((t) => settings[t.id]?.enabled !== false);
   const state = { q: ctx.query.q || '', cat: CATEGORIES.some((c) => c.id === ctx.query.category) ? ctx.query.category : '' };
+  // Adding a request to a project (from its page or "Your work"): every type card starts the draft in it.
+  const projectRef = /^PJ-\d+$/i.test(ctx.query.project || '') ? ctx.query.project.toUpperCase() : '';
+  const project = projectRef
+    ? await api
+        .get(`/api/projects/${projectRef}`)
+        .then((d) => d.project)
+        .catch(() => null)
+    : null;
+  const pq = project ? `?project=${project.ref}` : '';
 
   main.innerHTML = String(
     html`<div class="page picker">
       <header class="picker-head rise">
         <p class="eyebrow">New request</p>
+        ${project ? html`<p class="project-banner">${icon('board', 16)}Adding to <a href="/projects/${project.ref}" data-link>${project.name}</a></p>` : ''}
         <h1>What do you need?</h1>
         <p class="lede">
           Pick the closest match. We’ll ask only the questions that matter for it, so marketing can start without chasing you.
@@ -166,7 +178,7 @@ async function picker(main, ctx) {
   function card(t, i) {
     const s = settings[t.id] || {};
     const approval = s.requiresApproval ?? t.requiresApproval;
-    return html`<a class="type-card rise" style="--i:${Math.min(i, 10)}" href="/new/${t.id}" data-link>
+    return html`<a class="type-card rise" style="--i:${Math.min(i, 10)}" href="/new/${t.id}${pq}" data-link>
       <span class="type-ico">${icon(t.icon, 22)}</span>
       <span class="type-body"
         ><strong>${t.name}</strong><span class="type-sum">${t.summary}</span>
@@ -194,7 +206,7 @@ async function picker(main, ctx) {
           ? html`<p class="small muted result-count">${found.length} match${found.length === 1 ? '' : 'es'}</p>
               <div class="type-grid">${found.map(card)}</div>`
           : html`<div class="card">
-              ${empty('No exact match', 'Describe it in “Something else” and marketing will route it.', { art: 'sparkle', action: html`<a class="btn primary" href="/new/other" data-link>Start “Something else”</a>` })}
+              ${empty('No exact match', 'Describe it in “Something else” and marketing will route it.', { art: 'sparkle', action: html`<a class="btn primary" href="/new/other${pq}" data-link>Start “Something else”</a>` })}
             </div>`,
       );
       return;
@@ -266,10 +278,14 @@ async function picker(main, ctx) {
 // =================================================================== wizard
 async function wizard(main, ctx, ref) {
   main.innerHTML = String(spinner());
-  const [payload, settingsMap, people] = await Promise.all([
+  const [payload, settingsMap, people, myProjects] = await Promise.all([
     api.get(`/api/requests/${encodeURIComponent(ref)}`),
     loadSettings(),
     loadPeople().catch(() => []),
+    api
+      .get('/api/projects?scope=mine')
+      .then((d) => d.items)
+      .catch(() => []),
   ]);
   const r = payload.request;
   if (!payload.me.can_edit) {
@@ -313,6 +329,9 @@ async function wizard(main, ctx, ref) {
     errors: {},
     reached: 0,
     editing: null,
+    project: payload.request.project_ref || '',
+    projects: [...myProjects],
+    newProject: false,
     assistOpen: false,
     assist: null, // { ai, title, suggestions: [{ field, value, state }] }
     assisted: '',
@@ -372,13 +391,13 @@ async function wizard(main, ctx, ref) {
         }
         <div class="flow-progress" data-progress></div>
         <nav aria-label="Steps"><ol class="steps" data-steps></ol></nav>
+        <div class="wiz-meta" data-side></div>
       </header>
       <div class="wiz">
         <form class="wiz-main card" data-form novalidate>
           <div data-stepbody></div>
           <div class="wiz-foot" data-foot></div>
         </form>
-        <aside class="wiz-side" data-side aria-label="Brief summary"></aside>
       </div>
     </div>`,
   );
@@ -875,10 +894,83 @@ ${v ?? ''}</textarea>
     </div>`;
   }
 
+  // "Part of a project?": one optional choice on the first step. "New project…" opens two inline fields.
+  if (s.project && !s.projects.some((p) => p.ref === s.project))
+    s.projects.push({ ref: s.project, name: payload.request.project_name || s.project });
+  function projectField() {
+    return html`<div class="field project-field" data-field="project">
+      <label class="label" for="f-project">Part of a project? <span class="opt">Optional</span></label>
+      <p class="hint" id="h-project">Group it with related requests, like everything for one event. You can change this later.</p>
+      <select class="select" id="f-project" data-project aria-describedby="h-project">
+        <option value="">No project</option>
+        ${s.projects.map((p) => html`<option value="${p.ref}" ${s.project === p.ref ? 'selected' : ''}>${p.name}</option>`)}
+        <option value="__new" ${s.newProject ? 'selected' : ''}>New project…</option>
+      </select>
+      ${
+        s.newProject
+          ? html`<div class="new-project" role="group" aria-label="New project">
+              <div class="sub">
+                <label class="small" for="f-pname">Project name</label>
+                <input class="input" id="f-pname" type="text" maxlength="80" placeholder="e.g. Back-to-school 2027" />
+              </div>
+              <div class="sub">
+                <label class="small" for="f-pdate">Event or due date <span class="opt">Optional</span></label>
+                <input class="input date" id="f-pdate" type="date" min="${today}" />
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn sm primary" data-create-project>${icon('plus', 16)}Create project</button>
+                <button type="button" class="btn sm ghost" data-cancel-project>Cancel</button>
+              </div>
+            </div>`
+          : ''
+      }
+    </div>`;
+  }
+  async function setProject(refOrEmpty) {
+    const prev = s.project;
+    s.project = refOrEmpty;
+    try {
+      await api.patch(`/api/requests/${r.ref}`, { project: refOrEmpty || null });
+      const p = s.projects.find((x) => x.ref === refOrEmpty);
+      // An existing project's shared context fills gaps only (never overwrites an answer).
+      if (p && isDraft) {
+        if (!s.brief.audience?.length && p.audience?.length) s.brief.audience = [...p.audience];
+        if (!s.brief.due_reason && p.event_date) s.brief.due_reason = `${p.name}, ${fmtDate(p.event_date, { weekday: true, year: true })}`;
+        scheduleSave();
+      }
+      s.saveState = 'saved';
+      s.savedAt = Date.now();
+      renderSaveState();
+      ctx.refreshCounts?.(); // "Your work" shows the request under its project
+    } catch (e) {
+      s.project = prev;
+      toast(e.message, { error: true });
+    }
+  }
+  async function createProject() {
+    const name = form.querySelector('#f-pname')?.value.trim() || '';
+    const date = form.querySelector('#f-pdate')?.value || '';
+    if (name.length < 2) {
+      toast('Give the project a name.', { error: true });
+      return form.querySelector('#f-pname')?.focus();
+    }
+    try {
+      const d = await api.post('/api/projects', { name, ...(date ? { event_date: date } : {}) });
+      s.projects.push(d.project);
+      s.newProject = false;
+      await setProject(d.project.ref);
+      rerenderKeepFocus();
+      form.querySelector('#f-project')?.focus();
+      toast(`Project “${d.project.name}” created. This request is part of it.`);
+    } catch (e) {
+      toast(e.message, { error: true });
+    }
+  }
+
   function renderBody() {
     const st = STEPS[s.step];
     let inner;
-    if (s.step === SI.goal) inner = html`${isDraft ? assistHtml() : ''}${titleField()}${stepFields(SI.goal)}`;
+    if (s.step === SI.goal) inner = html`${isDraft ? assistHtml() : ''}${titleField()}${projectField()}${stepFields(SI.goal)}`;
     else if (s.step === SI.timing) inner = timingHtml();
     else if (s.step === SI.references) inner = filesHtml();
     else if (s.step === SI.summary) inner = reviewHtml();
@@ -1206,6 +1298,7 @@ ${s.brief.own_words || ''}</textarea>
                   </p>
                   ${pending.length > 1 ? html`<button type="button" class="btn sm" data-sg-all>${icon('check', 16)}Use all</button>` : ''}
                 </div>
+                ${s.assistNote ? html`<p class="assist-note small" role="status">${icon('check', 14)}${s.assistNote}</p>` : ''}
                 <ul class="sg-list">
                   ${a.suggestions.map((x) => {
                     const f =
@@ -1312,8 +1405,8 @@ ${s.brief.own_words || ''}</textarea>
     for (const x of s.assist?.suggestions || []) if (x.state === 'new') applySuggestion(x);
     scheduleSave();
     renderSide();
+    s.assistNote = 'All suggestions added. Check them in the questions below.';
     rerenderKeepFocus();
-    toast('Suggestions added. Check them as you go.');
     form.querySelector('#f-title')?.focus();
   }
   function closeEditInPlace() {
@@ -1358,6 +1451,7 @@ ${s.brief.own_words || ''}</textarea>
       }
       ${briefDoc(type, {
         title: s.title,
+        project: s.projects.find((p) => p.ref === s.project)?.name || '',
         brief: s.brief,
         due_date: s.due_date,
         priority: s.priority,
@@ -1409,43 +1503,39 @@ ${s.brief.own_words || ''}</textarea>
     return html`${steps.map((t, i) => html`<li><span class="ns-dot">${i + 1}</span>${t}</li>`)}`;
   }
 
-  // ----------------------------------------------------------------- side panel: what would make this brief great
+  // ----------------------------------------------------------------- brief strength: one compact line, tips on request
+  // A nice-to-have, not the page's main content: a small meter and "See tips" (1–3 nudges that jump to the question).
+  let tipsOpen = false;
   function renderSide() {
     const sc = score();
     const tone = sc.score >= 80 ? 'great' : sc.score >= 55 ? 'good' : 'low';
     side.innerHTML = String(
-      html`<div class="side-card card">
-        <div class="side-type">
-          <span class="type-ico">${icon(type.icon, 20)}</span>
-          <div>
-            <strong>${type.name}</strong
-            >${isDraft ? html`<button type="button" class="link-btn small" data-change-type>Change type</button>` : html`<span class="tiny muted">${r.ref}</span>`}
-          </div>
+      html`<div class="strength-line ${tone}">
+          <span class="small"><strong>${strengthWord(sc.score)}</strong></span>
+          <span class="mini-bar" role="meter" aria-label="Brief strength" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${sc.score}"
+            ><span style="--w:${sc.score}%"></span
+          ></span>
+          ${
+            sc.tips.length
+              ? html`<button type="button" class="link-btn small" data-tips aria-expanded="${tipsOpen}" aria-controls="brief-tips">
+                  ${tipsOpen ? 'Hide tips' : `See tips (${sc.tips.length})`}
+                </button>`
+              : html`<span class="small muted">Marketing has what they need</span>`
+          }
+          ${isDraft ? html`<button type="button" class="link-btn small change-type" data-change-type>Change type</button>` : ''}
         </div>
-        <div class="strength ${tone}">
-          <div class="spread">
-            <span class="small"><strong>${strengthWord(sc.score)}</strong></span>
-            <span class="tiny muted">${sc.score}%</span>
-          </div>
-          <div class="bar" role="meter" aria-label="Brief strength" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${sc.score}">
-            <span style="--w:${sc.score}%"></span>
-          </div>
-        </div>
-        <h3 class="side-h great-h">${icon('sparkle', 16)}What would make this brief great</h3>
         ${
-          sc.tips.length
-            ? html`<ul class="tips">
+          tipsOpen && sc.tips.length
+            ? html`<ul class="tips compact" id="brief-tips">
                 ${sc.tips.map(
                   (t) =>
                     html`<li>
-                      <button type="button" class="tip" data-fix="${t.field}">${icon('arrowRight', 16)}<span>${t.text}</span></button>
+                      <button type="button" class="tip" data-fix="${t.field}">${icon('arrowRight', 14)}<span>${t.text}</span></button>
                     </li>`,
                 )}
               </ul>`
-            : html`<p class="small">Nothing more needed. Marketing has what they need to start.</p>`
-        }
-        <p class="tiny muted deliver">${icon('checkCircle', 14)}You’ll get: ${type.deliverables}</p>
-      </div>`,
+            : ''
+        }`,
     );
   }
 
@@ -1587,6 +1677,12 @@ ${s.brief.own_words || ''}</textarea>
     if (!b) return;
     if (b.dataset.goto !== undefined) return go(Number(b.dataset.goto));
     if (b.dataset.fix) return focusField(b.dataset.fix);
+    if ('createProject' in b.dataset) return createProject();
+    if ('cancelProject' in b.dataset) {
+      s.newProject = false;
+      rerenderKeepFocus();
+      return form.querySelector('#f-project')?.focus();
+    }
     if (b.dataset.editStep) {
       s.editing = SI[b.dataset.editStep];
       renderBody();
@@ -1711,6 +1807,11 @@ ${s.brief.own_words || ''}</textarea>
   side.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if ('tips' in b.dataset) {
+      tipsOpen = !tipsOpen;
+      renderSide();
+      return side.querySelector('[data-tips]')?.focus();
+    }
     if (b.dataset.fix) return focusField(b.dataset.fix);
     if ('changeType' in b.dataset) {
       const v = await dialog({
@@ -1847,6 +1948,23 @@ ${s.brief.own_words || ''}</textarea>
     }
   }
   document.addEventListener('keydown', onShortcut);
+  form.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-project]')) return;
+    if (e.target.value === '__new') {
+      s.newProject = true;
+      rerenderKeepFocus();
+      return form.querySelector('#f-pname')?.focus();
+    }
+    s.newProject = false;
+    setProject(e.target.value).then(() => rerenderKeepFocus());
+  });
+  // Enter in the new project's fields creates it (it must not move to the next step).
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && e.target.closest('.new-project')) {
+      e.preventDefault();
+      createProject();
+    }
+  });
   // Enter in a people field picks from the directory list; it must not move to the next step.
   form.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && e.target.matches('input[data-people]')) e.preventDefault();

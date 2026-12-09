@@ -1057,3 +1057,533 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------------------------------------------------------------- "Your work" (rail on wide screens, sheet below) */
+.body-main {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+}
+.body-main > main {
+  align-self: stretch;
+}
+.rail {
+  display: none;
+  flex: none;
+  width: 336px;
+  position: sticky;
+  top: var(--top-h);
+  max-height: calc(100dvh - var(--top-h));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px calc(var(--tab-room) + 4px) 32px 20px;
+  border-left: 1px solid var(--line);
+  background: var(--white);
+}
+.work-btn .count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--pill);
+  background: var(--lichen);
+  color: var(--forest);
+  font: 700 12px/20px var(--font-text);
+  text-align: center;
+}
+@media (min-width: 1200px) {
+  body[data-rail='on'] .rail {
+    display: block;
+  }
+  body[data-rail='on'] .work-btn {
+    display: none;
+  }
+  /* The rail takes the right edge (and keeps the feedback tab's room), so the page needs only its gutter. */
+  body[data-rail='on'] main {
+    padding-right: var(--gutter);
+  }
+  body[data-rail='on'] .wiz {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 860px;
+  }
+  body[data-rail='on'] .rq-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body[data-rail='on'] .rq-side {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    align-items: start;
+  }
+  /* Home: your requests live in the rail; the page keeps the intent, types, drafts and projects. */
+  body[data-rail='on'] .home-mine {
+    display: none;
+  }
+}
+/* The sheet: a drawer from the right on tablets, from the bottom on phones. */
+.rail.open {
+  display: block;
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(400px, 100%);
+  max-height: none;
+  /* The feedback tab floats above the sheet too: keep its strip clear. */
+  padding-right: calc(var(--tab-room) + 4px);
+  box-shadow: var(--shadow-lg);
+}
+.work-scrim {
+  z-index: 65;
+}
+.work-close {
+  display: none;
+}
+.rail.open .work-close {
+  display: inline-grid;
+}
+@media (max-width: 640px) {
+  .rail.open {
+    top: auto;
+    width: 100%;
+    max-height: 85dvh;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-left: 0;
+  }
+  .work-btn > span:not(.count) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  /* Phones: an icon button with a badge, like the bell, so the search keeps its room. */
+  .work-btn {
+    position: relative;
+    width: 40px;
+    padding: 0;
+  }
+  .work-btn .count {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 4px;
+  }
+}
+.work-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.work-head h2 {
+  margin: 0;
+  font: 500 24px/1.2 var(--font-display);
+  color: var(--forest);
+}
+.wk-loading {
+  height: 120px;
+  border-radius: var(--r);
+  background: var(--mist);
+}
+.wk-sec {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.wk-sec h3 {
+  margin: 0 0 8px;
+  font: 700 12px/1.3 var(--font-text);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--moss);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wk-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.wk-sec.pinned {
+  margin: 0 -10px;
+  padding: 12px 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: var(--lichen-soft);
+}
+.wk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.wk-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.wk-title {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wk-due {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.wk-due.soon {
+  color: var(--wait);
+  font-weight: 700;
+}
+.wk-due.late {
+  color: var(--bad);
+  font-weight: 700;
+}
+.wk-next,
+.wk-meta {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  color: var(--moss);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+}
+.wk-meta {
+  font-weight: 600;
+}
+.wk-meta.quiet {
+  color: var(--wait);
+}
+.st-chip {
+  font: 700 11px/1 var(--font-text);
+  padding: 4px 7px;
+  border-radius: var(--pill);
+  white-space: nowrap;
+  background: var(--mist);
+  color: var(--forest);
+}
+.st-chip.st-wait {
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+.st-chip.st-info {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.st-chip.st-go {
+  background: var(--lichen);
+}
+.st-chip.st-review {
+  background: var(--forest);
+  color: var(--lichen);
+}
+.st-chip.st-done {
+  background: var(--mist);
+  color: var(--muted);
+}
+.st-chip.st-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.st-chip.st-bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.wk-proj {
+  padding: 8px 0;
+}
+.wk-proj + .wk-proj {
+  border-top: 1px dashed var(--line);
+}
+.wk-proj summary {
+  cursor: pointer;
+  display: grid;
+  gap: 2px;
+  list-style: none;
+  padding: 4px 0;
+  border-radius: 8px;
+}
+.wk-proj summary::-webkit-details-marker {
+  display: none;
+}
+.wk-proj-name {
+  font-weight: 700;
+  color: var(--forest);
+}
+.wk-proj-name::before {
+  content: '▸';
+  display: inline-block;
+  width: 14px;
+  color: var(--moss);
+  transition: transform 0.2s var(--ease);
+}
+.wk-proj[open] .wk-proj-name::before {
+  transform: rotate(90deg);
+}
+.wk-proj-meta {
+  color: var(--muted);
+  padding-left: 14px;
+}
+.wk-proj .wk-list {
+  padding-left: 14px;
+}
+.wk-proj-links {
+  display: flex;
+  gap: 14px;
+  margin: 4px 0 0 14px;
+}
+.wk-proj-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.wk-empty {
+  margin: 0 0 12px;
+}
+.quiet {
+  color: var(--wait);
+}
+.proj-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.bd-none {
+  margin: 0;
+  color: var(--muted);
+}
+.assist-note {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #245a10;
+  font-weight: 600;
+}
+/* The brief's compact strength line (a nice-to-have, tips on request). */
+.wiz-meta {
+  display: grid;
+  gap: 8px;
+}
+.strength-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.mini-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: var(--pill);
+  background: var(--mist);
+  overflow: hidden;
+}
+.mini-bar > span {
+  display: block;
+  height: 100%;
+  width: var(--w, 0);
+  background: var(--forest);
+  transition: width 0.3s var(--ease);
+}
+.strength-line.low .mini-bar > span {
+  background: var(--moss);
+}
+.change-type {
+  margin-left: auto;
+}
+.tips.compact {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-width: 720px;
+}
+.project-field select {
+  max-width: 420px;
+}
+.new-project {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: end;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1.5px dashed var(--stone);
+  border-radius: var(--r);
+}
+.new-project .sub {
+  display: grid;
+  gap: 4px;
+}
+.new-project .btn-row {
+  grid-column: 1 / -1;
+}
+.project-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--pill);
+  background: var(--lichen-soft);
+  color: var(--forest);
+  font-weight: 600;
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .new-project {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.msg-tag.followup {
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+.msg.followup .msg-body {
+  border-color: var(--wait);
+}
+.rq-proj {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+.pcards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.pcard {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--lichen);
+  border-radius: var(--r-lg);
+}
+.pcard-name {
+  font: 500 20px/1.25 var(--font-display);
+  color: var(--forest);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.pcard-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.pcard-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+}
+.pcard-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pcard-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pcard-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+}
+
+/* ---------------------------------------------------------------- Projects */
+.project-page {
+  display: grid;
+  gap: 28px;
+}
+.proj-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+}
+.proj-title {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  max-width: 720px;
+}
+.proj-title h1 {
+  margin: 0;
+  font: 500 clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  color: var(--forest);
+  overflow-wrap: anywhere;
+}
+.proj-title .eyebrow,
+.proj-desc {
+  margin: 0;
+}
+.proj-facts {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  color: var(--muted);
+}
+.proj-facts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.proj-progress {
+  display: grid;
+  gap: 10px;
+}
+.stage-chips {
+  flex-wrap: wrap;
+}
+.project-field {
+  margin: 0 0 24px;
+}
+@media (min-width: 1200px) {
+  body[data-rail='on'] .step-btn {
+    padding: 8px;
+    gap: 6px;
+    font-size: 13px;
+  }
+  body[data-rail='on'] .step-n {
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
+  }
+}
+@media (min-width: 1200px) {
+  body[data-rail='on'] .steps {
+    gap: 6px;
+  }
+}

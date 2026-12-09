@@ -6,6 +6,7 @@ import { api } from './lib/api.js';
 import { store, loadMe, isMarketing, isLead } from './lib/store.js';
 import { html, icon, avatar, ago, toast, esc, setTitle, empty } from './lib/ui.js';
 import { ROLE_LABELS } from './shared/workflow.js';
+import { renderWork, invalidateWork, waitingCount } from './lib/work.js';
 
 const ROUTES = [
   [/^\/$/, 'home'],
@@ -15,6 +16,8 @@ const ROUTES = [
   [/^\/requests\/(?<ref>MR-\d+)\/submitted$/i, 'new', { submitted: true }],
   [/^\/requests\/(?<ref>MR-\d+)$/i, 'request'],
   [/^\/requests$/, 'list'],
+  [/^\/projects$/, 'projects'],
+  [/^\/projects\/(?<ref>PJ-\d+)$/i, 'projects'],
   [/^\/approvals$/, 'list', { scope: 'approvals' }],
   [/^\/queue$/, 'queue'],
   [/^\/reports$/, 'reports'],
@@ -24,6 +27,9 @@ const ROUTES = [
 ];
 
 const main = document.getElementById('main');
+// Screens that show "Your work" beside them on wide screens (elsewhere it's the "Your work" button's sheet).
+const RAIL_VIEWS = new Set(['home', 'new', 'request', 'projects']);
+const rail = document.getElementById('rail');
 let cleanup = null;
 let renderId = 0;
 
@@ -55,6 +61,9 @@ async function render() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
   const route = match(path);
   updateNav(path);
+  closeWork();
+  document.body.dataset.rail = route && RAIL_VIEWS.has(route.view) ? 'on' : 'off';
+  if (store.me) drawWork();
   if (!route) {
     setTitle('Not found');
     main.innerHTML = String(
@@ -92,6 +101,7 @@ function navItems() {
   const items = [
     { href: '/', label: 'Home', icon: 'home' },
     { href: '/requests', label: 'My requests', icon: 'inbox' },
+    { href: '/projects', label: 'Projects', icon: 'board' },
   ];
   if (store.me.is_approver || c.approvals) items.push({ href: '/approvals', label: 'Approvals', icon: 'checkCircle', count: c.approvals });
   const team = [];
@@ -123,6 +133,8 @@ function updateNav(path) {
 }
 
 export async function refreshCounts() {
+  invalidateWork();
+  drawWork(true);
   try {
     const d = await api.get('/api/me');
     store.me = d.me;
@@ -138,6 +150,42 @@ function setBell(n) {
   b.textContent = n > 99 ? '99+' : String(n);
   document.querySelector('[data-bell]').setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
 }
+
+// ------------------------------------------------------------------ "Your work" (rail on wide screens, sheet below)
+const workBtn = document.querySelector('[data-open-work]');
+const workScrim = document.querySelector('.work-scrim');
+async function drawWork(force = false) {
+  await renderWork(rail, store.me, { force });
+  const n = waitingCount();
+  const badge = document.querySelector('[data-work-count]');
+  badge.hidden = !n;
+  badge.textContent = String(n);
+  workBtn.setAttribute('aria-label', n ? `Your work, ${n} waiting on you` : 'Your work');
+}
+function openWork() {
+  rail.classList.add('open');
+  rail.setAttribute('role', 'dialog');
+  rail.setAttribute('aria-modal', 'true');
+  workScrim.hidden = false;
+  workBtn.setAttribute('aria-expanded', 'true');
+  drawWork().then(() => rail.querySelector('a, button')?.focus());
+  rail.querySelector('a, button')?.focus();
+}
+function closeWork(focusBtn = false) {
+  if (!rail.classList.contains('open')) return;
+  rail.classList.remove('open');
+  rail.removeAttribute('role');
+  rail.removeAttribute('aria-modal');
+  workScrim.hidden = true;
+  workBtn.setAttribute('aria-expanded', 'false');
+  if (focusBtn) workBtn.focus();
+}
+workBtn.addEventListener('click', () => (rail.classList.contains('open') ? closeWork(true) : openWork()));
+workScrim.addEventListener('click', () => closeWork(true));
+rail.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close-work]')) closeWork(true);
+  if (e.target.closest('[data-work-retry]')) drawWork(true);
+});
 
 // Mobile drawer
 const side = document.getElementById('side');
@@ -200,7 +248,8 @@ async function openInbox() {
                     >
                       ${avatar(n.actor_email === 'system' ? 'system' : n.actor_email, n.actor_email === 'system' ? 'Reminder' : null, 'sm')}
                       <span
-                        ><span class="txt">${n.text}</span>${n.ref ? html`<span class="tiny muted"> · ${n.ref}</span>` : ''}
+                        ><span class="txt">${n.text}</span
+                        >${n.ref ? html`<span class="tiny muted"> · ${n.title ? `${n.title} (${n.ref})` : n.ref}${n.project_name ? ` · ${n.project_name}` : ''}</span>` : ''}
                         <span class="when"
                           >${ago(n.created_at)}${n.action_needed && !n.read_at ? html` · <span class="act">Action needed</span>` : ''}</span
                         ></span
@@ -271,6 +320,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (rail.classList.contains('open')) return closeWork(true);
     if (!inboxEl.hidden || !meMenu.hidden) {
       const opener = !inboxEl.hidden ? bellBtn : meBtn;
       closePopovers();

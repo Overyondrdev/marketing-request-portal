@@ -28,7 +28,7 @@ import {
   todayYmd,
   estimateLabel,
 } from '../lib/ui.js';
-import { STATUSES, ACTIONS } from '../shared/workflow.js';
+import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
 import { trackerHtml, briefDoc } from '../lib/brief-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
@@ -51,6 +51,7 @@ const ORDER = [
   'resume',
   'hold',
   'rate',
+  'follow_up',
   'reopen',
   'cancel',
 ];
@@ -129,7 +130,7 @@ export default async function view(main, ctx) {
       <p class="rq-eyebrow">
         <span class="ref">${r.ref}</span
         ><span class="rq-type">${icon(type?.icon || 'dot', 16)}${r.type_name}</span
-        >${cat ? html`<span class="muted">${cat.name}</span>` : ''}
+        >${cat ? html`<span class="muted">${cat.name}</span>` : ''}${r.project_ref ? html`<a class="rq-proj" href="/projects/${r.project_ref}" data-link>${icon('board', 14)}${r.project_name}</a>` : ''}
       </p>
       <div class="rq-title-row">
         <h1 class="rq-title" id="rq-title">${r.title || 'Untitled request'}</h1>
@@ -222,6 +223,10 @@ ${replies[q.id] || ''}</textarea>
         ? `${first(nm(note.actor_email))}: “${note.detail.note}”`
         : 'Revise the brief and resubmit, or cancel the request.';
       buttons = html`${d.me.can_edit ? html`<a class="btn lime" href="/requests/${r.ref}/edit" data-link>${icon('edit', 18)}Revise the brief</a>` : ''}${btn('resubmit', 'Resubmit as is', 'ghost-light')}`;
+    } else if (r.followup_open && (rel.assignee || (r.status === 'pending_approval' && rel.approver) || (!r.assignee_email && rel.lead))) {
+      title = `${first(nm(r.requester_email))} asked for an update`;
+      text = 'A short note in the conversation is enough. It answers the follow-up.';
+      buttons = html`<button type="button" class="btn lime" data-act="goto-composer">${icon('message', 18)}Post an update</button>`;
     } else if (r.status === 'approved' && !r.assignee_email && rel.marketing) {
       title = 'This approved request needs an owner';
       text = `${r.type_name}${r.due_date ? `, due ${fmtDate(r.due_date)}` : ''}. Take it, or assign it to someone on the team.`;
@@ -242,6 +247,11 @@ ${replies[q.id] || ''}</textarea>
       title = 'In production';
       text = `Upload the work to round ${r.revision_count + 1} below, then send it for review.`;
       buttons = html`${btn('deliver', html`${icon('arrowRight', 18)}Send for review`, 'lime')}`;
+    } else if (r.quiet_days && rel.requester && acts.includes('follow_up') && !r.followup_open) {
+      tone = 'warn';
+      title = `No update for ${r.quiet_days} working days`;
+      text = 'Ask for an update and whoever has it is told straight away. Your note shows in the conversation.';
+      buttons = btn('follow_up', html`${icon('bell', 18)}Ask for an update`, 'lime');
     } else if (r.status === 'completed' && rel.requester && !r.rating && acts.includes('rate')) {
       tone = 'calm';
       title = 'Delivered. How did it go?';
@@ -550,6 +560,18 @@ ${replies[q.id] || ''}</textarea>
         if (v) run('accept', { rating: Number(v.rating) || undefined, rating_comment: v.rating_comment }, 'Accepted. Thanks!');
         return;
       }
+      case 'follow_up': {
+        const to =
+          r.status === 'pending_approval' ? who(r.approver_email) : r.assignee_email ? who(r.assignee_email) : 'the marketing leads';
+        const v = await dialog({
+          title: 'Ask for an update?',
+          text: `${to} gets a notification and an email, and your note shows in the conversation, marked as a follow-up. You can ask once a day.`,
+          body: noteField('Your note', { placeholder: 'Could you share an update on where this is?' }),
+          confirm: 'Ask for an update',
+        });
+        if (v) run('follow_up', { note: v.note }, `Asked ${to} for an update. You’ll see their reply here.`);
+        return;
+      }
       case 'rate': {
         const v = await dialog({
           title: 'Rate this request',
@@ -844,7 +866,7 @@ ${replies[q.id] || ''}</textarea>
     const canResolve =
       open && (c.author_email === me().email || c.to_email === me().email || isMarketing()) && !(c.blocking && r.status === 'needs_info');
     return html`<li
-      class="msg ${q ? 'q' : ''} ${open ? 'open' : ''} ${internal ? 'internal' : ''} ${c.author_email === me().email ? 'mine' : ''}"
+      class="msg ${q ? 'q' : ''} ${open ? 'open' : ''} ${internal ? 'internal' : ''} ${c.followup ? 'followup' : ''} ${c.author_email === me().email ? 'mine' : ''}"
       id="c-${c.id}"
     >
       ${avatar(c.author_email, nm(c.author_email), 'sm')}
@@ -853,6 +875,7 @@ ${replies[q.id] || ''}</textarea>
           <strong>${nm(c.author_email)}</strong>
           ${q ? html`<span class="muted">asked ${c.to_email === me().email ? 'you' : first(nm(c.to_email))}</span>` : ''}
           ${internal ? html`<span class="msg-tag internal">${icon('lock', 13)}Internal note</span>` : ''}
+          ${c.followup ? html`<span class="msg-tag followup">${icon('bell', 13)}Asked for an update</span>` : ''}
           ${q ? (open ? html`<span class="msg-tag open">${icon('clock', 13)}Waiting for ${c.to_email === me().email ? 'your' : `${first(nm(c.to_email))}’s`} answer${c.blocking ? ' · work paused' : ''}</span>` : html`<span class="msg-tag done">${icon('check', 13)}Answered</span>`) : ''}
           <time class="tiny muted" datetime="${c.created_at}" title="${fmtDateTime(c.created_at)}"
             >${ago(c.created_at)}${c.edited_at ? ' · edited' : ''}</time
@@ -971,6 +994,7 @@ ${composer.text}</textarea>
       composer.text = '';
       composer.blocking = false;
       render();
+      ctx.refreshCounts();
       toast(
         composer.mode === 'question'
           ? paused
@@ -1055,6 +1079,8 @@ ${composer.text}</textarea>
         return 'answered a question';
       case 'rate':
         return `rated the work ${t.rating}/5`;
+      case 'follow_up':
+        return 'asked for an update';
       case 'file_added':
         return `added ${t.kind === 'deliverable' ? `a deliverable to round ${t.version}` : 'a reference file'}: ${t.name}`;
       case 'file_removed':
@@ -1070,6 +1096,7 @@ ${composer.text}</textarea>
           links: 'the links',
           approver_email: 'the approver',
           department: 'the department',
+          project: 'the project',
         };
         if (rest.length) bits.push(`updated ${rest.map((f) => words[f] || f).join(', ')}`);
         return bits.join(', ') || 'edited the request';
@@ -1135,6 +1162,13 @@ ${composer.text}</textarea>
                   >`
                 : ''
             }
+          </dd>
+        </div>
+        <div>
+          <dt>Project</dt>
+          <dd>
+            ${r.project_ref ? html`<a href="/projects/${r.project_ref}" data-link>${r.project_name}</a>` : html`<span class="muted">None</span>`}
+            ${canFileRequest(me(), r, null) ? html`<button type="button" class="link-btn small" data-act="change-project">${r.project_ref ? 'Change' : 'Add to a project'}</button>` : ''}
           </dd>
         </div>
         <div>
@@ -1283,6 +1317,7 @@ ${composer.text}</textarea>
     try {
       d = await api.patch(`/api/requests/${ref}`, body);
       render();
+      ctx.refreshCounts();
       if (okText) toast(okText);
     } catch (e) {
       handleError(e);
@@ -1295,6 +1330,29 @@ ${composer.text}</textarea>
   function canChangeApprover(r) {
     return isLead() && !r.approved_at && ['pending_approval', 'needs_info', 'rejected'].includes(r.status);
   }
+  async function changeProject() {
+    const r = d.request;
+    const list = await api
+      .get(`/api/projects?scope=${isMarketing() ? 'all' : 'mine'}`)
+      .then((x) => x.items)
+      .catch(() => []);
+    const v = await dialog({
+      title: 'Which project is this part of?',
+      text: 'Projects group related requests, like everything for one event. Everyone involved sees the project’s name.',
+      body: html`<div class="field">
+        <label class="label" for="dlg-project">Project</label>
+        <select class="select" id="dlg-project" name="project">
+          <option value="">No project</option>
+          ${list.map((p) => html`<option value="${p.ref}" ${p.ref === r.project_ref ? 'selected' : ''}>${p.name}</option>`)}
+        </select>
+        ${list.length ? '' : html`<p class="hint">No projects yet. <a href="/projects?new=1" data-link>Start one</a>.</p>`}
+      </div>`,
+      confirm: 'Save',
+    });
+    if (v === null) return;
+    patch({ project: v.project || null }, v.project ? 'Added to the project.' : 'Taken out of the project.');
+  }
+
   async function changeApprover() {
     const r = d.request;
     const people = (await loadPeople().catch(() => [])).filter((p) => canApprove(p) && p.email !== r.requester_email);
@@ -1322,6 +1380,8 @@ ${composer.text}</textarea>
     switch (a) {
       case 'change-approver':
         return changeApprover();
+      case 'change-project':
+        return changeProject();
       case 'ask':
         composer.mode = 'question';
         composer.to = d.request.requester_email !== me().email ? d.request.requester_email : '';
@@ -1329,6 +1389,13 @@ ${composer.text}</textarea>
         document.getElementById('conversation')?.scrollIntoView({ behavior: smooth(), block: 'start' });
         document.getElementById('composer-text')?.focus({ preventScroll: true });
         return;
+      case 'goto-composer': {
+        composer.mode = 'comment';
+        const el = document.getElementById('composer-text');
+        el?.scrollIntoView({ behavior: smooth(), block: 'center' });
+        el?.focus({ preventScroll: true });
+        return;
+      }
       case 'goto-question': {
         const el = document.getElementById(`c-${b.dataset.id}`);
         el?.scrollIntoView({ behavior: smooth(), block: 'center' });

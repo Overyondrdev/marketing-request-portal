@@ -3,7 +3,7 @@
 
 import { api } from '../lib/api.js';
 import { store, isMarketing, loadSettings } from '../lib/store.js';
-import { html, icon, empty, setTitle, plural, toast, ago, confirmDialog } from '../lib/ui.js';
+import { html, icon, empty, setTitle, plural, toast, ago, confirmDialog, fmtDate } from '../lib/ui.js';
 import { requestCard } from '../lib/brief-ui.js';
 import { TYPE_BY_ID, FEATURED, TYPES, suggestTypes, typesFor } from '../shared/catalog.js';
 import { nextAction } from '../shared/workflow.js';
@@ -12,6 +12,23 @@ function greeting() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
+/** A project as a card: name, date, progress ("2 of 3 done"), next due date, and adding a request to it. */
+export function projectCard(p, i = 0) {
+  const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+  return html`<li class="pcard rise" style="--i:${Math.min(i, 8)}">
+    <a class="pcard-name" href="/projects/${p.ref}" data-link>${p.name}</a>
+    <p class="pcard-meta small">
+      ${p.event_date ? html`<span>${icon('calendar', 14)}${fmtDate(p.event_date, { weekday: true })}</span>` : ''}
+      ${p.next_due ? html`<span>${icon('clock', 14)}Next due ${fmtDate(p.next_due)}</span>` : ''}
+    </p>
+    <div class="pcard-progress">
+      <span class="mini-bar" role="img" aria-label="${p.done} of ${p.total} done"><span style="--w:${pct}%"></span></span>
+      <span class="small">${p.total ? `${p.done} of ${plural(p.total, 'request')} done` : 'No requests yet'}</span>
+    </div>
+    ${p.can_edit ? html`<a class="small pcard-add" href="/new?project=${p.ref}" data-link>${icon('plus', 14)}Add a request</a>` : ''}
+  </li>`;
+}
+
 const titleFrom = (q) => {
   const t = q.trim().replace(/\s+/g, ' ').slice(0, 120);
   return t ? t[0].toUpperCase() + t.slice(1) : '';
@@ -150,8 +167,12 @@ export default async function home(main, ctx) {
   });
 
   // ---------------------------------------------------------------- data
-  const [d] = await Promise.all([
+  const [d, projects] = await Promise.all([
     api.get('/api/home'),
+    api
+      .get('/api/projects?scope=mine')
+      .then((x) => x.items)
+      .catch(() => []),
     loadSettings()
       .then((s) => {
         settings = s || {};
@@ -202,7 +223,7 @@ export default async function home(main, ctx) {
 
       ${
         waiting.length
-          ? html`<section class="home-sec" id="waiting" aria-labelledby="w-h">
+          ? html`<section class="home-sec home-mine" id="waiting" aria-labelledby="w-h">
               <div class="sec-head">
                 <h2 id="w-h">Waiting on you <span class="count-pill">${waiting.length}</span></h2>
                 ${me.is_approver ? html`<a class="small" href="/approvals" data-link>All approvals</a>` : ''}
@@ -238,6 +259,19 @@ export default async function home(main, ctx) {
           : ''
       }
       ${
+        projects.length
+          ? html`<section class="home-sec" aria-labelledby="p-h">
+              <div class="sec-head">
+                <h2 id="p-h">Your projects</h2>
+                <a class="small" href="/projects" data-link>All projects</a>
+              </div>
+              <ul class="pcards" role="list">
+                ${projects.slice(0, 6).map((p, i) => projectCard(p, i))}
+              </ul>
+            </section>`
+          : ''
+      }
+      ${
         isNew
           ? html`<section class="welcome2 rise" aria-labelledby="welcome-h">
               <h2 id="welcome-h">Welcome. Here’s how it works</h2>
@@ -256,7 +290,7 @@ export default async function home(main, ctx) {
               </ol>
               <button type="button" class="btn primary" data-focus-need>${icon('plus', 18)}Make your first request</button>
             </section>`
-          : html`<section class="home-sec" aria-labelledby="m-h">
+          : html`<section class="home-sec home-mine" aria-labelledby="m-h">
               <div class="sec-head">
                 <h2 id="m-h">Your requests</h2>
                 <a class="small" href="/requests" data-link>See all</a>
@@ -272,7 +306,7 @@ export default async function home(main, ctx) {
       }
       ${
         d.watching.length
-          ? html`<section class="home-sec" aria-labelledby="f-h">
+          ? html`<section class="home-sec home-mine" aria-labelledby="f-h">
               <div class="sec-head"><h2 id="f-h">Following</h2></div>
               <ul class="rcards" role="list">
                 ${d.watching.slice(0, 6).map((r, i) => requestCard(r, { me, names, i, showRequester: true }))}

@@ -6,10 +6,10 @@ import { expect, test } from '@playwright/test';
 import { BASE, P, pageAs } from './helpers.mjs';
 import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
 
-const WIDTHS = [375, 768, 1280];
+const WIDTHS = [375, 768, 1280, 1440];
 // This portal's cards and board columns, and the staging ribbon (staging only, never on the live portal).
 const OPTS = {
-  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card, .rcard, .tcard-link, .draft2, .sg, .done-card`,
+  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card, .rcard, .tcard-link, .draft2, .sg, .done-card, .pcard, .wk-proj`,
   ignore: `${LAYOUT_DEFAULTS.ignore}, [role="note"][aria-label="Staging"]`,
   // The brief's sticky Back / Continue bar on phones floats over the scrolling form on purpose (solid background).
   overlays: `${LAYOUT_DEFAULTS.overlays}, .wiz-foot`,
@@ -18,6 +18,7 @@ const OPTS = {
 /** Wait until the route has rendered (the spinner is gone) and fonts have loaded. */
 async function settle(page) {
   await expect(page.locator('main .page-loading')).toHaveCount(0);
+  await expect(page.locator('main .tcard.ph, #rail .wk-loading')).toHaveCount(0);
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.evaluate(() => document.fonts.ready);
 }
@@ -109,16 +110,41 @@ for (const width of WIDTHS) {
       },
     });
     await sam.context().request.post(`/api/requests/${sref}/actions/submit`, { headers: { 'x-requested-with': 'mrp' }, data: {} });
+    // A project with that request in it, and the person's projects.
+    const proj = await (
+      await sam.context().request.post('/api/projects', {
+        headers: { 'x-requested-with': 'mrp' },
+        data: { name: `Layout project ${width}`, event_date: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) },
+      })
+    ).json();
+    await sam
+      .context()
+      .request.patch(`/api/requests/${sref}`, { headers: { 'x-requested-with': 'mrp' }, data: { project: proj.project.ref } });
     await checkAll(
       sam,
       [
         ['submitted', `/requests/${sref}/submitted`],
         ['home with requests', '/'],
         ['a submitted request', `/requests/${sref}`],
+        ['projects', '/projects'],
+        ['a project', `/projects/${proj.project.ref}`],
+        ['adding to a project', `/new?project=${proj.project.ref}`],
       ],
       width,
       problems,
     );
+    // Below the wide layout, "Your work" is a sheet: check it open.
+    if (width < 1200) {
+      await sam.goto('/');
+      await settle(sam);
+      await sam.locator('[data-open-work]').click();
+      await expect(sam.getByRole('dialog', { name: 'Your work' })).toBeVisible();
+      try {
+        await expectCleanLayout(sam, `Your work sheet at ${width}px`, OPTS);
+      } catch (e) {
+        problems.push(e.message.split('\n\n')[0]);
+      }
+    }
     await sam.context().close();
 
     // The owner sees every page: queue, reports, People & routing, settings.
@@ -138,6 +164,7 @@ for (const width of WIDTHS) {
         ['process', '/admin/process'],
         ['audit', '/admin/audit'],
         ['settings', '/settings'],
+        ['all projects', '/projects?scope=all'],
         ['a request', `/requests/${ref}`],
       ],
       width,

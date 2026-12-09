@@ -75,6 +75,7 @@ test('process settings: leads see them, admins change them, and they take effect
   expect(Object.fromEntries(seen.settings.map((s) => [s.key, s.value]))).toEqual({
     leads_skip_approval: true,
     complete_without_acceptance: true,
+    stale_days: 5,
   });
   expect((await lee.context().request.put('/api/admin/process', { headers: H, data: { leads_skip_approval: false } })).status()).toBe(403);
   await lee.goto('/admin/process');

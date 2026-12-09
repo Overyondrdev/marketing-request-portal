@@ -28,6 +28,33 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   must appear in it; no dates). Without AI (no binding, an error, the per-person limit of 20 per 10 minutes) a local
   pass suggests the goal, the options and audiences the text names, and its links. The paragraph is kept with the brief
   (`own_words`) for the designer. `GET /api/assist` says whether AI is on; `POST /api/assist/brief` `{ type_id, text }`.
+- **"Your work"** (`public/js/lib/work.js`, `GET /api/work`): a persistent right-hand column on Home, the brief, request
+  pages and projects (at 1200 px and wider), and a **Your work** button with a sheet below that (bottom sheet on phones).
+  _Waiting on you_ is pinned at the top across everything; then each **project** with its requests (status chip, due
+  date, "No update for n days"), how many wait on you and the next due date; then **Other requests** (no project).
+  Marketing also sees _Updates asked for_ and their _Overdue_ work. On wide screens Home leaves your requests to the
+  column and shows **Your projects** as cards instead. The brief's strength is one compact line with _See tips_;
+  timing and what happens next are on the summary and the confirmation.
+- **Projects** (`src/api/projects.ts`, `public/js/views/projects.js`, migration `0005_projects.sql`): several requests
+  that belong together, e.g. _Back-to-school 2027_ with a flyer, a parent email and social posts. A project has a name,
+  owner, optional event date, a shared goal and audiences. On the brief's first step, _Part of a project?_ (one
+  optional select) picks one of yours, creates one inline (name and optional date), or leaves it out. A project page
+  (`/projects/PJ-101`) shows progress ("2 of 5 done"), every request with the tracker, assignee, due date and next
+  action, and one timeline across them; **Add a request to this project** starts a brief in it with the goal,
+  audiences and "why that date" prefilled (all editable). Requests can be moved in or out from the request page
+  (_Project_ in Details). Who sees what (`workflow.js`, enforced by the Worker): a requester sees their own projects
+  and files only their own open requests into them; the marketing team, leads and admins see every project
+  (`/projects?scope=all`, filters by requester, department and status); the owner and leads edit a project. Inside a
+  project each request is still shown only to people who may see it. Collaborators on a project are not built yet.
+- **Follow-ups and quiet requests.** On a request that is with the approver or marketing, the requester can **Ask for
+  an update** (`follow_up` in `ACTIONS`): a note flagged _Asked for an update_ in the conversation, and an action-needed
+  notification (`notify()`) to the approver while it waits for approval, otherwise the assignee, or every lead if
+  nobody is assigned. Once a day per request (429 after that). Any reply from them answers it. A request with no
+  update from anyone but the requester for `stale_days` working days (pending approval, queued or in production) shows
+  **No update for n days** on cards, in Your work and on the request page, which offers Ask for an update. The
+  reminders cron (weekdays, 14:05 and 19:05 UTC; none on staging) also sends whoever has a quiet request one gentle
+  reminder, at most once a week per request (`kind: 'quiet'`). **My requests** has stage chips (Waiting on you, In
+  progress, Ready for review, Done), a project filter and search. The bell shows the project with each update.
 - **Time to submit** is measured (migration `0004_brief_timing.sql`): when the draft started, the first submission, the
   seconds the brief was on screen and in use (counted by the page while visible and touched in the last minute, sent
   with autosaves, capped) and whether "Describe it" was used. Reports → _Time to submit a brief_: median minutes in
@@ -109,6 +136,10 @@ are how the portal has always worked:
 | `leads_skip_approval`         | On      | Leads' and admins' own requests go straight to the queue; an admin may approve their own. | Their requests need someone else's approval, like everyone's.         |
 | `complete_without_acceptance` | On      | The assignee or a lead can _Mark delivered_ from In production or In review.              | Only the requester closes a request, by accepting (leads can cancel). |
 
+One number sits with them: **`stale_days`** (default **5**, 2–30): working days without an update from marketing or the
+approver before a request counts as _quiet_. Admins change it in People & routing → Process (a number field; leads see
+it). See _Follow-ups and quiet requests_ below.
+
 ## How it's built
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.
@@ -130,6 +161,7 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 | `public/js/app.js`, `public/js/views/*`         | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
 | `public/js/lib/brief-ui.js`                     | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
 | `src/api/assist.ts`                             | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
+| `src/api/projects.ts`, `public/js/lib/work.js`  | Projects (list, page, create, edit) and "Your work" (`GET /api/work`)                                        |
 | `public/css/*`                                  | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
 | `migrations/`                                   | D1 schema (`yondr-marketing-requests-db`)                                                                    |
 | `test/`                                         | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
@@ -206,7 +238,9 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
 - **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders;
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
-- **reset**: `POST /__staging/reset` empties staging and recreates the test people.
+- **reset**: `POST /__staging/reset` empties staging and recreates the test people;
+- **age** (CI key): `POST /__staging/age` `{ ref, days, due_date? }` moves a request's history back, so the sample data
+  and tests can show a quiet or overdue request.
 
 Every change goes to staging first: deploy it there, run the end-to-end tests, try it, then merge
 (overyondr-website-v1 handbook, _How we work_).

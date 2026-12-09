@@ -6,21 +6,29 @@
 //   - Due in 2 business days and still in production → the assignee
 //   - Past the assignee's own estimate and not delivered → the assignee, to update the estimate
 //   - Overdue → the assignee (or leads if unassigned), daily
+//   - Quiet: no update for the process setting stale_days (default 5) working days → whoever has it (the approver, the
+//     assignee, or the leads if nobody is assigned), at most once a week per request
 
 import { addBusinessDays, businessDaysBetween } from '../public/js/shared/catalog.js';
 import { today } from './lib/http';
 import { notify } from './lib/notify';
 import { leads } from './lib/users';
 import { quietly } from './lib/resilience';
+import { processConfig } from './lib/requests';
+import { TRACKING_COLUMNS } from './api/requests';
+import { quietDays } from '../public/js/shared/workflow.js';
 
 export async function reminders(env: Env, ctx: ExecutionContext) {
   const day = today();
   const { results } = await env.DB.prepare(
     `SELECT id, ref, title, status, requester_email, approver_email, assignee_email, awaiting_email, due_date, estimated_date, submitted_at, updated_at,
-       (SELECT MAX(created_at) FROM events e WHERE e.request_id = requests.id AND e.to_status = requests.status) AS status_since
+       (SELECT MAX(created_at) FROM events e WHERE e.request_id = requests.id AND e.to_status = requests.status) AS status_since,
+       ${TRACKING_COLUMNS}
      FROM requests WHERE status IN ('pending_approval','needs_info','approved','in_progress','in_review')`,
   ).all<any>();
   const leadList = await leads(env);
+  const staleDays = (await processConfig(env)).stale_days;
+  const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
   let sent = 0;
 
   for (const r of results) {
@@ -107,6 +115,25 @@ export async function reminders(env: Env, ctx: ExecutionContext) {
           cta: 'Update the estimate',
         });
         sent++;
+      }
+      const quiet = quietDays(r, staleDays, day, businessDaysBetween);
+      if (quiet) {
+        const recent = await env.DB.prepare("SELECT 1 FROM reminders WHERE request_id = ? AND kind = 'quiet' AND day > ?")
+          .bind(r.id, weekAgo)
+          .first();
+        if (!recent && (await once('quiet'))) {
+          const to = r.status === 'pending_approval' ? [r.approver_email] : r.assignee_email ? [r.assignee_email] : leadList;
+          await notify(env, ctx, to, {
+            kind: 'quiet',
+            actor: 'system',
+            request: rq,
+            actionNeeded: true,
+            subject: `No update for ${quiet} working days: ${r.title} (${r.ref})`,
+            text: `There’s been no update on this request for ${quiet} working days. A short note keeps the requester in the loop.`,
+            cta: 'Post an update',
+          });
+          sent++;
+        }
       }
     } catch (e) {
       console.error('reminder failed', r.ref, String((e as Error)?.message || e));

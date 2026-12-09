@@ -41,7 +41,7 @@ function person(page) {
 
 async function settle(page) {
   await expect(page.locator('main .page-loading')).toHaveCount(0);
-  await expect(page.locator('main .tcard.ph, main .skel')).toHaveCount(0);
+  await expect(page.locator('main .tcard.ph, main .skel, #rail .wk-loading')).toHaveCount(0);
 }
 const cont = (page) => page.getByRole('button', { name: /^Continue/ });
 async function statusOf(page, ref) {
@@ -274,6 +274,7 @@ test('drafts autosave and resume from Home; attachments by picker and drag-and-d
   await page.getByRole('button', { name: /^Back/ }).click();
   await expect(page.getByText(/Step 4 of 6/)).toBeVisible();
   // "What would make this brief great" nudges jump to their question.
+  await page.getByRole('button', { name: /See tips/ }).click();
   const tip = page.locator('.tip').first();
   await tip.click();
   await expect(page.locator('main :focus')).toHaveCount(1);
@@ -326,9 +327,10 @@ test('each role sees where the request stands and their next step; a question wa
   const morgan = await pageAs(browser, P.morgan);
   await morgan.goto('/');
   await settle(morgan);
-  const card = morgan.locator('#waiting .rcard', { hasText: 'Flyer for back to school night' });
-  await expect(card.getByRole('link', { name: /Approve or decline/ })).toBeVisible();
-  await card.getByRole('link', { name: /Approve or decline/ }).click();
+  // At this width "Your work" is beside the page: the approval is pinned at its top.
+  const card = morgan.locator('#rail .pinned .wk-row', { hasText: 'Flyer for back to school night' });
+  await expect(card).toContainText('Approve or decline');
+  await card.getByRole('link').click();
   await morgan.locator('[data-act="approve"]').first().click();
   await morgan.getByRole('dialog').locator('button[type="submit"], [data-ok]').last().click();
   await expect.poll(() => statusOf(morgan, timedRef)).toBe('approved');
@@ -358,9 +360,15 @@ test('each role sees where the request stands and their next step; a question wa
   const sam = await pageAs(browser, P.sam);
   await sam.goto('/');
   await settle(sam);
-  const mine = sam.locator('.rcard', { hasText: 'Flyer for back to school night' });
-  await expect(mine.getByRole('link', { name: /Answer 1 question/ })).toBeVisible();
-  await mine.getByRole('link', { name: /Answer 1 question/ }).click();
+  const mine = sam.locator('#rail .pinned .wk-row', { hasText: 'Flyer for back to school night' });
+  await expect(mine).toContainText('Answer 1 question');
+  await mine.getByRole('link').click();
+  // On a narrower screen, Home's own card says the same.
+  await sam.setViewportSize({ width: 1024, height: 900 });
+  await sam.goto('/');
+  await settle(sam);
+  const card2 = sam.locator('.rcard', { hasText: 'Flyer for back to school night' });
+  await card2.getByRole('link', { name: /Answer 1 question/ }).click();
   const move = sam.locator('#your-move');
   await expect(move.getByText('Waiting on you')).toBeVisible();
   await expect(move).toContainText('Should the flyer be in Spanish too?');

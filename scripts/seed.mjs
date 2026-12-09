@@ -84,12 +84,39 @@ async function people() {
 }
 
 const base = (objective, audience) => ({ objective, audience, region: ['United States'] });
+// Projects group related requests (fictional). Requests point at them with `project`.
+const PROJECTS = {
+  bts: {
+    by: 'sam',
+    name: 'Back-to-school 2027',
+    event: 45,
+    description: 'Help families get ready for a phone-free school year, from open house to the first week.',
+    audience: ['Parents & families', 'Schools (K-12)'],
+  },
+  webinar: {
+    by: 'sam',
+    name: 'Spring webinar for district leaders',
+    event: 30,
+    description: 'Get district leaders to register for, and come to, the spring webinar.',
+    audience: ['Schools (K-12)'],
+  },
+  ascd: {
+    by: 'jo',
+    name: 'ASCD Annual 2027',
+    event: 45,
+    description: 'Book demos with district leaders at the booth, and follow up after the show.',
+    audience: ['Schools (K-12)'],
+  },
+};
+const projectRefs = {};
+
 const SAMPLES = [
   // Sam's own work in every state a requester meets (the home page and video walk-through use these).
   {
     by: 'sam',
     type: 'social_media',
     title: 'LinkedIn posts for the spring webinar',
+    project: 'webinar',
     due: 16,
     to: 'needs_info',
     ask: 'Should these go out from the Yondr page, or from your profile too? And do you have a speaker photo we can use?',
@@ -105,6 +132,7 @@ const SAMPLES = [
     by: 'sam',
     type: 'collateral',
     title: 'Parent FAQ handout for open house',
+    project: 'bts',
     due: 9,
     to: 'in_review',
     brief: {
@@ -121,6 +149,7 @@ const SAMPLES = [
     by: 'sam',
     type: 'video',
     title: 'Short explainer for the district website',
+    project: 'bts',
     due: 25,
     to: 'draft',
     brief: { ...base('Show how the pouch works in under a minute.', ['Parents & families', 'Schools (K-12)']) },
@@ -149,6 +178,7 @@ const SAMPLES = [
     by: 'jo',
     type: 'trade_show',
     title: 'ASCD Annual booth kit',
+    project: 'ascd',
     due: 40,
     to: 'in_progress',
     brief: {
@@ -198,6 +228,8 @@ const SAMPLES = [
     by: 'sam',
     type: 'case_study',
     title: 'Case study: first-year results at a pilot district',
+    project: 'webinar',
+    age: 8, // quiet: "No update for 6 days" and "Ask for an update"
     due: 30,
     to: 'pending_approval',
     brief: {
@@ -245,6 +277,8 @@ const SAMPLES = [
     by: 'sam',
     type: 'copywriting',
     title: 'Email copy for the back-to-school nurture',
+    project: 'bts',
+    age: 8, // quiet for a while: "No update for 6 days", ready for Sam to ask for an update
     due: 6,
     to: 'in_progress',
     priority: 'high',
@@ -261,6 +295,7 @@ const SAMPLES = [
     by: 'jo',
     type: 'swag',
     title: 'Branded tees for the field team',
+    project: 'ascd',
     due: 9,
     to: 'rejected',
     rush: 'Needed before the regional kickoff.',
@@ -303,6 +338,8 @@ const SAMPLES = [
     by: 'jo',
     type: 'video',
     title: 'Testimonial video from a high school principal',
+    overdue: true, // due two days ago, still in production; Kai asked for an update
+    followup: 'Is this still on track? The principal is asking.',
     due: -3,
     to: 'in_progress',
     priority: 'urgent',
@@ -352,7 +389,10 @@ const SAMPLES = [
 
 async function advance(s) {
   const who = P[s.by];
-  const { request } = await call(who, 'POST', '/api/requests', { type_id: s.type });
+  const { request } = await call(who, 'POST', '/api/requests', {
+    type_id: s.type,
+    ...(s.project ? { project: projectRefs[s.project] } : {}),
+  });
   const ref = request.ref;
   await call(who, 'PATCH', `/api/requests/${ref}`, {
     title: s.title,
@@ -365,10 +405,12 @@ async function advance(s) {
   await call(who, 'POST', `/api/requests/${ref}/actions/submit`, {});
   const approver = (await call(who, 'GET', `/api/requests/${ref}`)).request.approver_email || P.lead;
   if (s.to === 'pending_approval') return ref;
-  if (s.to === 'rejected')
-    return void (await call(approver, 'POST', `/api/requests/${ref}/actions/reject`, {
+  if (s.to === 'rejected') {
+    await call(approver, 'POST', `/api/requests/${ref}/actions/reject`, {
       note: 'Let’s use the existing stock first. Check with ops on sizes.',
-    }));
+    });
+    return ref;
+  }
   await call(approver, 'POST', `/api/requests/${ref}/actions/approve`, { note: 'Approved.' }).catch(() => {});
   if (s.to === 'approved') return ref;
   let d = await call(P.lead, 'GET', `/api/requests/${ref}`);
@@ -376,14 +418,18 @@ async function advance(s) {
   if (!d.request.assignee_email) await call(P.lead, 'POST', `/api/requests/${ref}/actions/assign`, { assignee: maker });
   await call(maker, 'POST', `/api/requests/${ref}/actions/start`, { estimated_date: day(Math.max(s.due - 1, 1)) });
   await call(maker, 'POST', `/api/requests/${ref}/comments`, { body: 'Got it — I’ll share a first draft early next week.' });
-  if (s.to === 'needs_info')
-    return void (await call(maker, 'POST', `/api/requests/${ref}/comments`, {
+  if (s.to === 'needs_info') {
+    await call(maker, 'POST', `/api/requests/${ref}/comments`, {
       kind: 'question',
       body: s.ask || 'Which court systems is this for, and do you have the latest pricing sheet?',
       blocking: true,
-    }));
-  if (s.to === 'on_hold')
-    return void (await call(P.lead, 'POST', `/api/requests/${ref}/actions/hold`, { note: 'Waiting on the policy team’s list.' }));
+    });
+    return ref;
+  }
+  if (s.to === 'on_hold') {
+    await call(P.lead, 'POST', `/api/requests/${ref}/actions/hold`, { note: 'Waiting on the policy team’s list.' });
+    return ref;
+  }
   if (s.to === 'in_progress') return ref;
   if (s.links) await call(maker, 'PATCH', `/api/requests/${ref}`, { links: s.links });
   else await call(maker, 'PUT', `/api/requests/${ref}/files?kind=deliverable&name=draft-v1.png`, null, png);
@@ -398,9 +444,29 @@ if (STAGING) {
   console.log(`Emptied ${BASE} and recreated the test people.`);
 }
 await people();
+for (const [key, p] of Object.entries(PROJECTS)) {
+  const d = await call(P[p.by], 'POST', '/api/projects', {
+    name: p.name,
+    description: p.description,
+    audience: p.audience,
+    event_date: day(p.event),
+  });
+  projectRefs[key] = d.project.ref;
+  console.log(`project           ${p.name} (${d.project.ref})`);
+}
 for (const s of SAMPLES) {
   const ref = await advance(s);
-  console.log(`${s.to.padEnd(17)} ${s.title}${ref ? ` (${ref})` : ''}`);
+  // Staging: make some requests look older (quiet for a while, or overdue), then follow up on one.
+  if (STAGING && ref && (s.age || s.overdue)) {
+    const res = await fetch(BASE + '/__staging/age', {
+      method: 'POST',
+      headers: { 'x-staging-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ ref, days: s.age || 3, ...(s.overdue ? { due_date: day(-2) } : {}) }),
+    });
+    if (!res.ok) throw new Error(`age ${ref}: ${res.status}`);
+  }
+  if (ref && s.followup) await call(P[s.by], 'POST', `/api/requests/${ref}/actions/follow_up`, { note: s.followup });
+  console.log(`${s.to.padEnd(17)} ${s.title}${ref ? ` (${ref})` : ''}${s.project ? ` · ${PROJECTS[s.project].name}` : ''}`);
 }
 console.log(
   `\nSeeded ${SAMPLES.length} requests. ${STAGING ? 'Sign in on staging as' : 'Try X-Dev-Email (or DEV_EMAIL) as'} any of:\n  ${Object.values(P).join('\n  ')}`,

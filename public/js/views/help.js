@@ -23,6 +23,14 @@ const FAQ = [
     'Home lists your requests with a five-step tracker (Submitted, Approved, In progress, Ready for your review, Done), who is working on it, the due date, and anything you need to do, such as “Answer 1 question”. Open a request for the dates of each step and the whole conversation. You also get a notification at every step.',
   ],
   [
+    'What are projects?',
+    'A project groups related requests, like everything for one event: a flyer, a parent email and social posts. Choose “Part of a project?” on the first step of a brief, or start one under Projects. A project page shows every request in it, how many are done, and one timeline of updates. “Add a request to this project” starts a brief with the project’s goal and audience filled in.',
+  ],
+  [
+    'Nothing has happened on my request for a while. What can I do?',
+    'Open it and choose “Ask for an update”. Whoever has it (your approver, the person working on it, or the marketing leads) is told straight away, and your note shows in the conversation. Requests that have gone quiet say “No update for n days” in Your work and on Home.',
+  ],
+  [
     'What is “Describe it in your own words”?',
     'An optional shortcut on the first step of a brief: write or paste a paragraph about what you need, and the portal suggests answers to the questions from your words. You use, edit or skip each one; nothing is added until you choose it, and nothing is invented. The paragraph is kept with your brief for the designer.',
   ],

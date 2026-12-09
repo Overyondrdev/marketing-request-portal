@@ -59,13 +59,16 @@ export function requestCard(r, { me, names = {}, i = 0, showRequester = false } 
     </div>
     <p class="rcard-meta small">
       <span class="ref">${r.ref}</span
-      ><span>${r.type_name}</span>${showRequester ? html`<span>From ${nameOf(r.requester_email, names)}</span>` : ''}
+      ><span>${r.type_name}</span
+      >${showRequester ? html`<span>From ${nameOf(r.requester_email, names)}</span>` : ''}${r.project_name ? html`<span class="proj-tag">${icon('board', 13)}${r.project_name}</span>` : ''}
     </p>
     ${trackerHtml(r, { names, compact: true, me })}
     <p class="rcard-facts small">
       ${who ? html`<span class="fact">${avatar(who, nameOf(who, names), 'xs')}<span>${nameOf(who, names)}</span></span>` : html`<span class="fact muted">${icon('user', 14)}Not assigned yet</span>`}
       ${r.due_date ? html`<span class="fact ${r.overdue && open ? 'late' : ''}">${icon('calendar', 14)}${formatDue(r.due_date, open && r.status !== 'in_review')}</span>` : ''}
       ${r.estimated_date && open && r.status !== 'in_review' ? html`<span class="fact">${icon('clock', 14)}Estimated ${fmtDate(r.estimated_date)}</span>` : ''}
+      ${r.quiet_days ? html`<span class="fact quiet">${icon('clock', 14)}No update for ${r.quiet_days} days</span>` : ''}
+      ${r.followup_open ? html`<span class="fact quiet">${icon('bell', 14)}Update asked for</span>` : ''}
     </p>
   </li>`;
 }
@@ -80,7 +83,7 @@ const has = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(
  * @param {any} type
  * @param {{ title: string, brief: any, due_date?: string, priority?: string, approver?: string, needsApproval?: boolean,
  *   department?: string, watchers?: any[], files?: any[], names?: Record<string,string>, errors?: Record<string,string>,
- *   editable?: boolean, showTitle?: boolean, answer?: (f: any, v: any) => any }} b
+ *   editable?: boolean, showTitle?: boolean, project?: string, answer?: (f: any, v: any) => any }} b
  */
 export function briefDoc(type, b) {
   const brief = b.brief || {};
@@ -114,7 +117,7 @@ export function briefDoc(type, b) {
         ${b.editable ? html`<button type="button" class="btn sm ghost" data-edit-step="${step}" aria-label="Edit ${title.toLowerCase()}">${icon('edit', 16)}Edit</button>` : ''}
       </div>
       ${extra}
-      <dl class="bd-list">${inner}</dl>
+      ${b.editable && !String(html`${inner}`).trim() ? html`<p class="bd-none small">None added</p>` : html`<dl class="bd-list">${inner}</dl>`}
     </section>`;
   const due = b.due_date ? fmtDate(b.due_date, { weekday: true, year: true }) : '';
   const prio = PRIORITIES.find((p) => p.value === b.priority);
@@ -124,7 +127,7 @@ export function briefDoc(type, b) {
       b.showTitle === false
         ? ''
         : html`<header class="bd-title">
-            <p class="eyebrow">${type.name}</p>
+            <p class="eyebrow">${type.name}${b.project ? html` · ${b.project}` : ''}</p>
             ${errs.title ? html`<p><button type="button" class="link-btn bad-text" data-fix="title">${icon('alert', 14)}${errs.title}</button></p>` : html`<h2 class="bd-h">${b.title || 'Untitled request'}</h2>`}
           </header>`
     }

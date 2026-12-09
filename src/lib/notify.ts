@@ -170,8 +170,9 @@ async function postSlack(env: Env, n: Note) {
 export async function inbox(env: Env, email: string) {
   const [items, unread] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT n.id, n.kind, n.text, n.actor_email, n.action_needed, n.created_at, n.read_at, r.ref, r.title
-       FROM notifications n LEFT JOIN requests r ON r.id = n.request_id WHERE n.email = ? ORDER BY n.id DESC LIMIT 50`,
+      `SELECT n.id, n.kind, n.text, n.actor_email, n.action_needed, n.created_at, n.read_at, r.ref, r.title, p.name AS project_name
+       FROM notifications n LEFT JOIN requests r ON r.id = n.request_id LEFT JOIN projects p ON p.id = r.project_id
+       WHERE n.email = ? ORDER BY n.id DESC LIMIT 50`,
     ).bind(email),
     env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE email = ? AND read_at IS NULL').bind(email),
   ]);

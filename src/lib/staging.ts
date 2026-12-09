@@ -269,6 +269,30 @@ export async function stagingRoute(request: Request, env: Env, url: URL, signedI
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
     return json({ ok: true, ...(await resetStaging(env)) });
   }
+  // Sample data and tests: make a request look older ("No update for 6 days", overdue) by moving its history back.
+  // { ref, days, due_date? }. Staging only, CI key only, fictional data only.
+  if (path === '/__staging/age' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b: any = await request.json().catch(() => ({}));
+    const days = Math.max(0, Math.min(60, Math.round(Number(b.days) || 0)));
+    const r = await env.DB.prepare('SELECT id FROM requests WHERE ref = ?')
+      .bind(String(b.ref || '').toUpperCase())
+      .first<{ id: number }>();
+    if (!r) return json({ error: 'No such request.' }, 404);
+    const shift = (col: string) =>
+      `${col} = CASE WHEN ${col} IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ${col}, '-${days} days') END`;
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE events SET ${shift('created_at')} WHERE request_id = ?`).bind(r.id),
+      env.DB.prepare(`UPDATE comments SET ${shift('created_at')} WHERE request_id = ?`).bind(r.id),
+      env.DB.prepare(
+        `UPDATE requests SET ${['created_at', 'updated_at', 'submitted_at', 'first_submitted_at', 'brief_started_at', 'approved_at', 'decided_at', 'started_at', 'assigned_at'].map(shift).join(', ')} WHERE id = ?`,
+      ).bind(r.id),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(b.due_date || '')
+        ? [env.DB.prepare('UPDATE requests SET due_date = ? WHERE id = ?').bind(b.due_date, r.id)]
+        : []),
+    ]);
+    return json({ ok: true, days });
+  }
 
   // ---- Everything else needs a sign-in (real or test), like the rest of the portal.
   if (!signedIn)

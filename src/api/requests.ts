@@ -18,6 +18,11 @@ import {
   skipsApproval,
   waitingOn,
   relation,
+  quietDays,
+  canFileRequest,
+  canViewProject,
+  DEFAULT_PROCESS,
+  FOLLOW_UP_STATUSES,
 } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, parse, str, today, ymd } from '../lib/http';
@@ -37,24 +42,48 @@ import {
   type Req,
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
+import { loadProject } from './projects';
 import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
-const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
+/** "Sat, Jan 23, 2027" for a YYYY-MM-DD date. */
+const longDate = (ymd: string) =>
+  new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+// The latest update from anyone but the requester (an action or a visible comment), the latest follow-up, and the project.
+export const TRACKING_COLUMNS = `project_id,
+  (SELECT ref FROM projects p WHERE p.id = requests.project_id) AS project_ref,
+  (SELECT name FROM projects p WHERE p.id = requests.project_id) AS project_name,
+  (SELECT MAX(t) FROM (
+     SELECT MAX(e.created_at) AS t FROM events e WHERE e.request_id = requests.id AND e.actor_email <> requests.requester_email
+     UNION ALL
+     SELECT MAX(c.created_at) FROM comments c WHERE c.request_id = requests.id AND c.author_email <> requests.requester_email AND c.kind <> 'internal'
+  )) AS last_update_at,
+  (SELECT MAX(c.created_at) FROM comments c WHERE c.request_id = requests.id AND c.followup = 1) AS last_followup_at`;
+export const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
   assignee_email, awaiting_email, department, due_date, estimated_date, brief_score, revision_count, rating, created_at, updated_at, submitted_at,
-  approved_at, started_at, first_delivery_at, completed_at, closed_at`;
+  approved_at, started_at, first_delivery_at, completed_at, closed_at, ${TRACKING_COLUMNS}`;
 
 // Open questions addressed to the person asking (bound as the first parameter): their next action on a request.
-const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
+export const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
   AND c.resolved_at IS NULL AND c.to_email = ?1) AS my_questions`;
 
-function summary(r: Req | any) {
+/** A request as lists and cards need it. `staleDays`: the process setting (how quiet is too quiet). */
+export function summary(r: Req | any, staleDays = DEFAULT_PROCESS.stale_days) {
+  const followupOpen = !!r.last_followup_at && r.last_followup_at > (r.last_update_at || '') && FOLLOW_UP_STATUSES.includes(r.status);
   return {
     ...r,
     type_name: TYPE_BY_ID[r.type_id]?.name || r.type_id,
     status_label: STATUSES[r.status as keyof typeof STATUSES]?.label || r.status,
     waiting_on: waitingOn(r),
     overdue: isOverdue(r),
+    quiet_days: quietDays(r, staleDays, today(), businessDaysBetween),
+    followup_open: followupOpen,
   };
 }
 
@@ -119,6 +148,9 @@ export async function list(env: Env, me: Me, url: URL) {
   else if (assignee) add('assignee_email = ?', assignee.toLowerCase());
   if (p.get('requester')) add('requester_email = ?', p.get('requester')!.toLowerCase());
   if (p.get('department')) add('department = ?', p.get('department'));
+  const proj = p.get('project');
+  if (proj === 'none') add('project_id IS NULL');
+  else if (proj) add('project_id = (SELECT id FROM projects WHERE ref = ?)', proj.toUpperCase());
   if (p.get('overdue') === '1')
     add("due_date < ? AND status IN ('pending_approval','needs_info','approved','in_progress','on_hold')", today());
   const from = ymd(p.get('from')),
@@ -148,7 +180,8 @@ export async function list(env: Env, me: Me, url: URL) {
   )
     .bind(me.email, ...args)
     .all<any>();
-  const items = results.map(summary);
+  const stale = (await processConfig(env)).stale_days;
+  const items = results.map((r) => summary(r, stale));
   const names = await namesFor(
     env,
     items.flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
@@ -200,9 +233,11 @@ export async function home(env: Env, me: Me) {
     );
   }
   const res = await env.DB.batch(stmts);
-  const waiting = res[0].results.filter((r: any) => me.active || r.requester_email === me.email).map(summary);
-  const mine = res[1].results.map(summary);
-  const watching = res[2].results.map(summary);
+  const stale = (await processConfig(env)).stale_days;
+  const sum = (r: any) => summary(r, stale);
+  const waiting = res[0].results.filter((r: any) => me.active || r.requester_email === me.email).map(sum);
+  const mine = res[1].results.map(sum);
+  const watching = res[2].results.map(sum);
   const names = await namesFor(
     env,
     [...waiting, ...mine, ...watching].flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
@@ -252,6 +287,21 @@ export async function create(env: Env, me: Me, request: Request) {
   }
   const type = TYPE_BY_ID[typeId];
   if (!type) fail(400, 'Choose what you need first.');
+  // Part of a project: the requester's own (or any, for marketing). A new draft from a project starts with its shared
+  // context (goal, audience, why the date), all editable.
+  let project: any = null;
+  if (b.project) {
+    project = await loadProject(env, str(b.project, 20));
+    if (!canViewProject(me, project)) fail(404, 'We couldn’t find that project.');
+    if (!canFileRequest(me, { status: 'draft', requester_email: me.email }, project))
+      fail(403, 'You can only add requests to your own projects.');
+    if (!from) {
+      const aud = parse<string[]>(project.audience, []);
+      if (aud.length) brief.audience = aud;
+      if (project.description) brief.objective = project.description;
+      if (project.event_date) brief.due_reason = `${project.name}, ${longDate(project.event_date)}`;
+    }
+  }
   const settings = effective(typeId, (await typeSettings(env))[typeId]);
   if (!settings.enabled) fail(400, 'That kind of request isn’t available right now. Choose another or “Something else”.');
   const ts = now();
@@ -259,9 +309,21 @@ export async function create(env: Env, me: Me, request: Request) {
   const approver = me.manager_email && !(await approverProblem(env, me.manager_email)) ? me.manager_email : null;
   const row = await env.DB.prepare(
     `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at,
-       brief_started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+       brief_started_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(typeId, type.category, title, me.email, approver, me.department, JSON.stringify(brief), ts, ts, ts)
+    .bind(
+      typeId,
+      type.category,
+      title,
+      me.email,
+      approver,
+      me.department,
+      JSON.stringify(brief),
+      ts,
+      ts,
+      ts,
+      project?.id ?? from?.project_id ?? null,
+    )
     .first<{ id: number }>();
   const id = row!.id;
   await env.DB.prepare('UPDATE requests SET ref = ? WHERE id = ?').bind(refOf(id), id).run();
@@ -276,13 +338,14 @@ export const readBack = (env: Env, me: Me, ref: string, status = 200) => retry((
 export async function get(env: Env, me: Me, ref: string, status = 200) {
   const r = await loadVisible(env, me, ref);
   const mk = isMarketing(me);
-  const [comments, files, events, watchers] = await env.DB.batch([
+  const [comments, files, events, watchers, tracking] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM comments WHERE request_id = ? ${mk ? '' : "AND kind <> 'internal'"} ORDER BY id`).bind(r.id),
     env.DB.prepare(
       'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
     ).bind(r.id),
     env.DB.prepare('SELECT * FROM events WHERE request_id = ? ORDER BY id').bind(r.id),
     env.DB.prepare('SELECT email, added_by, created_at FROM watchers WHERE request_id = ? ORDER BY created_at').bind(r.id),
+    env.DB.prepare(`SELECT ${TRACKING_COLUMNS} FROM requests WHERE id = ?`).bind(r.id),
   ]);
   const settings = effective(r.type_id, (await typeSettings(env))[r.type_id]);
   const process = await processConfig(env);
@@ -303,7 +366,12 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
   const watching = (watchers.results as any[]).some((w) => w.email === me.email);
   return json(
     {
-      request: { ...summary(r), brief: parse(r.brief, {}), links: parse(r.links, []), approver_ok: approverOk },
+      request: {
+        ...summary({ ...r, ...((tracking.results as any[])[0] || {}) }, process.stale_days),
+        brief: parse(r.brief, {}),
+        links: parse(r.links, []),
+        approver_ok: approverOk,
+      },
       comments: comments.results,
       files: files.results,
       events: (events.results as any[]).map((e) => ({ ...e, detail: parse(e.detail, {}) })),
@@ -329,7 +397,9 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
   const rel = relation(me, r);
   const mk = isMarketing(me) && r.status !== 'draft';
   const editBrief = canEditBrief(me, r);
-  if (!editBrief && !mk) fail(403, 'This request can’t be edited now. Add a comment instead.');
+  // Filing a request into a project (or out of one) is allowed whenever canFileRequest says so, brief or not.
+  const onlyProject = Object.keys(b).length > 0 && Object.keys(b).every((k) => k === 'project');
+  if (!editBrief && !mk && !onlyProject) fail(403, 'This request can’t be edited now. Add a comment instead.');
   const type = TYPE_BY_ID[r.type_id];
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -353,6 +423,16 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
     }
   }
   if ('title' in b) set('title', str(b.title, 160));
+  if ('project' in b) {
+    const project = b.project ? await loadProject(env, str(b.project, 20)) : null;
+    if (project && !canViewProject(me, project)) fail(404, 'We couldn’t find that project.');
+    if (!canFileRequest(me, r, project)) fail(403, 'You can put your own open requests in your own projects.');
+    if ((project?.id ?? null) !== (r as any).project_id) {
+      sets.push('project_id = ?');
+      args.push(project?.id ?? null);
+      changed.push('project');
+    }
+  }
   if ('brief' in b && editBrief) {
     if (!b.brief || typeof b.brief !== 'object') fail(400, 'The brief should be an object.');
     const brief = r.status === 'draft' ? b.brief : cleanBrief(type, b.brief);
@@ -392,7 +472,7 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
   }
   if (!sets.length) return readBack(env, me, r.ref);
   // Requesters edit the brief; marketing can also change title, due date, priority and links on open requests.
-  if (!editBrief && changed.some((c) => !['title', 'due_date', 'priority', 'links'].includes(c)))
+  if (!editBrief && changed.some((c) => !['title', 'due_date', 'priority', 'links', 'project'].includes(c)))
     fail(403, 'You can change the title, due date, priority and links of this request.');
   sets.push('updated_at = ?');
   args.push(now());
@@ -773,6 +853,36 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       );
       break;
 
+    case 'follow_up': {
+      // Gentle: once a day per request (a follow-up within the last 20 hours blocks another).
+      const recent = await env.DB.prepare(
+        'SELECT created_at FROM comments WHERE request_id = ? AND followup = 1 AND created_at > ? ORDER BY id DESC LIMIT 1',
+      )
+        .bind(r.id, new Date(Date.now() - 20 * 3600e3).toISOString())
+        .first<{ created_at: string }>();
+      if (recent) fail(429, 'You asked for an update today. They’ve been told; you’ll hear back here.');
+      const text = note || 'Could you share an update on where this is?';
+      await env.DB.prepare(
+        "INSERT INTO comments (request_id, author_email, kind, body, followup, created_at) VALUES (?, ?, 'comment', ?, 1, ?)",
+      )
+        .bind(r.id, me.email, text, ts)
+        .run();
+      const to = r.status === 'pending_approval' ? [r.approver_email] : r.assignee_email ? [r.assignee_email] : await leads(env);
+      after.push(() =>
+        notify(env, ctx, to, {
+          kind: 'follow_up',
+          actor: me.email,
+          request: rq,
+          actionNeeded: true,
+          subject: `${myName} asked for an update: ${r.title} (${r.ref})`,
+          text: `${myName} asked for an update on this request.`,
+          quote: text,
+          cta: 'Reply with an update',
+        }),
+      );
+      break;
+    }
+
     case 'rate': {
       const rating = Number(b.rating);
       if (!(rating >= 1 && rating <= 5)) fail(400, 'Choose 1 to 5 stars.');
@@ -800,7 +910,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
     .run();
   if (!res.meta.changes) fail(409, 'Someone else just updated this request. Refresh to see the latest.');
   await logEvent(env, r, me.email, action, r.status, to, detail);
-  if (note && !['submit', 'resubmit'].includes(action))
+  if (note && !['submit', 'resubmit', 'follow_up'].includes(action))
     await env.DB.prepare("INSERT INTO comments (request_id, author_email, kind, body, created_at) VALUES (?, ?, 'system', ?, ?)")
       .bind(r.id, me.email, `${def.label}: ${note}`, ts)
       .run();

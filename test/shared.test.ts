@@ -165,9 +165,13 @@ describe('workflow', () => {
   });
 
   it('process settings default to how the portal always worked', () => {
-    expect(DEFAULT_PROCESS).toEqual({ leads_skip_approval: true, complete_without_acceptance: true });
+    expect(DEFAULT_PROCESS).toEqual({ leads_skip_approval: true, complete_without_acceptance: true, stale_days: 5 });
     for (const def of Object.values(PROCESS_SETTINGS)) expect(def.label && def.help).toBeTruthy();
-    expect(processSettings({ leads_skip_approval: '0' })).toEqual({ leads_skip_approval: false, complete_without_acceptance: true });
+    expect(processSettings({ leads_skip_approval: '0' })).toEqual({
+      leads_skip_approval: false,
+      complete_without_acceptance: true,
+      stale_days: 5,
+    });
     expect(processSettings({ complete_without_acceptance: '1', unknown: '0' })).toEqual(DEFAULT_PROCESS);
   });
 

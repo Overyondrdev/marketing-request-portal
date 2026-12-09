@@ -44,6 +44,7 @@ export interface Req {
   first_delivery_at: string | null;
   completed_at: string | null;
   closed_at: string | null;
+  project_id?: number | null;
 }
 
 export interface TypeSetting {
@@ -129,7 +130,7 @@ export function effective(typeId: string, s?: TypeSetting) {
 }
 
 /** The process settings (PROCESS_SETTINGS in workflow.js): what admins stored in D1 `settings`, over the defaults. */
-export async function processConfig(env: Env): Promise<Record<string, boolean>> {
+export async function processConfig(env: Env): Promise<Record<string, any>> {
   const { results } = await env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
   return processSettings(Object.fromEntries(results.map((s) => [s.key, s.value])));
 }
