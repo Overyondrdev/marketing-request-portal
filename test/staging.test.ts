@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { identify } from '../src/lib/access';
 import { notify } from '../src/lib/notify';
 import { mintTestSession, stagingRoute, stagingTestUser, TEST_COOKIE } from '../src/lib/staging';
-import { parseJsonc, stagingProblems } from '../scripts/staging-rules.mjs';
+import { parseJsonc, roleBarProblems, stagingProblems } from '../scripts/staging-rules.mjs';
 // @ts-expect-error vite raw import
 import wranglerText from '../wrangler.jsonc?raw';
 
@@ -130,5 +130,82 @@ describe('scripts/check-staging.mjs', () => {
     shared.env.staging.routes = cfg.routes;
     shared.env.staging.vars.EMAIL_ENABLED = 'on';
     expect(stagingProblems(shared).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('the owner’s role bar (staging only)', () => {
+  it('does not exist in production: every path is a 404 and pages never load it', async () => {
+    for (const [method, path] of [
+      ['GET', '/__staging/rolebar.js'],
+      ['GET', '/__staging/roles.json'],
+      ['GET', '/__staging/flows'],
+      ['POST', '/__staging/act'],
+      ['POST', '/__staging/go'],
+      ['POST', '/__staging/reset-demo'],
+    ]) {
+      const res = await worker.fetch(
+        new Request('https://requests.example' + path, {
+          method,
+          headers: { 'x-dev-email': 'alex.owner@overyondr.com', 'x-requested-with': 'mrp' },
+        }),
+      );
+      expect(res.status, `${method} ${path}`).toBe(404);
+      expect(await res.text()).not.toContain('stg-rolebar');
+    }
+    const html = await (await worker.fetch(new Request('https://requests.example/', { headers: { 'x-dev-email': SAM } }))).text();
+    expect(html).not.toContain('rolebar');
+    const app = await (await worker.fetch(new Request('https://requests.example/js/app.js', { headers: { 'x-dev-email': SAM } }))).text();
+    expect(app).not.toContain('rolebar');
+  });
+
+  it('on staging, only owners get it: others are told no, and only owners may switch roles', async () => {
+    const stg = { ...(env as Env), STAGING: '1', OWNER_EMAILS: 'alex.owner@overyondr.com', ...(await testKeys()) } as Env;
+    const u = new URL('https://x/__staging/roles.json');
+    const asSam = withCookie(TEST_COOKIE, await mintTestSession(stg, SAM));
+    const roles = await stagingRoute(new Request(u, { headers: asSam.headers }), stg, u, SAM);
+    expect(await roles.json()).toEqual({ owner: false });
+    const act = new URL('https://x/__staging/act');
+    const refused = await stagingRoute(
+      new Request(act, {
+        method: 'POST',
+        headers: {
+          cookie: asSam.headers.get('cookie')!,
+          origin: 'https://x',
+          'x-requested-with': 'mrp',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ role: 'worker' }),
+      }),
+      stg,
+      act,
+      SAM,
+    );
+    expect(refused.status).toBe(403);
+    const script = await stagingRoute(
+      new Request('https://x/__staging/rolebar.js', { headers: asSam.headers }),
+      stg,
+      new URL('https://x/__staging/rolebar.js'),
+      SAM,
+    );
+    expect(await script.text()).toContain('stg-rolebar');
+  });
+
+  it('the config check catches the bar leaking into the app bundle or losing its staging guards', () => {
+    const ok = {
+      publicFiles: { 'public/js/app.js': 'nothing here' },
+      indexTs: 'secure(isStaging(env) ? await withRibbon(res) : res, html)',
+      stagingTs: '',
+    };
+    expect(
+      roleBarProblems({
+        ...ok,
+        stagingTs:
+          "export async function stagingRoute() { if (!isStaging(env)) return new Response('Not found', { status: 404 });}\nexport async function ageRequest() { if (!isStaging(env)) return false; }",
+      }),
+    ).toEqual([]);
+    expect(roleBarProblems({ ...ok, publicFiles: { 'public/js/app.js': "import('/__staging/rolebar.js')" } }).join('\n')).toMatch(
+      /public\/js\/app\.js mentions "rolebar"/,
+    );
+    expect(roleBarProblems({ ...ok, indexTs: 'withRibbon(res)' }).join('\n')).toMatch(/withRibbon\(\) only when isStaging/);
   });
 });

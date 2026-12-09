@@ -239,6 +239,19 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
 - **reset**: `POST /__staging/reset` empties staging and recreates the test people;
+- **the owner's role bar and walkthrough** (`src/lib/staging-roles.ts`): signed in with their own Yondr account, an
+  owner (`OWNER_EMAILS` on the staging Worker) sees a bar at the very top of every page with **Requester · Approver ·
+  Worker**, "You're viewing as …", **Back to me** and **Walkthrough**. One click switches the whole app to Sam Requester,
+  Morgan Manager or Dana Designer (marketing, who gets assigned the work) with the same 2-hour test session as _Try it
+  as someone else_, keeping the owner's own session; the page reloads on the same request or project if that person
+  may see it, otherwise their Home. When the 2 hours run out, the owner is back to themselves.
+  **`/__staging/flows`** lists each role's flow as numbered steps that switch role and open the right screen with the
+  demo data, and **Reset the demo** empties staging and recreates the sample data inside the Worker, through the API
+  (`src/lib/demo-seed.js`, the same data as `npm run seed:staging`; under a minute). It all exists only when
+  `STAGING = "1"`: the bar's script is served by the staging Worker at `/__staging/rolebar.js` and added to pages only by
+  the staging ribbon; production answers 404 for every `/__staging/` path (`test/staging.test.ts`), and
+  `npm run check:staging` fails if `public/` ever mentions it or the staging guards go. The end-to-end tests stand in for
+  a real owner with a CI-key-only cookie (`POST /__staging/test-login` `{ as_owner: true }`), never a real account;
 - **age** (CI key): `POST /__staging/age` `{ ref, days, due_date? }` moves a request's history back, so the sample data
   and tests can show a quiet or overdue request.
 

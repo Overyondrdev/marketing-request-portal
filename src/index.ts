@@ -102,7 +102,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   const who = await identify(request, env);
   // The staging twin's tools (test sign-in, reset, Outbox). A plain 404 in production: see src/lib/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
-    return stagingRoute(request, env, url, 'error' in who ? null : who.email);
+    return stagingRoute(request, env, url, 'error' in who ? null : who.email, (r) => handle(r, env, ctx));
   // Not signed in: pages go to Google sign-in and come back here; the API answers 401 (the app then reloads).
   if ('error' in who && who.error === 'unauthenticated' && !api && ['GET', 'HEAD'].includes(request.method))
     return new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } });

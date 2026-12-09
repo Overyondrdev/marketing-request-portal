@@ -46,3 +46,27 @@ export function stagingProblems(cfg) {
   for (const b of buckets(st)) if (buckets(cfg).includes(b)) p.push(`env.staging must not use the production bucket ${b}`);
   return p;
 }
+
+// The owner's role bar (src/lib/staging-roles.ts) must never reach production: its script is served only by the
+// staging Worker at /__staging/rolebar.js and injected only by withRibbon() on staging. These rules check the code.
+const BAR_MARKERS = ['rolebar', '__staging/act', '__staging/go', '__staging/flows', 'stg-rolebar', 'yondr_test_owner'];
+
+/**
+ * Problems with how the role bar is wired: string[] (empty = fine).
+ * @param {{ publicFiles: Record<string, string>, indexTs: string, stagingTs: string }} src
+ */
+export function roleBarProblems({ publicFiles, indexTs, stagingTs }) {
+  const p = [];
+  for (const [file, text] of Object.entries(publicFiles))
+    for (const m of BAR_MARKERS) if (text.includes(m)) p.push(`${file} mentions "${m}": the role bar must stay out of the app bundle`);
+  if (!/isStaging\(env\)\s*\?\s*await withRibbon\(/.test(indexTs)) p.push('src/index.ts must apply withRibbon() only when isStaging(env)');
+  if (
+    !/export async function stagingRoute[\s\S]{0,300}?if \(!isStaging\(env\)\) return new Response\('Not found', \{ status: 404/.test(
+      stagingTs,
+    )
+  )
+    p.push('stagingRoute() must start with a 404 unless isStaging(env)');
+  if (!/export async function ageRequest[\s\S]{0,120}?if \(!isStaging\(env\)\) return false/.test(stagingTs))
+    p.push('ageRequest() must do nothing unless isStaging(env)');
+  return p;
+}
