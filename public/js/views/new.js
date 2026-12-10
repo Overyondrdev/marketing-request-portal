@@ -44,6 +44,7 @@ import {
   tipsFor,
 } from '../shared/catalog.js';
 import { briefDoc } from '../lib/brief-ui.js';
+import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
 import {
   profileFieldsHtml,
   readProfileFields,
@@ -1381,16 +1382,32 @@ ${v ?? ''}</textarea>
         </li>`,
     )}`;
   }
+  // A file referenced from the Asset Library: its thumbnail through this portal (the person's own library access decides).
+  const libraryThumbHtml = (f) =>
+    f.library_restricted
+      ? html`<span class="thumb ico">${icon('file', 20)}</span>`
+      : html`<img class="thumb lib" src="/api/library/thumb/${f.library_asset_id}" alt="" loading="lazy" />`;
   // Each file says why it's here (FILE_PURPOSES) plus a short note; saved as it changes (PATCH /api/files/:id).
   function filesListHtml() {
     return html`${s.files.map((f) => {
       const err = s.errors[`file-${f.id}`];
       return html`<li class="file with-purpose" data-file="${f.id}">
         <div class="file-top">
-          ${/^image\/(png|jpeg|gif|webp|avif)$/.test(f.content_type || '') ? html`<img class="thumb" src="/api/files/${f.id}?inline=1" alt="" loading="lazy" />` : html`<span class="thumb ico">${icon('file', 20)}</span>`}
+          ${
+            f.library_asset_id
+              ? libraryThumbHtml(f)
+              : /^image\/(png|jpeg|gif|webp|avif)$/.test(f.content_type || '')
+                ? html`<img class="thumb" src="/api/files/${f.id}?inline=1" alt="" loading="lazy" />`
+                : html`<span class="thumb ico">${icon('file', 20)}</span>`
+          }
           <span class="file-txt"
-            ><a href="/api/files/${f.id}" download>${f.name}</a
-            ><span class="tiny muted">${bytes(f.size)} · added ${ago(f.created_at)}</span></span
+            >${
+              f.library_asset_id
+                ? html`<a href="${f.library_url}" target="_blank" rel="noopener">${f.name}</a
+                    ><span class="tiny muted"><span class="lib-tag">In the Asset Library</span> · linked ${ago(f.created_at)}</span>`
+                : html`<a href="/api/files/${f.id}" download>${f.name}</a
+                    ><span class="tiny muted">${bytes(f.size)} · added ${ago(f.created_at)}</span>`
+            }</span
           >
           <button type="button" class="icon-btn" data-file-del="${f.id}" aria-label="Remove ${f.name}">${icon('trash', 18)}</button>
         </div>
@@ -1476,15 +1493,33 @@ ${v ?? ''}</textarea>
       const u = { name: file.name, p: 0, checking: true };
       s.uploads.push(u);
       paintUploads();
-      // Is this exact file already here, or on a request you can see? Ask before uploading it again (no duplicates).
+      // Is this exact file (by its contents, not its name) already in the Asset Library, or on a request you can see?
+      // Ask before uploading it again (no duplicates). A library match comes first: the default is to reference it.
       const sha = await sha256Of(file);
-      const found = sha
-        ? await api
-            .post('/api/files/check', { sha256: sha })
-            .then((d) => d.matches)
-            .catch(() => [])
-        : [];
-      if (found.length && !(await confirmDuplicate(file, found))) {
+      const { matches: found, library } = await checkFile(sha);
+      if (hasLibraryMatch(library)) {
+        const choice = await libraryChoice(file, library);
+        if (choice === 'library') {
+          try {
+            const before = new Set(s.files.map((f) => f.id));
+            const d = await useLibraryAsset(r.ref, sha, library);
+            s.files = d.files.filter((f) => f.kind === 'reference');
+            s.uploads = s.uploads.filter((x) => x !== u);
+            paintUploads();
+            paintFiles();
+            renderSide();
+            const added = s.files.find((f) => !before.has(f.id));
+            if (added && list.length === 1) form.querySelector(`#fp-${CSS.escape(added.id)}`)?.focus();
+            continue;
+          } catch (e) {
+            toast(`${e.message} Uploading your file instead.`, { error: true, timeout: 8000 });
+          }
+        } else if (choice === null) {
+          s.uploads = s.uploads.filter((x) => x !== u);
+          paintUploads();
+          continue;
+        }
+      } else if (found.length && !(await confirmDuplicate(file, found))) {
         s.uploads = s.uploads.filter((x) => x !== u);
         paintUploads();
         continue;

@@ -2026,10 +2026,10 @@ export function migrateBrief(type, brief) {
 }
 
 // Which "Which regions will it be used in?" options to pre-select from the requester's region (their profile, or the
-// company directory). CONFIGURATION FOR THE OWNER TO CONFIRM (Dec 2026): the profile's region is free text ("Your
-// sales region or territory"), so each row lists the region names that mean that option, compared as whole words,
-// ignoring case. A region that matches no row pre-selects nothing. The US territory names in the first row are an
-// assumption (Yondr's US sales territories); remove them if a region like "West" can mean somewhere else.
+// company directory). The profile's region is free text ("Your sales region or territory"), so each row lists the
+// region names that mean that option, compared as whole words, ignoring case. A region that matches no row
+// pre-selects nothing. Approved by the owner for now (10 Dec 2026); more detail (states, cities) comes later, with
+// better directory data.
 export const REGION_DEFAULTS = [
   {
     regions: ['United States'],

@@ -1,7 +1,8 @@
 // One request: where it is, whose move it is, the brief, the work, the conversation and the history.
 // Every change re-renders from the payload the API returns (GET /api/requests/:ref shape).
 
-import { api, upload, ApiError, MAX_UPLOAD } from '../lib/api.js';
+import { api, upload, ApiError, MAX_UPLOAD, sha256Of } from '../lib/api.js';
+import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
 import { store, loadPeople, isMarketing, isLead, canApprove } from '../lib/store.js';
 import {
   html,
@@ -702,6 +703,34 @@ ${replies[q.id] || ''}</textarea>
   function fileItem(f) {
     const mine = f.uploaded_by === me().email;
     const canDel = (mine || isLead()) && STATUSES[d.request.status]?.open;
+    // Referenced from the Asset Library (no copy here): a link to the asset, opened with your own library access.
+    if (f.library_asset_id)
+      return html`<li class="rq-file lib-file">
+        ${
+          f.library_restricted
+            ? html`<span class="rq-thumb icon">${icon('file', 22)}</span>`
+            : html`<a class="rq-thumb lib" href="${f.library_url}" target="_blank" rel="noopener"
+                ><img src="/api/library/thumb/${f.library_asset_id}" alt="" loading="lazy"
+              /></a>`
+        }
+        <span class="rq-file-meta"
+          ><span class="rq-file-name"><a href="${f.library_url}" target="_blank" rel="noopener">${f.name}</a></span
+          ><span class="tiny muted"><span class="lib-tag">In the Asset Library</span> · ${nm(f.uploaded_by)} · ${ago(f.created_at)}</span
+          >${purposeText(f) ? html`<span class="small rq-file-why">${purposeText(f)}</span>` : ''}</span
+        >
+        <span class="rq-file-acts">
+          <a
+            class="icon-btn"
+            href="${f.library_url}"
+            target="_blank"
+            rel="noopener"
+            aria-label="Open ${f.name} in the Asset Library"
+            title="Open in the Asset Library"
+            >${icon('eye', 18)}</a
+          >
+          ${canDel ? html`<button type="button" class="icon-btn" data-act="del-file" data-id="${f.id}" aria-label="Remove ${f.name}" title="Remove">${icon('trash', 18)}</button>` : ''}
+        </span>
+      </li>`;
     const isImg = IMG.test(f.content_type || '');
     const isPdf = f.content_type === 'application/pdf';
     return html`<li class="rq-file">
@@ -827,12 +856,32 @@ ${replies[q.id] || ''}</textarea>
         toast(`${file.name} is empty.`, { error: true });
         continue;
       }
+      // Reference files: is this exact file (by its contents) already in the Asset Library? Then the default is to
+      // link to it instead of uploading a copy. If the library can't be reached, the upload simply goes ahead.
+      let sha = '';
+      if (kind === 'reference') {
+        sha = await sha256Of(file);
+        const { library } = await checkFile(sha);
+        if (hasLibraryMatch(library)) {
+          const choice = await libraryChoice(file, library);
+          if (choice === null) continue;
+          if (choice === 'library') {
+            try {
+              d = await useLibraryAsset(ref, sha, library);
+              continue;
+            } catch (e) {
+              toast(`${e.message} Uploading your file instead.`, { error: true });
+            }
+          }
+        }
+      }
       if (bar) {
         bar.hidden = false;
         bar.innerHTML = String(html`<span class="small">Uploading ${file.name}…</span><span class="rq-bar"><span data-fill></span></span>`);
       }
       try {
         d = await upload(ref, file, {
+          ...(sha ? { sha256: sha } : {}),
           kind,
           onProgress: (p) => {
             const fill = bar?.querySelector('[data-fill]');

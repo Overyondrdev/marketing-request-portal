@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
+import { fakeAssetLibrary } from './test/fake-asset-library.ts';
 
 export default defineConfig({
   plugins: [
@@ -10,6 +11,8 @@ export default defineConfig({
       // suggestions fall back to the no-AI path, which test/assist.test.ts covers; it stubs env.AI for the AI path).
       remoteBindings: false,
       miniflare: {
+        // The Asset Library over its service binding: a stand-in (test/fake-asset-library.ts) with fictional assets.
+        serviceBindings: { ASSET_LIBRARY: fakeAssetLibrary },
         // Test-only: migrations to apply, and a local identity (the Access check is tested separately).
         bindings: {
           TEST_MIGRATIONS: await readD1Migrations(path.join(__dirname, 'migrations')),

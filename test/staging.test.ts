@@ -131,6 +131,16 @@ describe('scripts/check-staging.mjs', () => {
     shared.env.staging.vars.EMAIL_ENABLED = 'on';
     expect(stagingProblems(shared).length).toBeGreaterThanOrEqual(3);
   });
+  it('staging binds the Asset Library\'s staging twin, production the live library, never crossed', () => {
+    expect(cfg.services).toEqual([{ binding: 'ASSET_LIBRARY', service: 'yondr-asset-library' }]);
+    expect(cfg.env.staging.services).toEqual([{ binding: 'ASSET_LIBRARY', service: 'yondr-asset-library-staging' }]);
+    const crossed = structuredClone(cfg);
+    crossed.env.staging.services = cfg.services;
+    expect(stagingProblems(crossed).join('\n')).toMatch(/must not bind the production Worker yondr-asset-library/);
+    const wrong = structuredClone(cfg);
+    wrong.services = cfg.env.staging.services;
+    expect(stagingProblems(wrong).join('\n')).toMatch(/production must not bind the staging Worker/);
+  });
 });
 
 describe('the owner’s role bar (staging only)', () => {

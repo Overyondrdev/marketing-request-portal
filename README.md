@@ -45,8 +45,10 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   and the request page. **Duplicate uploads:** before a file uploads, the browser works out its SHA-256 and asks
   `POST /api/files/check` whether the same file is already on a request the person can open; if so it shows a small
   preview (file name, thumbnail for images, the request) and asks _Upload anyway_ or _Don't upload_. Requests they can't
-  open are never mentioned. The hash goes with the upload and R2 verifies it (`files.sha256`, migration `0007`). The
-  Asset Library is not offered as a list here (not everyone has access to it). Drafts save as you type, files and their purposes included; a draft is deleted only from
+  open are never mentioned. The hash goes with the upload and R2 verifies it (`files.sha256`, migration `0007`), so a
+  client can't claim a false match. Files are **matched by the file's contents, not its name** (never by name, type or
+  size). **Already in the Asset Library** (see "Files already in the Asset Library" below): the same check asks the
+  library too, and when it has the file the default is to link to the library asset instead of uploading a copy. Drafts save as you type, files and their purposes included; a draft is deleted only from
   **My requests → Drafts**, after a dialog that needs _I understand_ ticked (`DELETE /api/requests/:ref?confirm=delete`;
   the API refuses it otherwise), never from inside the brief or Home. On wide screens the brief uses the full width:
   short answers sit two to a row, the _In your own words_ examples beside the box, and _Your work_ is a drawer (the
@@ -199,6 +201,33 @@ One number sits with them: **`stale_days`** (default **5**, 2–30): working day
 approver before a request counts as _quiet_. Admins change it in People & routing → Process (a number field; leads see
 it). See _Follow-ups and quiet requests_ below.
 
+## Files already in the Asset Library
+
+Owner's decision (10 Dec 2026): "If we have it in the library we already have it and just need to know they are
+referencing it." When someone adds a reference file (on the brief or the request page):
+
+- The browser works out the file's **SHA-256** and `POST /api/files/check` asks this portal's own requests **and the
+  Asset Library**. **Matched by the file's contents, not its name**: the library compares the hash with the stored hash
+  of every version of every asset; a renamed copy matches, a different file with the same name never does.
+- The library is asked **as the person**, over the `ASSET_LIBRARY` service binding (production → `yondr-asset-library`,
+  staging → `yondr-asset-library-staging`), the pattern Yondr Ops uses for roles: only the `yondr_session` cookie is
+  forwarded (on staging also the test session), with `X-Yondr-Assets: 1` and this site's `Origin`, which the library
+  accepts on `POST /api/library-match` only (`src/lib/library.ts`). No token, no secret. It answers only with assets
+  that person may see; download links for unpublished assets never exist.
+- **A match**: _We already have this in the Asset Library_, with the title and thumbnail (fetched as the person through
+  `GET /api/library/thumb/:id`). The default button is **Use the library asset**: `POST /api/requests/:ref/library`
+  asks the library again (the Worker stores what the library answers, never what the browser says) and stores a
+  reference file with no copy here: `files.library_asset_id`, `library_url`, `library_restricted` (migration `0008`;
+  additive). It shows on the brief and the request page as a link to the asset (_In the Asset Library_), with its
+  purpose like any file; `GET /api/files/:id` sends you to the library. **Upload anyway** is there for an edited copy;
+  **Don't add it** cancels.
+- **Restricted**: the library has the file, but only on assets this person may not see (a draft, archived, expired
+  rights). The message is generic: _We already have this file in the Asset Library. We'll use our copy._ The browser
+  never learns which asset; **Use our copy** stores it by id only (_Asset Library file_), so colleagues working on the
+  request who have access can open it.
+- **The library can't be reached** (no binding, timeout, error): the check falls back to this portal's own requests,
+  silently. Uploads never block.
+
 ## How it's built
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.
@@ -210,7 +239,8 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 | `src/lib/access.ts`, `src/lib/yondr-session.js`     | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
 | `src/api/requests.ts`                               | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
 | `src/api/conversation.ts`                           | Comments, questions (blocking or not), answers, internal notes                                               |
-| `src/api/files.ts`                                  | Uploads to and downloads from R2, with permission checks                                                     |
+| `src/api/files.ts`                                  | Uploads to and downloads from R2, with permission checks; the duplicate check; Asset Library references      |
+| `src/lib/library.ts`, `public/js/lib/library.js`    | "Already in the Asset Library": asks the library as the person; the choice dialog                            |
 | `src/api/reports.ts`                                | Report figures and CSV export                                                                                |
 | `src/api/admin.ts`, `src/api/me.ts`                 | People, roles, routing per type; profile, directory                                                          |
 | `src/lib/notify.ts`                                 | In-app notifications, email (Resend) and Slack                                                               |

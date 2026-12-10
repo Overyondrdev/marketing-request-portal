@@ -353,7 +353,7 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
   const [comments, files, events, watchers, tracking] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM comments WHERE request_id = ? ${mk ? '' : "AND kind <> 'internal'"} ORDER BY id`).bind(r.id),
     env.DB.prepare(
-      'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at, purpose, purpose_note FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
+      'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at, purpose, purpose_note, library_asset_id, library_url, library_restricted FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
     ).bind(r.id),
     env.DB.prepare('SELECT * FROM events WHERE request_id = ? ORDER BY id').bind(r.id),
     env.DB.prepare('SELECT email, added_by, created_at FROM watchers WHERE request_id = ? ORDER BY created_at').bind(r.id),
@@ -527,8 +527,10 @@ export async function removeDraft(env: Env, me: Me, ref: string, request: Reques
     fail(400, 'Delete drafts from My requests → Drafts, and confirm there.');
   if (r.status !== 'draft' || r.requester_email !== me.email)
     fail(400, 'Only your own drafts can be deleted. Cancel a submitted request instead.');
-  const { results } = await env.DB.prepare('SELECT r2_key FROM files WHERE request_id = ?').bind(r.id).all<{ r2_key: string }>();
-  if (results.length) await env.FILES.delete(results.map((f) => f.r2_key));
+  const { results } = await env.DB.prepare("SELECT r2_key FROM files WHERE request_id = ? AND r2_key <> ''")
+    .bind(r.id)
+    .all<{ r2_key: string }>();
+  if (results.length) await env.FILES.delete(results.map((f) => f.r2_key)); // library references have no copy here
   await env.DB.prepare('DELETE FROM requests WHERE id = ?').bind(r.id).run();
   return json({ ok: true });
 }

@@ -97,7 +97,17 @@ function filesRow(files, errs) {
     <dt>Files</dt>
     <dd>
       <ul class="bd-files">
-        ${files.map((f) => html`<li><strong>${f.name}</strong>${purposeText(f) ? html`<span class="small muted"> · ${purposeText(f)}</span>` : ''}</li>`)}
+        ${files.map(
+          (f) =>
+            html`<li>
+              ${
+                f.library_asset_id
+                  ? html`<a href="${f.library_url}" target="_blank" rel="noopener"><strong>${f.name}</strong></a
+                      ><span class="small muted"> · <span class="lib-tag">In the Asset Library</span></span>`
+                  : html`<strong>${f.name}</strong>`
+              }${purposeText(f) ? html`<span class="small muted"> · ${purposeText(f)}</span>` : ''}
+            </li>`,
+        )}
       </ul>
     </dd>
   </div>`;

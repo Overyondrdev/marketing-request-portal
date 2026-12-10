@@ -3,7 +3,8 @@
 
 import { act, create, get, home, list, patch, removeDraft, watch } from './api/requests';
 import { changeComment, postComment } from './api/conversation';
-import { checkDuplicate, download, fileDetails, removeFile, upload } from './api/files';
+import { addLibraryRef, checkDuplicate, download, fileDetails, removeFile, upload } from './api/files';
+import { libraryThumb } from './lib/library';
 import { decideSuggestion, listSuggestions, suggestManager, withdrawSuggestion } from './api/managers';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
@@ -59,6 +60,9 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/requests\/([\w-]+)\/watchers$/, (env, _c, me, req, _u, [ref]) => watch(env, me, ref, req)],
   ['DELETE', /^\/api\/requests\/([\w-]+)\/watchers$/, (env, _c, me, req, _u, [ref]) => watch(env, me, ref, req)],
   ['PUT', /^\/api\/requests\/([\w-]+)\/files$/, (env, _c, me, req, url, [ref]) => upload(env, me, ref, req, url)],
+  // "Use the library asset": a reference to an Asset Library asset instead of a copy (src/api/files.ts addLibraryRef).
+  ['POST', /^\/api\/requests\/([\w-]+)\/library$/, (env, _c, me, req, _u, [ref]) => addLibraryRef(env, me, ref, req)],
+  ['GET', /^\/api\/library\/thumb\/([a-z0-9]{4,40})$/, (env, _c, _me, req, _u, [id]) => libraryThumb(env, req, id)],
   ['PATCH', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['POST', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['DELETE', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],

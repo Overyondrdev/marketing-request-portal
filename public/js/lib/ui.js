@@ -292,7 +292,18 @@ export function toast(message, { error = false, timeout = 5000, action } = {}) {
  *   await dialog({ title, text, body: html`...form fields...`, confirm: 'Approve', tone: 'primary'|'danger'|'lime' })
  * Fields inside `body` with a name are collected; `required` is enforced by the browser.
  */
-export function dialog({ title, text = '', body = '', confirm = 'OK', cancel = 'Cancel', tone = 'primary', wide = false, onOpen } = {}) {
+// `alt`: an optional second action (a plain button between Cancel and the main one); choosing it resolves 'alt'.
+export function dialog({
+  title,
+  text = '',
+  body = '',
+  confirm = 'OK',
+  cancel = 'Cancel',
+  alt = '',
+  tone = 'primary',
+  wide = false,
+  onOpen,
+} = {}) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'modal';
@@ -306,6 +317,7 @@ export function dialog({ title, text = '', body = '', confirm = 'OK', cancel = '
         ${body ? html`<div class="modal-body">${body}</div>` : ''}
         <div class="modal-foot">
           ${cancel ? html`<button type="button" class="btn ghost" value="cancel" data-cancel>${cancel}</button>` : ''}
+          ${alt ? html`<button type="button" class="btn" value="alt" data-alt>${alt}</button>` : ''}
           <button type="submit" class="btn ${tone}" value="ok">${confirm}</button>
         </div>
       </form>`,
@@ -321,6 +333,7 @@ export function dialog({ title, text = '', body = '', confirm = 'OK', cancel = '
       resolve(v);
     };
     d.querySelector('[data-cancel]')?.addEventListener('click', () => finish(null));
+    d.querySelector('[data-alt]')?.addEventListener('click', () => finish('alt'));
     d.addEventListener('cancel', (e) => {
       e.preventDefault();
       finish(null);

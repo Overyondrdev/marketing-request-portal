@@ -16,7 +16,11 @@ const FAQ = [
   ],
   [
     'Why does the portal ask before I upload some files?',
-    'If the same file is already on a request you can open, we show it and ask whether to upload it again, so the designer doesn’t get two copies. You can always upload it anyway.',
+    'If the same file is already on a request you can open, we show it and ask whether to upload it again, so the designer doesn’t get two copies. You can always upload it anyway. Files are matched by their contents, not their names: a renamed copy is still the same file, and a different file with the same name isn’t.',
+  ],
+  [
+    'What does “We already have this in the Asset Library” mean?',
+    'The file you added is exactly a file in the Yondr Asset Library (matched by its contents, not its name). Choose “Use the library asset” and your request links to it instead of carrying a copy; the team opens it in the library. If you changed the file, choose “Upload anyway” so they get your version. If the library has it somewhere you can’t see, we say so and use our copy.',
   ],
   [
     'How do I know when my request will be ready?',

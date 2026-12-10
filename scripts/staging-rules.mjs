@@ -44,6 +44,13 @@ export function stagingProblems(cfg) {
   for (const d of dbs(st)) if (dbs(cfg).includes(d)) p.push(`env.staging must not use the production database ${d}`);
   const buckets = (c) => (c.r2_buckets || []).map((b) => b.bucket_name);
   for (const b of buckets(st)) if (buckets(cfg).includes(b)) p.push(`env.staging must not use the production bucket ${b}`);
+  // Service bindings (the Asset Library): staging talks to staging twins only, production never to a staging Worker.
+  const services = (c) => (c.services || []).map((x) => x.service);
+  for (const s of services(st)) {
+    if (services(cfg).includes(s)) p.push(`env.staging must not bind the production Worker ${s}`);
+    if (!/-staging$/.test(s)) p.push(`env.staging service ${s} must be a staging twin (name ending in -staging)`);
+  }
+  for (const s of services(cfg)) if (/-staging$/.test(s)) p.push(`production must not bind the staging Worker ${s}`);
   return p;
 }
 

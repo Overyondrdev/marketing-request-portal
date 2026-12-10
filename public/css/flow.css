@@ -2315,3 +2315,19 @@
 .wiz-page > .wiz-meta {
   margin-bottom: 16px;
 }
+
+/* "We already have this in the Asset Library": logos and documents are shown whole (contain), on paper. */
+.thumb.lib,
+.rq-thumb.lib img {
+  object-fit: contain;
+  background: var(--paper);
+  padding: 4px;
+}
+.lib-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--pill);
+  background: var(--lichen-soft);
+  color: var(--forest);
+  font-weight: 600;
+}
