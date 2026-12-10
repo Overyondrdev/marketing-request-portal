@@ -23,6 +23,10 @@ const FAQ = [
     'The file you added is exactly a file in the Yondr Asset Library (matched by its contents, not its name). Choose “Use the library asset” and your request links to it instead of carrying a copy; the team opens it in the library. If you changed the file, choose “Upload anyway” so they get your version. If the library has it somewhere you can’t see, we say so and use our copy.',
   ],
   [
+    'What is the “Yondr Tasks” box on my request?',
+    'Once your request is approved, the marketing team plans the work as a project in Yondr Tasks, with your brief and files. The box shows how far along it is: the status, how much is done, the next due date and a link to open it in Tasks. If you can’t see the project in Tasks, the box shows your request’s own status instead. When everything in Tasks is done, the person working on it sends you the work here for review, as usual.',
+  ],
+  [
     'How do I know when my request will be ready?',
     'When someone in marketing starts your request, they estimate the date it will be ready. You see that date on the request and get a notification, and again if the estimate changes. If it is later than the date you asked for, it is flagged so you can talk it through in the request.',
   ],

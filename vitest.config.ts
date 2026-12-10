@@ -2,6 +2,7 @@ import path from 'node:path';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { fakeAssetLibrary } from './test/fake-asset-library.ts';
+import { fakeTasks } from './test/fake-tasks.ts';
 
 export default defineConfig({
   plugins: [
@@ -12,7 +13,8 @@ export default defineConfig({
       remoteBindings: false,
       miniflare: {
         // The Asset Library over its service binding: a stand-in (test/fake-asset-library.ts) with fictional assets.
-        serviceBindings: { ASSET_LIBRARY: fakeAssetLibrary },
+        // Yondr Tasks' RequestsLink entrypoint: a stand-in too (test/fake-tasks.ts).
+        serviceBindings: { ASSET_LIBRARY: fakeAssetLibrary, TASKS: fakeTasks },
         // Test-only: migrations to apply, and a local identity (the Access check is tested separately).
         bindings: {
           TEST_MIGRATIONS: await readD1Migrations(path.join(__dirname, 'migrations')),

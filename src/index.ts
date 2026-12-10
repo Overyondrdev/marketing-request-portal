@@ -1,7 +1,7 @@
 // yondr-marketing-requests: the Worker. Every request is checked for a Yondr sign-in (src/lib/access.ts) before
 // anything is served, including the app's static files. /api/* is the JSON API; everything else is the app.
 
-import { act, create, get, home, list, patch, removeDraft, watch } from './api/requests';
+import { act, create, get, home, list, patch, removeDraft, tasks, watch } from './api/requests';
 import { changeComment, postComment } from './api/conversation';
 import { addLibraryRef, checkDuplicate, download, fileDetails, removeFile, upload } from './api/files';
 import { libraryThumb } from './lib/library';
@@ -55,6 +55,8 @@ const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, _r, _u, [ref]) => get(env, me, ref)],
   ['PATCH', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, req, _u, [ref]) => patch(env, me, ref, req)],
   ['DELETE', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, req, _u, [ref]) => removeDraft(env, me, ref, req)],
+  // The request's Yondr Tasks project and its progress, as the viewer sees it there (src/lib/tasks.ts).
+  ['GET', /^\/api\/requests\/([\w-]+)\/tasks$/, (env, ctx, me, req, _u, [ref]) => tasks(env, ctx, me, ref, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/actions\/(\w+)$/, (env, ctx, me, req, _u, [ref, a]) => act(env, ctx, me, ref, a, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/comments$/, (env, ctx, me, req, _u, [ref]) => postComment(env, ctx, me, ref, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/watchers$/, (env, _c, me, req, _u, [ref]) => watch(env, me, ref, req)],

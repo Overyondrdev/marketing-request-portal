@@ -17,8 +17,11 @@ import { quietly } from './lib/resilience';
 import { processConfig } from './lib/requests';
 import { TRACKING_COLUMNS } from './api/requests';
 import { quietDays } from '../public/js/shared/workflow.js';
+import { sweepTasks } from './lib/tasks';
 
 export async function reminders(env: Env, ctx: ExecutionContext) {
+  // Yondr Tasks: retry projects that couldn't be created yet, and mark requests whose project is complete.
+  await quietly('tasks sweep', () => sweepTasks(env));
   const day = today();
   const { results } = await env.DB.prepare(
     `SELECT id, ref, title, status, requester_email, approver_email, assignee_email, awaiting_email, due_date, estimated_date, submitted_at, updated_at,

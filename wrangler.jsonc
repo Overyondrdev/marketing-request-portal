@@ -37,12 +37,21 @@
     "EMAIL_ENABLED": "on",
     // The Asset Library (links to library assets referenced on a brief).
     "ASSET_LIBRARY_URL": "https://assets.overyondrdev.com",
+    // Yondr Tasks ("Open in Tasks" links).
+    "TASKS_URL": "https://tasks.overyondrdev.com",
   },
 
   // The Asset Library (Overyondrdev/asset-library): "We already have this in the Asset Library" when someone adds a
   // file (src/lib/library.ts). Asked AS THE PERSON: only their yondr_session cookie is forwarded, with the library's
   // CSRF header and this site's Origin; the library answers only with what that person may see. No token.
-  "services": [{ "binding": "ASSET_LIBRARY", "service": "yondr-asset-library" }],
+  // Yondr Tasks (Overyondrdev/tasks-portal): an approved request becomes a Tasks project, and the request page shows its
+  // progress (src/lib/tasks.ts). Its named entrypoint RequestsLink is reachable ONLY over this binding: creation is Worker
+  // to Worker (no token); progress is read AS THE VIEWER (only their yondr_session is forwarded).
+  // Tasks must be deployed (yondr-tasks) before this binding can go to production.
+  "services": [
+    { "binding": "ASSET_LIBRARY", "service": "yondr-asset-library" },
+    { "binding": "TASKS", "service": "yondr-tasks", "entrypoint": "RequestsLink" },
+  ],
 
   "d1_databases": [
     {
@@ -94,9 +103,14 @@
         // Never "on" here, and no RESEND_API_KEY: staging writes every email to its Outbox instead.
         "EMAIL_ENABLED": "off",
         "ASSET_LIBRARY_URL": "https://staging-assets.overyondrdev.com",
+        "TASKS_URL": "https://staging-tasks.overyondrdev.com",
       },
       // The Asset Library's staging twin (fictional data), never the live library (scripts/check-staging.mjs).
-      "services": [{ "binding": "ASSET_LIBRARY", "service": "yondr-asset-library-staging" }],
+      "services": [
+        { "binding": "ASSET_LIBRARY", "service": "yondr-asset-library-staging" },
+        // Yondr Tasks' staging twin, never the live one (scripts/check-staging.mjs).
+        { "binding": "TASKS", "service": "yondr-tasks-staging", "entrypoint": "RequestsLink" },
+      ],
       // No people directory on staging: it uses the fictional TEST_DIRECTORY (src/lib/test-people.js).
       "kv_namespaces": [],
       "d1_databases": [

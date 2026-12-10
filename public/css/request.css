@@ -1071,3 +1071,57 @@
     display: block;
   }
 }
+
+/* Yondr Tasks: the request's project and its progress (public/js/lib/tasks-ui.js). */
+.rq-tasks-body {
+  display: grid;
+  gap: 10px;
+}
+.rq-tasks-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+}
+.rq-tasks-bar {
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--pill);
+  background: var(--mist);
+  overflow: hidden;
+}
+.rq-tasks-bar::-webkit-progress-bar {
+  background: var(--mist);
+  border-radius: var(--pill);
+}
+.rq-tasks-bar::-webkit-progress-value {
+  background: var(--forest);
+  border-radius: var(--pill);
+}
+.rq-tasks-bar::-moz-progress-bar {
+  background: var(--forest);
+  border-radius: var(--pill);
+}
+.rq-tasks-body .btn {
+  justify-self: start;
+}
+.rq-tasks-ready {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--lichen-soft);
+  color: var(--forest);
+  font-weight: 600;
+}
+.rq-tasks-ready .i,
+.rq-tasks-ready svg {
+  flex: none;
+  margin-top: 2px;
+}

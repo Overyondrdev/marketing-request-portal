@@ -42,6 +42,7 @@ import {
   type Req,
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
+import { queueTasksProject, syncRequest, tasksPanel } from '../lib/tasks';
 import { isProjectMember, loadProject } from './projects';
 import { profileOf, snapshotOf } from '../lib/profile';
 import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
@@ -613,6 +614,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         Object.assign(updates, { approved_at: ts, decided_at: ts });
         detail.auto_approved = settings.requiresApproval ? 'lead' : 'type';
         after.push(() => routeApproved(env, ctx, me, { ...r, ...updates } as Req, settings.defaultAssignee, rq));
+        // Approved: it becomes a Yondr Tasks project (src/lib/tasks.ts), queued and retried if Tasks can't be reached.
+        after.push(() => queueTasksProject(env, ctx, { ...r, ...updates }, me.email));
       } else {
         const lines = briefLines(type, brief);
         after.push(() =>
@@ -644,6 +647,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         }),
       );
       after.push(() => routeApproved(env, ctx, me, { ...r, ...updates } as Req, settings.defaultAssignee, rq));
+      // Approved: it becomes a Yondr Tasks project (src/lib/tasks.ts), queued and retried if Tasks can't be reached.
+      after.push(() => queueTasksProject(env, ctx, { ...r, ...updates }, me.email));
       break;
     }
 
@@ -678,6 +683,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (a === r.assignee_email) return readBack(env, me, r.ref);
       Object.assign(updates, { assignee_email: a, assigned_at: ts });
       detail.assignee = a;
+      // The Yondr Tasks project (if any) gets the new assignee too.
+      after.push(() => syncRequest(env, ctx, r.id));
       if (r.assignee_email) detail.previous = r.assignee_email;
       if (a !== me.email)
         after.push(() =>
@@ -725,7 +732,10 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (r.estimated_date) detail.previous = r.estimated_date;
       if (action === 'start') {
         Object.assign(updates, { started_at: r.started_at || ts });
-        if (!r.assignee_email) Object.assign(updates, { assignee_email: me.email, assigned_at: ts });
+        if (!r.assignee_email) {
+          Object.assign(updates, { assignee_email: me.email, assigned_at: ts });
+          after.push(() => syncRequest(env, ctx, r.id));
+        }
       }
       const late = !!r.due_date && est > r.due_date;
       after.push(async () =>
@@ -965,6 +975,7 @@ async function routeApproved(env: Env, ctx: ExecutionContext, me: Me, r: Req, de
       .bind(defaultAssignee, now(), r.id)
       .run();
     await logEvent(env, r, 'system', 'assign', 'approved', 'approved', { assignee: defaultAssignee, auto: true });
+    await syncRequest(env, ctx, r.id);
     await notify(env, ctx, [defaultAssignee], {
       kind: 'assigned',
       actor: me.email,
@@ -1036,6 +1047,13 @@ export async function watch(env: Env, me: Me, ref: string, request: Request) {
       });
   }
   return readBack(env, me, r.ref);
+}
+
+// ------------------------------------------------------------------ Yondr Tasks
+/** GET /api/requests/:ref/tasks: the request's Tasks project, with progress as THIS viewer sees it there. */
+export async function tasks(env: Env, ctx: ExecutionContext, me: Me, ref: string, request: Request) {
+  const r = await loadVisible(env, me, ref);
+  return json(await tasksPanel(env, ctx, request, r));
 }
 
 export { isWatcher, load };

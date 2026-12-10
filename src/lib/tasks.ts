@@ -1,0 +1,324 @@
+// Yondr Tasks (tasks.overyondrdev.com): an approved request becomes a Tasks project, and the request page shows its
+// progress (README "Yondr Tasks"; Tasks' docs/SPEC.md "Integrations").
+//
+// Two kinds of call over the TASKS service binding (production → yondr-tasks, staging → yondr-tasks-staging), both to
+// Tasks' named entrypoint `RequestsLink`, which is reachable ONLY through a service binding (never from the internet):
+//
+//   1. Creating the project, and keeping its people in step (POST /link/requests): Worker to Worker, no person's session.
+//      Why not the approver's own session: the approver is usually the requester's manager, who is not on the marketing
+//      team's workspace in Tasks and couldn't create a project there; and a retry after Tasks was unreachable runs later
+//      (from the cron or the next page view), when nobody's session is at hand. The binding-only entrypoint proves the
+//      call comes from this Worker, with no token or secret to manage. The approver is sent as data (who approved), and
+//      Tasks puts the project in the workspace and template that ITS owners chose in Settings → Integrations.
+//      Idempotent: every request gets one random link_id (tasks_links), which Tasks stores with the project; a retry, or a
+//      later call with new assignees, answers with the same project. Never two.
+//
+//   2. Progress on the request page (GET /api/integrations/requests/<link_id>/progress): AS THE VIEWER. Only their own
+//      Yondr session cookie is forwarded (on staging also the staging test session); Tasks answers only if they can see
+//      the project there, otherwise 404 and the page shows the request's own status.
+//      "Is it complete?" (GET /link/requests/<link_id>/status) is Worker to Worker again (no titles, no people): the cron
+//      and page views use it to mark the request "ready to deliver" for the assignee to confirm.
+//
+// Anything going wrong (no binding, a timeout, an error) never fails the request's own change: creation is queued and
+// retried with back-off (1, 5, 15, 60 minutes, then hourly; failed after 24 tries), progress shows the request's status.
+import { formatAnswer, TYPE_BY_ID, visibleFields } from '../../public/js/shared/catalog.js';
+import { now, parse } from './http';
+import { notify } from './notify';
+import { quietly } from './resilience';
+import { isStaging } from './staging';
+import { forwardCookie, libraryBase } from './library';
+
+const TASKS_ORIGIN = 'https://tasks.overyondrdev.com'; // the host is not used for routing over a binding
+const TIMEOUT_MS = 4000;
+const MAX_TRIES = 24;
+const BACKOFF_MIN = [1, 5, 15, 60];
+const RETRY_EVERY_MS = 60_000;
+let lastSweep = 0;
+
+export type TasksLink = {
+  request_id: number;
+  link_id: string;
+  state: 'pending' | 'created' | 'failed';
+  approved_by: string;
+  attempts: number;
+  next_try_at: string | null;
+  last_error: string | null;
+  project_id: string | null;
+  project_url: string | null;
+  synced_at: string | null;
+  tasks_done_at: string | null;
+  ready_notified_at: string | null;
+};
+
+const binding = (env: Env) => (env as any).TASKS as Fetcher | undefined;
+export const tasksBase = (env: Env) => String((env as any).TASKS_URL || 'https://tasks.overyondrdev.com').replace(/\/+$/, '');
+const appUrl = (env: Env) => String(env.APP_URL || 'https://requests.overyondrdev.com').replace(/\/+$/, '');
+
+/** The next retry time after `attempts` failed tries. Pure. */
+export function nextTry(attempts: number, from = Date.now()) {
+  const m = BACKOFF_MIN[Math.min(attempts - 1, BACKOFF_MIN.length - 1)] ?? 1;
+  return new Date(from + m * 60_000).toISOString();
+}
+
+/** The brief as label/value lines (what Tasks shows read-only), from the type's fields. Pure. */
+export function briefForTasks(typeId: string, brief: Record<string, unknown>) {
+  const type = TYPE_BY_ID[typeId];
+  if (!type) return [];
+  return visibleFields(type, brief)
+    .map((f: any) => ({
+      label: String(f.label || f.id)
+        .replace(/\?$/, '')
+        .slice(0, 200),
+      value: String(formatAnswer(f, brief[f.id]) || '').slice(0, 4000),
+    }))
+    .filter((l: { value: string }) => l.value)
+    .slice(0, 60);
+}
+
+/** What Tasks gets for a request: the project's content and its people. */
+export async function payloadFor(env: Env, r: any, link: TasksLink) {
+  const { results: files } = await env.DB.prepare(
+    `SELECT id, name, kind, library_asset_id, library_url, library_restricted FROM files
+     WHERE request_id = ? AND deleted_at IS NULL AND kind = 'reference' ORDER BY created_at LIMIT 50`,
+  )
+    .bind(r.id)
+    .all<any>();
+  const type = TYPE_BY_ID[r.type_id];
+  const lib = libraryBase(env);
+  return {
+    link_id: link.link_id,
+    request_ref: r.ref,
+    title: String(r.title || r.ref).slice(0, 120),
+    url: `${appUrl(env)}/requests/${r.ref}`,
+    type_id: r.type_id,
+    type_name: type?.name || r.type_id,
+    status_label: r.status,
+    due_date: r.due_date || null,
+    priority: r.priority || null,
+    requester: r.requester_email,
+    approver: link.approved_by,
+    assignees: [r.assignee_email].filter(Boolean),
+    brief: briefForTasks(r.type_id, parse(r.brief, {})),
+    // Links only: a file stays in Marketing Requests (its own permission check), a library asset in the library.
+    files: files.map((f: any) =>
+      f.library_asset_id
+        ? {
+            kind: 'library',
+            name: String(f.name || 'Library asset').slice(0, 200),
+            asset_id: f.library_asset_id,
+            url: f.library_url && String(f.library_url).startsWith(lib) ? f.library_url : `${lib}/a/${f.library_asset_id}`,
+          }
+        : { kind: 'file', name: String(f.name).slice(0, 200), url: `${appUrl(env)}/api/files/${f.id}` },
+    ),
+  };
+}
+
+async function callLink(env: Env, path: string, init: RequestInit = {}) {
+  const b = binding(env);
+  if (!b || typeof b.fetch !== 'function') throw new Error('no TASKS binding');
+  return b.fetch(
+    new Request(TASKS_ORIGIN + path, {
+      ...init,
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'user-agent': 'yondr-marketing-requests',
+        ...(init.headers || {}),
+      },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    }),
+  );
+}
+
+/** At approval: queue the project (one row per request) and try at once. Never throws. */
+export async function queueTasksProject(env: Env, ctx: ExecutionContext | undefined, r: any, approvedBy: string) {
+  const ts = now();
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO tasks_links (request_id, link_id, state, approved_by, next_try_at, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?, ?, ?)`,
+  )
+    .bind(r.id, crypto.randomUUID(), approvedBy, ts, ts, ts)
+    .run();
+  // Awaited (at most the 4 s timeout): the approver's page then shows the project at once. A failure only queues it.
+  await quietly('tasks project', () => pushRequest(env, r.id));
+}
+
+/** Send (or re-send) a request to Tasks. Returns the row afterwards. Idempotent on Tasks' side (link_id). */
+export async function pushRequest(env: Env, requestId: number): Promise<TasksLink | null> {
+  const link = await env.DB.prepare('SELECT * FROM tasks_links WHERE request_id = ?').bind(requestId).first<TasksLink>();
+  if (!link || link.state === 'failed') return link;
+  const r = await env.DB.prepare('SELECT * FROM requests WHERE id = ?').bind(requestId).first<any>();
+  if (!r) return link;
+  const ts = now();
+  try {
+    const res = await callLink(env, '/link/requests', { method: 'POST', body: JSON.stringify(await payloadFor(env, r, link)) });
+    const b = (await res.json().catch(() => null)) as any;
+    if (!res.ok || !b || typeof b.project_id !== 'string')
+      throw new Error(`Tasks answered ${res.status}: ${String(b?.error || '').slice(0, 200)}`);
+    const url = typeof b.url === 'string' && b.url.startsWith(tasksBase(env) + '/') ? b.url : `${tasksBase(env)}/p/${b.project_id}`;
+    await env.DB.prepare(
+      "UPDATE tasks_links SET state = 'created', project_id = ?, project_url = ?, synced_at = ?, last_error = NULL, next_try_at = NULL, updated_at = ? WHERE request_id = ?",
+    )
+      .bind(b.project_id, url, ts, ts, requestId)
+      .run();
+    if (link.state !== 'created')
+      await env.DB.prepare(
+        "INSERT INTO events (request_id, actor_email, action, from_status, to_status, detail, created_at) VALUES (?, 'system', 'tasks_project', ?, ?, ?, ?)",
+      )
+        .bind(requestId, r.status, r.status, JSON.stringify({ project_url: url }), ts)
+        .run()
+        .catch(() => {});
+  } catch (e) {
+    const attempts = link.attempts + 1;
+    const failed = link.state !== 'created' && attempts >= MAX_TRIES;
+    console.error('Yondr Tasks: project not created yet; will retry', requestId, (e as Error)?.message);
+    await env.DB.prepare(
+      'UPDATE tasks_links SET attempts = ?, next_try_at = ?, last_error = ?, state = ?, updated_at = ? WHERE request_id = ?',
+    )
+      .bind(
+        attempts,
+        failed ? null : nextTry(attempts),
+        String((e as Error)?.message || e).slice(0, 300),
+        failed ? 'failed' : link.state,
+        ts,
+        requestId,
+      )
+      .run();
+  }
+  return env.DB.prepare('SELECT * FROM tasks_links WHERE request_id = ?').bind(requestId).first<TasksLink>();
+}
+
+/** New people on a linked request (assigned later): keep the Tasks project in step. Never throws. */
+export async function syncRequest(env: Env, ctx: ExecutionContext | undefined, requestId: number) {
+  const link = await env.DB.prepare("SELECT state FROM tasks_links WHERE request_id = ? AND state IN ('created', 'pending')")
+    .bind(requestId)
+    .first();
+  if (!link) return;
+  await quietly('tasks sync', () => pushRequest(env, requestId));
+}
+
+/** Retry what is due (queued projects) and check completed projects. Cron, and at most once a minute after page views. */
+export async function sweepTasks(env: Env, nowMs = Date.now()) {
+  const ts = new Date(nowMs).toISOString();
+  const { results: due } = await env.DB.prepare(
+    "SELECT request_id FROM tasks_links WHERE state = 'pending' AND (next_try_at IS NULL OR next_try_at <= ?) ORDER BY next_try_at LIMIT 10",
+  )
+    .bind(ts)
+    .all<{ request_id: number }>();
+  for (const d of due) await quietly('tasks retry', () => pushRequest(env, d.request_id));
+  const { results: open } = await env.DB.prepare(
+    `SELECT t.request_id FROM tasks_links t JOIN requests r ON r.id = t.request_id
+     WHERE t.state = 'created' AND r.status IN ('approved', 'in_progress', 'on_hold') ORDER BY t.synced_at LIMIT 25`,
+  ).all<{ request_id: number }>();
+  for (const o of open) await quietly('tasks status', () => checkComplete(env, undefined, o.request_id));
+  return { retried: due.length, checked: open.length };
+}
+export function maybeSweep(env: Env, ctx: ExecutionContext | undefined) {
+  if (Date.now() - lastSweep < RETRY_EVERY_MS || !binding(env)) return;
+  lastSweep = Date.now();
+  const work = quietly('tasks sweep', () => sweepTasks(env));
+  if (ctx?.waitUntil) ctx.waitUntil(work);
+}
+export function resetTasksSweep() {
+  lastSweep = 0;
+}
+
+/**
+ * Is the Tasks project complete? If so (and it wasn't before), mark the request "ready to deliver" and tell the
+ * assignee: they confirm with the usual Send for review / Mark delivered. If it reopened, clear the mark.
+ */
+export async function checkComplete(env: Env, ctx: ExecutionContext | undefined, requestId: number) {
+  const link = await env.DB.prepare("SELECT * FROM tasks_links WHERE request_id = ? AND state = 'created'")
+    .bind(requestId)
+    .first<TasksLink>();
+  if (!link) return null;
+  const res = await callLink(env, `/link/requests/${encodeURIComponent(link.link_id)}/status`);
+  if (!res.ok) return null;
+  const s = (await res.json().catch(() => null)) as any;
+  if (!s || typeof s.complete !== 'boolean') return null;
+  const ts = now();
+  await env.DB.prepare('UPDATE tasks_links SET synced_at = ? WHERE request_id = ?').bind(ts, requestId).run();
+  if (s.complete && !link.tasks_done_at) {
+    const r = await env.DB.prepare('SELECT id, ref, title, status, assignee_email FROM requests WHERE id = ?').bind(requestId).first<any>();
+    const claim = await env.DB.prepare(
+      'UPDATE tasks_links SET tasks_done_at = ?, ready_notified_at = ? WHERE request_id = ? AND tasks_done_at IS NULL',
+    )
+      .bind(ts, ts, requestId)
+      .run();
+    if (claim.meta.changes && r && ['approved', 'in_progress', 'on_hold'].includes(r.status)) {
+      await env.DB.prepare(
+        "INSERT INTO events (request_id, actor_email, action, from_status, to_status, detail, created_at) VALUES (?, 'system', 'tasks_complete', ?, ?, ?, ?)",
+      )
+        .bind(r.id, r.status, r.status, JSON.stringify({ project_url: link.project_url }), ts)
+        .run()
+        .catch(() => {});
+      await notify(env, ctx, [r.assignee_email], {
+        kind: 'tasks_complete',
+        actor: 'system',
+        request: { id: r.id, ref: r.ref, title: r.title },
+        actionNeeded: true,
+        subject: `Ready to deliver: ${r.title} (${r.ref})`,
+        text: 'Every task in Yondr Tasks is done. Send the work for review, or mark it delivered.',
+        cta: 'Deliver the work',
+      });
+    }
+  } else if (!s.complete && link.tasks_done_at) {
+    await env.DB.prepare('UPDATE tasks_links SET tasks_done_at = NULL WHERE request_id = ?').bind(requestId).run();
+  }
+  return s;
+}
+
+/**
+ * GET /api/requests/:ref/tasks: the Tasks panel on the request page, for someone who can see the request (the caller
+ * checked). Progress comes from Tasks AS THIS VIEWER; without access there, only the request's own state.
+ */
+export async function tasksPanel(env: Env, ctx: ExecutionContext | undefined, request: Request, r: any) {
+  maybeSweep(env, ctx);
+  let link = await env.DB.prepare('SELECT * FROM tasks_links WHERE request_id = ?').bind(r.id).first<TasksLink>();
+  if (!link) return { linked: false };
+  // Due for a retry: try now (one call), so the page doesn't wait for the cron.
+  if (link.state === 'pending' && (!link.next_try_at || link.next_try_at <= now()))
+    link = (await quietly('tasks retry', () => pushRequest(env, r.id), link)) || link;
+  if (link.state !== 'created') return { linked: true, state: link.state, attempts: link.attempts };
+  let progress: any = null;
+  const cookie = forwardCookie(request.headers.get('cookie'), isStaging(env));
+  if (cookie) {
+    try {
+      const res = await callLink(env, `/api/integrations/requests/${encodeURIComponent(link.link_id)}/progress`, { headers: { cookie } });
+      if (res.ok) progress = await res.json().catch(() => null);
+    } catch (e) {
+      console.error('Yondr Tasks progress unavailable', (e as Error)?.message);
+    }
+  }
+  if (progress && typeof progress.complete === 'boolean' && progress.complete !== !!link.tasks_done_at)
+    await quietly('tasks complete', () => checkComplete(env, ctx, r.id));
+  const fresh = await env.DB.prepare('SELECT tasks_done_at FROM tasks_links WHERE request_id = ?')
+    .bind(r.id)
+    .first<{ tasks_done_at: string | null }>();
+  return {
+    linked: true,
+    state: 'created',
+    // Only when the viewer can see the project in Tasks: otherwise null (the page shows the request's own status).
+    progress: progress && typeof progress.percent === 'number' ? cleanProgress(env, progress, link) : null,
+    ready_to_deliver: !!fresh?.tasks_done_at && ['approved', 'in_progress', 'on_hold'].includes(r.status),
+  };
+}
+
+/** Only the fields the page shows, with the link forced onto Tasks' own host. Pure. */
+export function cleanProgress(env: Env, p: any, link: Pick<TasksLink, 'project_url' | 'project_id'>) {
+  const base = tasksBase(env);
+  const url = typeof p.url === 'string' && p.url.startsWith(base + '/') ? p.url : link.project_url || `${base}/p/${link.project_id}`;
+  const due =
+    p.next_due && typeof p.next_due.date === 'string'
+      ? { date: p.next_due.date.slice(0, 10), title: String(p.next_due.title || '').slice(0, 200) }
+      : null;
+  return {
+    url,
+    name: String(p.name || '').slice(0, 120),
+    status: String(p.status || '').slice(0, 40),
+    percent: Math.max(0, Math.min(100, Math.round(p.percent))),
+    done: Number(p.done) || 0,
+    total: Number(p.total) || 0,
+    next_due: due,
+    complete: !!p.complete,
+  };
+}

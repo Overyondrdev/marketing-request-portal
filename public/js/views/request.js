@@ -31,6 +31,7 @@ import {
 } from '../lib/ui.js';
 import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
 import { trackerHtml, briefDoc, purposeText } from '../lib/brief-ui.js';
+import { tasksCard } from '../lib/tasks-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
@@ -78,6 +79,20 @@ export default async function view(main, ctx) {
   async function load() {
     d = await api.get(`/api/requests/${ref}`);
     loadedAt = Date.now();
+    loadTasks();
+  }
+  // Yondr Tasks: the project's progress, as this viewer sees it there (after the page, so it never slows it down).
+  let tasks = null;
+  function loadTasks() {
+    if (!d || ['draft', 'pending_approval', 'needs_info', 'rejected'].includes(d.request.status)) return;
+    api
+      .get(`/api/requests/${ref}/tasks`)
+      .then((t) => {
+        const changed = JSON.stringify(t) !== JSON.stringify(tasks);
+        tasks = t;
+        if (changed && main.isConnected && main.querySelector('.rq-side')) render();
+      })
+      .catch(() => {});
   }
 
   try {
@@ -114,7 +129,9 @@ export default async function view(main, ctx) {
             ${actionBar(r)} ${briefCard(r, type)} ${deliverablesCard(r, type)} ${referencesCard(r)} ${conversationCard(r)}
             ${activityCard(r)}
           </div>
-          <aside class="rq-side" aria-label="Request details">${detailsCard(r)} ${watchersCard(r)} ${toolsCard(r)}</aside>
+          <aside class="rq-side" aria-label="Request details">
+            ${detailsCard(r)} ${tasksCard(tasks, r, me())} ${watchersCard(r)} ${toolsCard(r)}
+          </aside>
         </div>
       </div>`,
     );
@@ -310,6 +327,7 @@ ${replies[q.id] || ''}</textarea>
     main.querySelectorAll('[data-act]').forEach((b) => (b.disabled = true));
     try {
       d = await api.post(`/api/requests/${ref}/actions/${action}`, body);
+      loadTasks();
       render();
       if (okText) toast(okText);
       ctx.refreshCounts();

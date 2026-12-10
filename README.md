@@ -228,6 +228,35 @@ referencing it." When someone adds a reference file (on the brief or the request
 - **The library can't be reached** (no binding, timeout, error): the check falls back to this portal's own requests,
   silently. Uploads never block.
 
+## Yondr Tasks
+
+Once a request is approved (by its approver, or automatically when its type needs no approval), it becomes a **project
+in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`src/lib/tasks.ts`; Tasks' docs/SPEC.md
+"Integrations").
+
+- **What Tasks gets**: the title, a link back, the type (Tasks picks the workspace and the template per type in its
+  Settings → Integrations, owners and admins), the brief as label/value lines (shown read-only there), the reference
+  files as **links** (a file stays here behind its own permission check; an Asset Library reference stays a library
+  link), the due date, the requester (follows it as a viewer), the approver (recorded) and the assignee. A later
+  assignment (Assign, Start work, the type's default owner) is sent again and joins the same project.
+- **How**: over the `TASKS` service binding (production `yondr-tasks`, staging `yondr-tasks-staging`) to Tasks' named
+  entrypoint `RequestsLink`, which only a service binding can reach (never the internet). Creation is Worker to Worker,
+  not the approver's session: the approver is usually the requester's manager, who has no place in the marketing
+  workspace in Tasks, and a retry runs later from the cron or a page view, when nobody's session is at hand. No token or
+  secret. **Never twice**: each request gets one random `link_id` (`tasks_links`, migration 0009) that Tasks stores
+  with the project, so every retry and re-send answers with the same project.
+- **If Tasks can't be reached** the approval still succeeds: the project is queued and retried after 1, 5, 15 and 60
+  minutes, then hourly (the cron, and any view of the request), and marked failed after 24 tries (the page then tells
+  a lead to set it up by hand). The request page says "Setting up the project in Yondr Tasks" meanwhile.
+- **Progress on the request page** (the _Yondr Tasks_ card; `GET /api/requests/:ref/tasks`): status, % done, the next
+  due date and **Open in Tasks**, read from Tasks **as the viewer** (only their `yondr_session` is forwarded). People
+  who can't see the project in Tasks see the request's own status instead.
+- **Ready to deliver**: when every task in the project is done, the request is marked _ready to deliver_ and its
+  assignee is told (in-app and email, action needed). It does not move by itself: delivery here needs the work (files
+  or a link) and the requester's acceptance, which a finished task list doesn't carry, so the assignee confirms with
+  **Send for review** or **Mark delivered** as usual. If the project reopens, the mark is cleared.
+- Production: Tasks (`yondr-tasks`) must be deployed before this binding reaches production, or the deploy fails.
+
 ## How it's built
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.

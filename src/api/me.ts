@@ -101,6 +101,8 @@ export async function catalogSettings(env: Env) {
     .bind(new Date(Date.now() - 365 * 864e5).toISOString())
     .all<any>();
   return json({
+    // The request types (id, name, category), e.g. for Yondr Tasks' Settings → Integrations (template per type).
+    types: TYPES.map((t: any) => ({ id: t.id, name: t.name, category: t.category_id || t.category || null })),
     usual: usualDays(results),
     settings: Object.fromEntries(
       TYPES.map((t) => {
