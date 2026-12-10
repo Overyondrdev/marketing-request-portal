@@ -92,6 +92,7 @@ for (const width of [1280, 375]) {
     await expect(dlg).toContainText('already attached to this request');
     await dlg.getByRole('button', { name: 'Don’t upload' }).click();
     await expect(page.locator('[data-files] li')).toHaveCount(1);
+    await page.locator('[data-file-purpose]').selectOption('reference'); // each file says why it's here
     await cont(page).click();
     await expect(page.locator('#step-h')).toHaveText('When, and who approves it');
 
