@@ -159,12 +159,23 @@ test('a non-owner never sees the bar, and can’t switch roles or open the walkt
   await context.close();
 });
 
+// A page may still be loading (or the role switch still redirecting) when the test moves on; a navigation that
+// interrupts it is reported as ERR_ABORTED (flaky at 375 px before Dec 10, too). Let it settle; go again once if aborted.
+async function go(page, path) {
+  await page.waitForLoadState('networkidle').catch(() => {});
+  await page.goto(path).catch(async (e) => {
+    if (!/ERR_ABORTED/.test(String(e && e.message))) throw e;
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.goto(path);
+  });
+}
+
 for (const width of [375, 1280]) {
   test(`layout is clean with the bar at ${width}px`, async ({ browser }) => {
     const page = await ownerPage(browser, { width, height: width < 700 ? 812 : 900 });
     const problems = [];
     for (const role of [null, 'Requester', 'Approver', 'Worker']) {
-      await page.goto('/');
+      await go(page, '/');
       if (role) {
         await bar(page).getByRole('button', { name: role, exact: true }).click();
         await page.waitForLoadState('load');
@@ -178,7 +189,7 @@ for (const width of [375, 1280]) {
         problems.push(e.message.split('\n\n')[0]);
       }
     }
-    await page.goto('/__staging/flows');
+    await go(page, '/__staging/flows');
     try {
       await expectCleanLayout(page, `walkthrough at ${width}px`, OPTS);
     } catch (e) {

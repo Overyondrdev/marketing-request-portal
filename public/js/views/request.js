@@ -1160,6 +1160,10 @@ ${composer.text}</textarea>
         return `rated the work ${t.rating}/5`;
       case 'follow_up':
         return 'asked for an update';
+      case 'tasks_project':
+        return 'set it up as a project in Yondr Tasks';
+      case 'tasks_complete':
+        return 'saw every task done in Yondr Tasks: ready to deliver';
       case 'file_added':
         return `added ${t.kind === 'deliverable' ? `a deliverable to round ${t.version}` : 'a reference file'}: ${t.name}`;
       case 'file_removed':
