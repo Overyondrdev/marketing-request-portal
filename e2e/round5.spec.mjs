@@ -66,11 +66,11 @@ for (const width of [1280, 375]) {
     // Message: regions pre-selected from Sam's region ("West"), easy to change; content asked once, here.
     await expect(page.locator('[data-field="region"] input[value="United States"]')).toBeChecked();
     await expect(page.locator('[data-field="region"] .pre-note')).toContainText('Pre-selected for your region, West');
+    await page.locator('[data-field="region"] [data-clear-multi]').click();
+    await expect(page.locator('[data-field="region"] input:checked')).toHaveCount(0);
     await page.locator('[data-field="region"] label.chip', { hasText: 'Somewhere else' }).click();
     await expect(page.locator('#f-region_other')).toBeVisible();
     await page.locator('#f-region_other').fill('Canada');
-    await page.locator('[data-field="region"] [data-clear-multi]').click();
-    await expect(page.locator('[data-field="region"] input:checked')).toHaveCount(0);
     await expect(page.locator('[data-field="must_include"]')).toContainText('Text, data or content to include');
     await page.locator('#f-must_include').fill('The three steps of the pouch routine. The front office number.');
     await cont(page).click();

@@ -908,7 +908,7 @@ ${v ?? ''}</textarea>
             class="step-btn ${i === s.step ? 'current' : ''} ${done && i !== s.step ? 'done' : ''} ${bad ? 'bad' : ''}"
             data-goto="${i}"
             ${i === s.step ? html`aria-current="step"` : ''}
-            aria-label="Step ${i + 1}: ${st.label}${i === s.step ? ' (this step)' : done ? ' (done)' : bad ? ' (needs a look)' : ''}"
+            aria-label="Step ${i + 1}: ${st.label}${i === s.step ? ' (this step)' : done ? ' (completed)' : bad ? ' (needs a look)' : ''}"
           >
             <span class="step-n">${done && i !== s.step && !bad ? icon('check', 14) : i + 1}</span><span class="step-l">${st.label}</span>
           </button>

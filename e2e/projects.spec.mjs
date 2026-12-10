@@ -83,7 +83,9 @@ test('a project is created inline during a brief, and the brief still takes unde
   // The brief takes the full width: "Your work" is a drawer here (the button), not a column.
   await expect(rail(page)).toBeHidden();
   const card = page.locator('[data-profile-card]');
-  if (await card.count()) await click(card.getByRole('button', { name: 'These are right' }));
+  // The first time only: confirm the details (afterwards the box is one collapsed line).
+  const confirm = card.getByRole('button', { name: 'These are right' });
+  if (await confirm.count()) await click(confirm);
   // "Part of a project?" → New project… → name and date inline → Create project.
   await page.locator('#f-project').selectOption('__new');
   typing.clicks++;
