@@ -5,7 +5,7 @@
 import { api } from '../lib/api.js';
 import { store, loadPeople } from '../lib/store.js';
 import { html, icon, setTitle, toast, spinner } from '../lib/ui.js';
-import { profileFieldsHtml, readProfileFields, saveProfileFields, wireProfileFields } from '../lib/profile-ui.js';
+import { profileFieldsHtml, readProfileFields, saveProfileFields, wireProfileFields, wireManagerSuggest } from '../lib/profile-ui.js';
 
 export default async function profile(main) {
   setTitle('Your profile');
@@ -13,7 +13,8 @@ export default async function profile(main) {
   const [d, people] = await Promise.all([api.get('/api/me'), loadPeople().catch(() => [])]);
   store.profile = d.profile;
   const names = Object.fromEntries(people.map((p) => [p.email, p.name]));
-  const draw = () => {
+  let mgrOpen = false;
+  const draw = (focus) => {
     const p = store.profile;
     const fromDir = ['name', 'title', 'vertical', 'department', 'region', 'manager_email'].some((k) => p[k].source === 'directory');
     main.innerHTML = String(
@@ -37,7 +38,7 @@ export default async function profile(main) {
               : ''
           }
           ${p.missing.length ? html`<p class="small pf-missing" role="status">${icon('info', 14)}Please fill in the empty details below.</p>` : ''}
-          ${profileFieldsHtml(p, { prefix: 'pr', names })}
+          ${profileFieldsHtml(p, { prefix: 'pr', names, mgrOpen })}
           <div class="btn-row">
             <button class="btn primary" type="submit">${icon('check')}Save profile</button>
             ${p.confirmed_at ? '' : html`<span class="small muted">Saving also confirms your details for your requests.</span>`}
@@ -47,6 +48,16 @@ export default async function profile(main) {
     );
     const form = main.querySelector('[data-form]');
     wireProfileFields(form);
+    wireManagerSuggest(form, (open, f) => {
+      mgrOpen = open;
+      draw(f);
+    });
+    if (focus) form.querySelector(focus)?.focus();
+    // A picked person in the suggestion field remembers their name for the pending line.
+    form.addEventListener('people:select', (e) => {
+      const { email, name } = e.detail || {};
+      if (email && name) names[email] = name;
+    });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const v = readProfileFields(form);

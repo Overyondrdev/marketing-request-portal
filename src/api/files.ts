@@ -3,7 +3,7 @@
 // could run (HTML, SVG, scripts) is always downloaded, never shown inline.
 
 import { STATUSES } from '../../public/js/shared/workflow.js';
-import { body, fail, now, str } from '../lib/http';
+import { body, fail, json, now, str } from '../lib/http';
 import { FILE_PURPOSES } from '../../public/js/shared/catalog.js';
 import { loadVisible, logEvent } from '../lib/requests';
 import { isLead, isMarketing, type Me } from '../lib/users';
@@ -41,18 +41,26 @@ export async function upload(env: Env, me: Me, ref: string, request: Request, ur
   const id = crypto.randomUUID();
   const key = `requests/${r.id}/${kind}/${id}`;
   const type = (request.headers.get('content-type') || 'application/octet-stream').slice(0, 120);
-  await env.FILES.put(key, request.body, {
-    httpMetadata: { contentType: type },
-    customMetadata: { name, uploadedBy: me.email, request: r.ref },
-  });
+  // The browser sends the file's SHA-256 (for the duplicate check); R2 verifies it, so a wrong one fails the upload.
+  const sha = /^[0-9a-f]{64}$/.test(url.searchParams.get('sha256') || '') ? url.searchParams.get('sha256') : null;
+  try {
+    await env.FILES.put(key, request.body, {
+      ...(sha ? { sha256: sha } : {}),
+      httpMetadata: { contentType: type },
+      customMetadata: { name, uploadedBy: me.email, request: r.ref },
+    });
+  } catch (e) {
+    if (sha) fail(400, 'The file didn’t arrive complete. Try uploading it again.');
+    throw e;
+  }
   const version = kind === 'deliverable' ? r.revision_count + 1 : 1;
   // Why it was added (reference, use in the design, a requirement, other) and a short note: the designer needs both.
   const purpose = FILE_PURPOSES.some((x) => x.value === url.searchParams.get('purpose')) ? url.searchParams.get('purpose') : null;
   const note = str(url.searchParams.get('note') || '', 300) || null;
   await env.DB.prepare(
-    'INSERT INTO files (id, request_id, kind, name, content_type, size, r2_key, version, uploaded_by, created_at, purpose, purpose_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO files (id, request_id, kind, name, content_type, size, r2_key, version, uploaded_by, created_at, purpose, purpose_note, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   )
-    .bind(id, r.id, kind, name, type, size, key, version, me.email, now(), purpose, note)
+    .bind(id, r.id, kind, name, type, size, key, version, me.email, now(), purpose, note, sha)
     .run();
   if (r.status !== 'draft') await logEvent(env, r, me.email, 'file_added', r.status, r.status, { name, kind, version });
   return readBack(env, me, r.ref, 201);
@@ -113,4 +121,42 @@ export async function fileDetails(env: Env, me: Me, id: string, request: Request
       .bind(...args, id)
       .run();
   return readBack(env, me, r.ref);
+}
+
+/**
+ * POST /api/files/check { sha256 }: has this exact file been uploaded before, somewhere this person can see? Answers
+ * with a minimal preview (file name, the request's ref and title, whether it can be shown as an image) only for
+ * requests they may open; files on requests they can't see are never mentioned. The browser asks before uploading
+ * and lets the person decide (no upload is refused).
+ */
+export async function checkDuplicate(env: Env, me: Me, request: Request) {
+  const b = await body(request);
+  const sha = String(b.sha256 || '');
+  if (!/^[0-9a-f]{64}$/.test(sha)) fail(400, 'Send the file’s SHA-256.');
+  const { results } = await env.DB.prepare(
+    `SELECT f.id, f.name, f.content_type, f.size, f.created_at, f.uploaded_by, f.request_id, r.ref, r.title
+       FROM files f JOIN requests r ON r.id = f.request_id
+      WHERE f.sha256 = ? AND f.deleted_at IS NULL ORDER BY f.created_at DESC LIMIT 20`,
+  )
+    .bind(sha)
+    .all<any>();
+  const matches = [];
+  for (const f of results) {
+    try {
+      await loadVisible(env, me, String(f.request_id));
+    } catch {
+      continue;
+    }
+    matches.push({
+      id: f.id,
+      name: f.name,
+      ref: f.ref,
+      title: f.title || 'Untitled request',
+      created_at: f.created_at,
+      mine: f.uploaded_by === me.email,
+      image: /^image\/(png|jpeg|gif|webp|avif)$/.test(f.content_type || ''),
+    });
+    if (matches.length >= 3) break;
+  }
+  return json({ matches });
 }

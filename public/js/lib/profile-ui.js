@@ -4,18 +4,28 @@
 
 import { api } from './api.js';
 import { store } from './store.js';
-import { html, icon, nameOf } from './ui.js';
+import { html, icon, nameOf, fmtDate, toast } from './ui.js';
 import { VERTICALS, DEPARTMENTS, REGION_DEPARTMENTS } from '../shared/catalog.js';
 
 const FROM_DIR = html`<span class="src-tag">${icon('lock', 12)}From the company directory</span>`;
+const TAGS = {
+  directory: FROM_DIR,
+  approved: html`<span class="src-tag">${icon('checkCircle', 12)}Approved by marketing</span>`,
+  you: html`<span class="src-tag">${icon('user', 12)}Added by you</span>`,
+};
 
-/** One row: read-only when the directory has it, an input otherwise. */
-function row(p, key, label, control, shown, names) {
+/**
+ * One row: read-only when the directory has it, an input otherwise. The manager is read-only once known (whoever set
+ * it): they approve your requests, so a change is a suggestion an admin approves (managerSuggestHtml).
+ */
+function row(p, key, label, control, shown, names, mgrOpen = false, readOnly = false) {
   const f = p[key];
-  if (f?.source === 'directory')
+  if (readOnly && !f?.value && key !== 'manager_email') return '';
+  if (f?.source === 'directory' || (key === 'manager_email' && f?.value) || (readOnly && f?.value))
     return html`<div class="pf-row" data-pf="${key}">
       <span class="pf-k small muted">${label}</span>
-      <span class="pf-v"><strong>${shown ? shown(f.value, names) : f.value}</strong>${FROM_DIR}</span>
+      <span class="pf-v"><strong>${shown ? shown(f.value, names) : f.value}</strong>${TAGS[f.source] || ''}</span>
+      ${key === 'manager_email' ? managerSuggestHtml(p, names, { open: mgrOpen }) : ''}
     </div>`;
   return html`<div class="field pf-row" data-pf="${key}">${control}</div>`;
 }
@@ -24,22 +34,24 @@ function row(p, key, label, control, shown, names) {
  * The profile fields. `prefix` keeps ids unique; `names` maps emails to names for the manager.
  * @param {any} p  store.profile
  */
-export function profileFieldsHtml(p, { prefix = 'pf', names = {} } = {}) {
+export function profileFieldsHtml(p, { prefix = 'pf', names = {}, mgrOpen = false, readOnly = false } = {}) {
+  const ro = readOnly;
   const id = (k) => `${prefix}-${k}`;
+  const rowR = (p2, key, label, control, shown, nm) => row(p2, key, label, control, shown, nm || names, mgrOpen, ro);
   const dept = p.department.value;
   const regionShown = REGION_DEPARTMENTS.includes(dept);
   return html`<div class="pf-grid">
     <div class="pf-row" data-pf="email">
       <span class="pf-k small muted">Email</span><span class="pf-v"><strong>${p.email}</strong></span>
     </div>
-    ${row(
+    ${rowR(
       p,
       'name',
       'Name',
       html`<label class="label" for="${id('name')}">Name</label
         ><input class="input" id="${id('name')}" name="name" value="${p.name.value}" maxlength="80" autocomplete="name" />`,
     )}
-    ${row(
+    ${rowR(
       p,
       'title',
       'Role or job title',
@@ -54,7 +66,7 @@ export function profileFieldsHtml(p, { prefix = 'pf', names = {} } = {}) {
           placeholder="e.g. Account Executive"
         />`,
     )}
-    ${row(
+    ${rowR(
       p,
       'vertical',
       'Vertical',
@@ -67,7 +79,7 @@ export function profileFieldsHtml(p, { prefix = 'pf', names = {} } = {}) {
           >${p.department.source === 'directory' ? 'Leave it if you don’t work in one of these verticals.' : 'If you don’t work in a vertical, choose your department.'}</span
         >`,
     )}
-    ${row(
+    ${rowR(
       p,
       'department',
       'Department',
@@ -78,7 +90,7 @@ export function profileFieldsHtml(p, { prefix = 'pf', names = {} } = {}) {
         </select>`,
     )}
     <div data-pf-region-wrap ${regionShown || p.region.source === 'directory' ? '' : 'hidden'}>
-      ${row(
+      ${rowR(
         p,
         'region',
         'Region',
@@ -94,7 +106,7 @@ export function profileFieldsHtml(p, { prefix = 'pf', names = {} } = {}) {
           /><span class="hint" id="${id('region')}-h">Asked only in Sales and Account Relations.</span>`,
       )}
     </div>
-    ${row(
+    ${rowR(
       p,
       'manager_email',
       'Direct manager',
@@ -144,4 +156,94 @@ export async function saveProfileFields(values, { confirm = false } = {}) {
   Object.assign(store.me, d.me);
   store.profile = d.profile;
   return d.profile;
+}
+
+// ------------------------------------------------------------------ suggesting a different manager
+// Your manager approves your requests, so you can't just change them: you suggest someone, and a marketing admin
+// approves or declines it (src/api/managers.ts). Until then your requests go to the manager you have.
+
+/** The pending suggestion, or a "Suggest a different manager" button that opens a small inline form. */
+export function managerSuggestHtml(p, names = {}, { open = false } = {}) {
+  const s = p.manager_suggestion;
+  if (s)
+    return html`<div class="mgr-suggest pending" data-mgr-suggest role="status">
+      ${icon('clock', 14)}<span
+        >You suggested <strong>${nameOf(s.suggested_manager, names)}</strong> on ${fmtDate(s.created_at)}. A marketing admin will approve
+        it; until then your requests go to ${nameOf(p.manager_email.value, names)}.</span
+      >
+      <button type="button" class="link-btn small" data-mgr-withdraw>Withdraw</button>
+    </div>`;
+  if (!open)
+    return html`<div class="mgr-suggest" data-mgr-suggest>
+      <button type="button" class="link-btn small" data-mgr-open aria-expanded="false">Not your manager? Suggest a change</button>
+    </div>`;
+  return html`<div class="mgr-suggest open" data-mgr-suggest role="group" aria-labelledby="mgr-h">
+    <p class="small" id="mgr-h">
+      <strong>Suggest a different manager.</strong> A marketing admin approves the change, because your manager approves your requests.
+    </p>
+    <div class="mgr-fields">
+      <div class="sub">
+        <label class="small" for="mgr-new">Your manager</label>
+        <input class="input sm" id="mgr-new" type="email" data-people autocomplete="off" placeholder="Type their name" />
+      </div>
+      <div class="sub grow">
+        <label class="small" for="mgr-note">Note <span class="opt">Optional</span></label>
+        <input class="input sm" id="mgr-note" maxlength="300" placeholder="e.g. I moved to the Commercial team in November" />
+      </div>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn sm primary" data-mgr-send>${icon('check', 16)}Send suggestion</button>
+      <button type="button" class="btn sm ghost" data-mgr-cancel>Cancel</button>
+    </div>
+  </div>`;
+}
+
+/**
+ * Wire the suggestion controls inside `root`. `redraw(open)` re-renders the caller (open = show the form).
+ * @param {HTMLElement} root
+ * @param {(open: boolean, focus?: string) => void} redraw
+ */
+export function wireManagerSuggest(root, redraw) {
+  const send = async (btn) => {
+    const input = root.querySelector('#mgr-new');
+    const email = (input?.value || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      toast('Type your manager’s name and pick them from the list.', { error: true });
+      return input?.focus();
+    }
+    btn.disabled = true;
+    try {
+      const d = await api.post('/api/me/manager-suggestion', { manager_email: email, note: root.querySelector('#mgr-note')?.value || '' });
+      store.profile = d.profile;
+      redraw(false, '[data-mgr-withdraw]');
+      toast('Thanks. A marketing admin will look at it.');
+    } catch (e) {
+      btn.disabled = false;
+      toast(e.message, { error: true });
+    }
+  };
+  root.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b || !root.contains(b)) return;
+    if ('mgrOpen' in b.dataset) return redraw(true, '#mgr-new');
+    if ('mgrCancel' in b.dataset) return redraw(false, '[data-mgr-open]');
+    if ('mgrSend' in b.dataset) return send(b);
+    if ('mgrWithdraw' in b.dataset) {
+      try {
+        const d = await api.del('/api/me/manager-suggestion');
+        store.profile = d.profile;
+        redraw(false, '[data-mgr-open]');
+        toast('Suggestion withdrawn.');
+      } catch (err) {
+        toast(err.message, { error: true });
+      }
+    }
+  });
+  // Enter in the suggestion's fields must not submit the surrounding form.
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.closest?.('.mgr-suggest.open') && !e.target.matches('input[data-people]')) {
+      e.preventDefault();
+      send(root.querySelector('[data-mgr-send]'));
+    }
+  });
 }

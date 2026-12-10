@@ -57,6 +57,10 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if ('tour_done' in b) set('tour_done_at', b.tour_done ? now() : null);
   if ('manager_email' in b) {
     const m = b.manager_email ? String(b.manager_email).trim().toLowerCase() : null;
+    // The manager approves this person's requests: once one is known, a change is a suggestion an admin approves
+    // (POST /api/me/manager-suggestion, src/api/managers.ts). Adding one while none is known stays instant.
+    const known = (await profileOf(env, me)).manager_email.value;
+    if (known && m !== known) fail(409, 'Suggest a different manager instead: a marketing admin approves the change.');
     if (m && (!isEmail(m) || !allowedDomain(env, m))) fail(400, 'Choose a manager with a Yondr email address.');
     if (m === me.email) fail(400, 'Choose someone other than yourself.');
     if (m) await ensureUser(env, m, me.email);

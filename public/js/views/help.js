@@ -8,7 +8,15 @@ import { STATUSES } from '../shared/workflow.js';
 const FAQ = [
   [
     'Who approves my request?',
-    'Your manager, by default (set them in Settings). You can choose another approver on any request: type their name and pick them from the Yondr directory. Approvers have to be set up in the portal (usually managers); if the person you pick isn’t, ask a marketing lead to mark them as an approver. Some quick requests, like brand files and internal communications, don’t need approval.',
+    'Your direct manager, shown under “Your details” on the first step of a brief and on My account. If they’re wrong, choose “Suggest a change”: a marketing admin approves it, and until then your requests go to the manager you have. Some quick requests, like brand files and internal communications, don’t need approval.',
+  ],
+  [
+    'What if an option doesn’t fit?',
+    'Choose “Something else” and say what it is in the box that appears. Marketing reads it with the rest of your brief.',
+  ],
+  [
+    'Why does the portal ask before I upload some files?',
+    'If the same file is already on a request you can open, we show it and ask whether to upload it again, so the designer doesn’t get two copies. You can always upload it anyway.',
   ],
   [
     'How do I know when my request will be ready?',
@@ -36,7 +44,7 @@ const FAQ = [
   ],
   [
     'How long does a brief take?',
-    'A few minutes. The brief asks only the questions that matter for the kind of work, one short step at a time, and shows about how long is left. Drafts save as you type, so you can stop and pick it up later from Home.',
+    'A few minutes. The brief asks only the questions that matter for the kind of work, one short step at a time (the steps stay at the top as you scroll, so you can jump between them), and shows about how long is left. Tips on each step change with what you’ve filled in. Drafts save as you type, so you can stop and pick it up later from Home.',
   ],
   [
     'Where are ads reviewed?',

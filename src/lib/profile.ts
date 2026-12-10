@@ -32,7 +32,8 @@ export async function directoryPerson(env: Env, email: string): Promise<DirPerso
   }
 }
 
-export type ProfileField = { value: string; source: 'directory' | 'you' | '' };
+export type ProfileField = { value: string; source: 'directory' | 'you' | 'approved' | '' };
+export type ManagerSuggestion = { id: number; suggested_manager: string; note: string | null; created_at: string };
 export type Profile = {
   name: ProfileField;
   email: string;
@@ -45,6 +46,7 @@ export type Profile = {
   missing: string[];
   confirmed_at: string | null;
   needs_confirm: boolean;
+  manager_suggestion: ManagerSuggestion | null; // a pending suggestion of a different manager (an admin decides)
 };
 
 const pick = (dir: string | undefined, mine: string | null | undefined): ProfileField =>
@@ -63,7 +65,9 @@ export async function profileOf(env: Env, me: Me): Promise<Profile> {
     vertical: pick(dirVertical || undefined, me.vertical),
     department: pick(dirDept || d.team || undefined, me.department),
     region: pick(d.region, me.region),
-    manager_email: pick(d.manager, me.manager_email),
+    // A manager change a portal admin approved (manager_suggestions) wins over the directory.
+    manager_email:
+      me.manager_approved_at && me.manager_email ? { value: me.manager_email, source: 'approved' } : pick(d.manager, me.manager_email),
   } as Profile;
   p.needs_region = REGION_DEPARTMENTS.includes(p.department.value);
   p.missing = [
@@ -74,7 +78,25 @@ export async function profileOf(env: Env, me: Me): Promise<Profile> {
   ].filter(Boolean) as string[];
   p.confirmed_at = me.profile_confirmed_at;
   p.needs_confirm = !me.profile_confirmed_at;
+  p.manager_suggestion = await pendingSuggestion(env, me.email);
   return p;
+}
+
+/** The person's pending manager suggestion, if any. Never throws (the profile still loads without it). */
+export async function pendingSuggestion(env: Env, email: string): Promise<ManagerSuggestion | null> {
+  try {
+    return (
+      (await env.DB.prepare(
+        `SELECT id, suggested_manager, note, created_at FROM manager_suggestions WHERE email = ? AND status = 'pending'
+         ORDER BY id DESC LIMIT 1`,
+      )
+        .bind(email)
+        .first<ManagerSuggestion>()) || null
+    );
+  } catch (e) {
+    console.warn('manager suggestion read failed', String((e as Error)?.message || e));
+    return null;
+  }
 }
 
 /** What a request keeps about who asked, as it was when they submitted it. */

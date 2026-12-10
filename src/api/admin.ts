@@ -72,6 +72,8 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
     if (m && (!isEmail(m) || !allowedDomain(env, m) || m === email)) fail(400, 'Choose a different Yondr colleague as manager.');
     if (m) await ensureUser(env, m, me.email);
     set('manager_email', m);
+    // A manager a lead or admin sets here is a decision, like an approved suggestion: it wins over the directory.
+    if (m !== before.manager_email) set('manager_approved_at', m ? now() : null);
   }
   if ('active' in b && (b.active ? 1 : 0) !== before.active) {
     if (email === me.email) fail(400, 'You can’t deactivate yourself.');

@@ -13,27 +13,45 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   real delivered requests (median, at least 3); there is no fixed turnaround per type.
 - **A brief that takes a few minutes and gives a designer what they need.** 25 request types in 8 categories, each with
   its own questions; answers reveal follow-up questions only when they apply. The brief is six focused steps (Goal,
-  Details, Message, Timing, References, Summary; `FLOW_STEPS`), with a progress bar and "About n min left" estimated
+  Details, Message, Examples, Timing, Summary; `FLOW_STEPS`; Examples come before Timing), with a **sticky step bar**
+  (it stays under the app bar while you scroll; numbered dots on phones; arrow keys, Home and End move between steps,
+  Enter opens one), a progress bar and "About n min left" estimated
   from the questions still shown (`estimateSeconds()`). Good and vague example answers sit under key questions
   (`examples`). Step 1 asks, in order: the request's name, one **In your own words** box (what it is, what you need,
   why, and who it's for; field id `objective`, so older briefs keep their answer) and the audiences, with the
   requester's vertical's audiences first and the rest behind _Show all audiences_ (`AUDIENCES_BY_VERTICAL`,
   `audiencesFor()`; an unknown vertical shows them all). Optional questions like _Is there an existing deck we can
-  adapt?_ (yes → a link, e.g. from the Asset Library, or upload it; no → the designer decides) and _Is there a specific
+  adapt?_ (yes → a link, or upload it; no → the designer decides) and _Is there a specific
   number of slides/pages/posts?_ (yes → a number) come from `adaptFields()`/`countFields()` with each type's own words.
   Questions the owner removed (presenter, speaker notes, presentation date, "Team", "Who approves this") are `retired`:
-  never asked again, but an old brief's answer still shows. Quick dates for _When do you need this by?_ (in 1 week /
+  never asked again, but an old brief's answer still shows. **Nothing is asked twice:** what the work must contain is one
+  question on Message (_Text, data or content to include, and anything to avoid_, id `must_include`), and examples are
+  asked once, on Examples (`reference_links`). Graphic design's old _Text, data or content to include_ and _Examples
+  you like_ are retired with `movedTo`; `migrateBrief()` moves their answers when an older draft opens (requests already
+  submitted still show them). **Something else:** every question with an _Other_/_Something else_ option gets a
+  required text question right after it (`<id>_other`, e.g. `graphic_kind_other`, `where_used_other`, `region_other`;
+  `withOther()` in the catalog, worded by `otherLabel`), shown only when that option is picked. **Regions:** _Which
+  regions will it be used in?_ is pre-selected once from the requester's region (profile or directory) through the
+  editable `REGION_DEFAULTS` table (`regionsFor()`); an unknown region selects nothing, and _Clear all_ or unticking
+  changes it. **No source files:** Yondr delivers final formats only; graphic design's _Editable source_ file type is in
+  `retiredOptions` (still valid in old briefs, dropped from drafts). Quick dates for _When do you need this by?_ (in 1 week /
   2 weeks / a month, plus the usual time when there is data) and "why that date". Nobody is asked who approves: the
   requester's direct manager does (their profile), shown as information; only when we don't know the manager yet does
-  the brief ask who it is (and keeps it on their profile). _What would make this brief great_ lists 1–3 nudges that
-  jump to the question. Each uploaded file says why it's there (_Reference or inspiration_, _Use in the design_,
+  the brief ask who it is (and keeps it on their profile). **Tips** sit at the top of each step and change with the
+  kind of work, the requester's vertical, the step and what is filled in so far (`TIPS` and `tipsFor()` in the catalog:
+  plain advice, no statistics or claims; a tip about a question jumps to it). _What would make it stronger_ on the
+  strength line lists 1–3 nudges that jump to the question. Each uploaded file says why it's there (_Reference or inspiration_, _Use in the design_,
   _Brand or partner requirement_, _Other_ with a note; `FILE_PURPOSES`, `PATCH /api/files/:id`), shown on the summary
-  and the request page. Drafts save as you type, files and their purposes included; a draft is deleted only from
+  and the request page. **Duplicate uploads:** before a file uploads, the browser works out its SHA-256 and asks
+  `POST /api/files/check` whether the same file is already on a request the person can open; if so it shows a small
+  preview (file name, thumbnail for images, the request) and asks _Upload anyway_ or _Don't upload_. Requests they can't
+  open are never mentioned. The hash goes with the upload and R2 verifies it (`files.sha256`, migration `0007`). The
+  Asset Library is not offered as a list here (not everyone has access to it). Drafts save as you type, files and their purposes included; a draft is deleted only from
   **My requests → Drafts**, after a dialog that needs _I understand_ ticked (`DELETE /api/requests/:ref?confirm=delete`;
   the API refuses it otherwise), never from inside the brief or Home. On wide screens the brief uses the full width:
   short answers sit two to a row, the _In your own words_ examples beside the box, and _Your work_ is a drawer (the
   **Your work** button) instead of a column. The summary is the brief as a manager and designer read it (goal, audience,
-  deliverables, key message and must-haves, references, deadline and why, approvals), and each section is edited in
+  deliverables, key message and must-haves, examples and files, deadline and why, approvals), and each section is edited in
   place. After submitting: what happens next, who acts, and a link to track it (`/requests/:ref/submitted`).
   Keyboard: Enter continues from a text field, Ctrl/Cmd+Enter from anywhere, Alt+← goes back, Esc closes panels.
 - **Requester profile** (`src/lib/profile.ts`, `/profile`, migration `0006_profiles_members_files.sql`): name, email,
@@ -41,7 +59,15 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   (only in Sales and Account Relations) and direct manager. The company people directory (yondr-auth's read-only KV
   `DIRECTORY`, handbook 05) wins wherever it has a value and is shown read-only, marked _From the company directory_;
   the person fills in the rest on **Your profile** (menu), and confirms their details once, on their first request
-  (_Confirm your details_; `users.profile_confirmed_at`). Nothing is guessed. At submit each request keeps a snapshot
+  (_Confirm your details_; `users.profile_confirmed_at`). After that the box on the brief's first step is one line
+  (_Your details_: name, role, vertical, region, manager) that opens on demand. Nothing is guessed. **Manager changes
+  need an admin:** the manager approves the person's requests, so once one is known (directory, an approved change, or
+  the one they added while none was known) the person can only _suggest_ a different one (`POST /api/me/manager-suggestion`,
+  withdraw with `DELETE`; `PATCH /api/me` answers 409). Portal admins see **Manager changes** at the top of People &
+  routing and get a bell/email; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
+  directory) and moves the person's drafts to the new manager, _Decline_ keeps the old one (with an optional note).
+  `GET/POST /api/admin/manager-suggestions[/:id]`, `src/api/managers.ts`, table `manager_suggestions` (migration
+  `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way. At submit each request keeps a snapshot
   (`requester_name`, `_title`, `_vertical`, `_department`, `_region`, `_manager`), shown as _Requested by_ on the brief.
   Staging uses the fictional `TEST_DIRECTORY` (`src/lib/test-people.js`), never the real directory.
 - **Suggest answers from this** (under the _In your own words_ box). The person gets suggested answers to the other
@@ -57,7 +83,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   date, "No update for n days"), how many wait on you and the next due date; then **In progress** and **Delivered**
   (no project). Status chips use the same words as My requests (`stageTag()`).
   Marketing also sees _Updates asked for_ and their _Overdue_ work. On wide screens Home leaves your requests to the
-  column and shows **Your projects** as cards instead. The brief's strength is one compact line with _See tips_;
+  column and shows **Your projects** as cards instead. The brief's strength is one compact line with _What would make it stronger_;
   timing and what happens next are on the summary and the confirmation.
 - **Projects** (`src/api/projects.ts`, `public/js/views/projects.js`, migration `0005_projects.sql`): several requests
   that belong together, e.g. _Back-to-school 2027_ with a flyer, a parent email and social posts. A project has a name,

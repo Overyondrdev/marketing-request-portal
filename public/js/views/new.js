@@ -2,7 +2,7 @@
 // work. Drafts autosave as you type. Routes: /new (picker, ?q= ?category= ?duplicate=), /new/:type (start a draft, ?title=),
 // /requests/:ref/edit (continue a draft, or edit a request that hasn't started yet).
 
-import { api, upload, MAX_UPLOAD, ApiError } from '../lib/api.js';
+import { api, upload, MAX_UPLOAD, ApiError, sha256Of } from '../lib/api.js';
 import { store, loadPeople, loadSettings, skipsMyApproval, canApprove } from '../lib/store.js';
 import {
   html,
@@ -39,9 +39,19 @@ import {
   askedFields,
   audiencesFor,
   FILE_PURPOSES,
+  migrateBrief,
+  regionsFor,
+  tipsFor,
 } from '../shared/catalog.js';
 import { briefDoc } from '../lib/brief-ui.js';
-import { profileFieldsHtml, readProfileFields, saveProfileFields, wireProfileFields } from '../lib/profile-ui.js';
+import {
+  profileFieldsHtml,
+  readProfileFields,
+  saveProfileFields,
+  wireProfileFields,
+  managerSuggestHtml,
+  wireManagerSuggest,
+} from '../lib/profile-ui.js';
 import { trackerHtml } from '../lib/brief-ui.js';
 
 // The steps of the brief come from the catalog (FLOW_STEPS); questions say which step asks them (stepOf).
@@ -327,7 +337,25 @@ async function wizard(main, ctx, ref) {
     dirty: false,
   };
 
-  const refLinkField = BASE_FIELDS.find((f) => f.id === 'reference_links');
+  // Older drafts and requests: answers to questions that moved (graphic design's content and examples) go to where
+  // they're asked now, and file types no longer offered are dropped (catalog migrateBrief). Saved with the draft.
+  const migrated = migrateBrief(type, s.brief);
+  if (migrated.changed) {
+    s.brief = migrated.brief;
+    if (isDraft) s.dirty = true;
+  }
+  // "Which regions…": pre-selected once from the requester's region when we know it (nothing when we don't). The
+  // `_defaults` marker (dropped at submit, like any non-question key) keeps a cleared choice cleared.
+  const myRegion = store.profile?.region?.value || '';
+  if (isDraft && !(s.brief._defaults || []).includes('region') && s.brief.region === undefined && regionsFor(myRegion).length) {
+    s.brief.region = regionsFor(myRegion);
+    s.brief._defaults = [...(s.brief._defaults || []), 'region'];
+    s.regionDefaulted = true;
+    s.dirty = true;
+  } else s.regionDefaulted = (s.brief._defaults || []).includes('region') && Array.isArray(s.brief.region);
+  // The "Your details" box on the goal step: open the first time (to confirm), a one-line summary after that.
+  s.pcOpen = !!store.profile?.needs_confirm;
+  s.mgrOpen = false;
   const typeIds = new Set(type.fields.map((f) => f.id));
   const allFields = [...BASE_FIELDS, ...type.fields];
   const deps = new Set(allFields.filter((f) => f.showIf).map((f) => f.showIf.field));
@@ -373,10 +401,13 @@ async function wizard(main, ctx, ref) {
               </div>`
             : ''
         }
+      </header>
+      <!-- Sticky while you scroll (flow.css .wiz-sticky): jump between steps without scrolling back up. -->
+      <div class="wiz-sticky" data-sticky>
         <div class="flow-progress" data-progress></div>
         <nav aria-label="Steps"><ol class="steps" data-steps></ol></nav>
-        <div class="wiz-meta" data-side></div>
-      </header>
+      </div>
+      <div class="wiz-meta" data-side></div>
       <div class="wiz">
         <form class="wiz-main card" data-form novalidate>
           <div data-stepbody></div>
@@ -387,7 +418,17 @@ async function wizard(main, ctx, ref) {
   );
 
   const form = main.querySelector('[data-form]');
+  // A hairline under the step bar once it is stuck to the top.
+  const sticky = main.querySelector('[data-sticky]');
+  const onScroll = () =>
+    sticky?.classList.toggle('stuck', sticky.getBoundingClientRect().top <= parseFloat(getComputedStyle(sticky).top) + 1);
+  window.addEventListener('scroll', onScroll, { passive: true });
   wireProfileFields(form);
+  wireManagerSuggest(form, (open, focus) => {
+    s.mgrOpen = open;
+    rerenderKeepFocus();
+    if (focus) form.querySelector(focus)?.focus();
+  });
   const body = main.querySelector('[data-stepbody]');
   const side = main.querySelector('[data-side]');
 
@@ -664,7 +705,19 @@ ${v ?? ''}</textarea>
             );
           }
         }
-        return wrap(html`<div class="chips">${(f.options || []).map(optOf).map(chip)}</div>`, true);
+        // Pre-selected from the person's region: say so, and make changing it obvious.
+        const regionNote =
+          f.regionDefault && s.regionDefaulted
+            ? html`<p class="pre-note small" id="pre-${f.id}">
+                ${icon('info', 14)}<span>Pre-selected for your region, ${myRegion}. Untick any that don’t apply, or add others.</span>
+                <button type="button" class="link-btn small" data-clear-multi="${f.id}">Clear all</button>
+              </p>`
+            : '';
+        return wrap(
+          html`${regionNote}
+            <div class="chips">${(f.options || []).map(optOf).map(chip)}</div>`,
+          true,
+        );
       }
       case 'date':
         return wrap(html`<input class="input date" id="${id}" type="date" min="${today}" ${a} value="${v ?? ''}" />`);
@@ -855,6 +908,7 @@ ${v ?? ''}</textarea>
             class="step-btn ${i === s.step ? 'current' : ''} ${done && i !== s.step ? 'done' : ''} ${bad ? 'bad' : ''}"
             data-goto="${i}"
             ${i === s.step ? html`aria-current="step"` : ''}
+            aria-label="Step ${i + 1}: ${st.label}${i === s.step ? ' (this step)' : done ? ' (done)' : bad ? ' (needs a look)' : ''}"
           >
             <span class="step-n">${done && i !== s.step && !bad ? icon('check', 14) : i + 1}</span><span class="step-l">${st.label}</span>
           </button>
@@ -886,25 +940,49 @@ ${v ?? ''}</textarea>
     </div>`;
   }
 
-  // "Confirm your details": once per person, on their first request (users.profile_confirmed_at). The directory's values
-  // are read-only; the rest they fill in. Every request then says who asked and from where (snapshot at submit).
+  // "Your details": who asked and from where. The first time it opens to confirm them (users.profile_confirmed_at); after
+  // that it is one line, opened on demand. The directory's values are read-only; the manager can only be changed by
+  // suggesting someone (a marketing admin approves it). Every request snapshots these details at submit.
+  function profileSummary(p) {
+    const bits = [
+      p.name.value,
+      p.title.value,
+      p.vertical.value || p.department.value,
+      p.needs_region ? p.region.value : '',
+      p.manager_email.value ? `Manager: ${nameOf(p.manager_email.value, names)}` : '',
+    ].filter(Boolean);
+    return bits.join(' · ');
+  }
   function profileCardHtml() {
     const p = store.profile;
-    if (!isDraft || !p || !p.needs_confirm) return '';
-    return html`<section class="profile-card card" aria-labelledby="pc-h" data-profile-card>
-      <div class="pc-head">
-        <span class="pc-ico">${icon('user', 20)}</span>
-        <div>
-          <h3 id="pc-h">Confirm your details</h3>
-          <p class="small muted">
-            Once only. Every request you make shows who asked and where you work, so marketing can pitch it right and your manager approves
-            it. Change them any time on <a href="/profile" data-link target="_blank">Your profile</a>.
-          </p>
-        </div>
-      </div>
-      ${profileFieldsHtml(p, { prefix: 'pc', names })}
-      <div class="btn-row">
-        <button type="button" class="btn primary sm" data-profile-confirm>${icon('check', 16)}These are right</button>
+    if (!isDraft || !p) return '';
+    const first = p.needs_confirm;
+    return html`<section class="profile-card card ${s.pcOpen ? 'open' : 'closed'}" aria-labelledby="pc-h" data-profile-card>
+      <h3 class="pc-h" id="pc-h">
+        <button type="button" class="pc-toggle" data-pc-toggle aria-expanded="${s.pcOpen}" aria-controls="pc-body">
+          <span class="pc-ico">${icon('user', 18)}</span>
+          <span class="pc-text"
+            ><span class="pc-title">${first ? 'Confirm your details' : 'Your details'}</span
+            ><span class="pc-sum small muted">${profileSummary(p) || 'Not filled in yet'}</span></span
+          >
+          ${first ? html`<span class="pc-badge small">Once only</span>` : ''}
+          ${p.manager_suggestion ? html`<span class="pc-badge small wait">Manager change pending</span>` : ''}
+          <span class="pc-chev" aria-hidden="true">${icon('chevronDown', 18)}</span>
+        </button>
+      </h3>
+      <div class="pc-body" id="pc-body" ${s.pcOpen ? '' : 'hidden'}>
+        ${
+          first
+            ? html`<p class="small muted">
+                  Every request shows who asked and where you work, so marketing can pitch it right and your manager approves it.
+                </p>
+                ${profileFieldsHtml(p, { prefix: 'pc', names, mgrOpen: s.mgrOpen })}
+                <div class="btn-row">
+                  <button type="button" class="btn primary sm" data-profile-confirm>${icon('check', 16)}These are right</button>
+                </div>`
+            : html`${profileFieldsHtml(p, { prefix: 'pc', names, mgrOpen: s.mgrOpen, readOnly: true })}
+                <p class="small muted">Change the rest any time on <a href="/profile" data-link target="_blank">My account</a>.</p>`
+        }
       </div>
     </section>`;
   }
@@ -926,8 +1004,10 @@ ${v ?? ''}</textarea>
       const mgr = p.manager_email.value;
       if (!s.approver && mgr && mgr !== me.email && canApprove(people.find((x) => x.email === mgr))) s.approver = mgr;
       if (!s.brief.audience?.length) s.allAudiences = false;
+      s.pcOpen = false;
+      s.mgrOpen = false;
       rerenderKeepFocus();
-      form.querySelector('#f-title')?.focus();
+      form.querySelector('[data-pc-toggle]')?.focus();
       toast('Thanks. Your details are saved.');
     } catch (e) {
       btn.disabled = false;
@@ -1030,7 +1110,8 @@ ${v ?? ''}</textarea>
     }
   }
 
-  function renderBody() {
+  /** @param {boolean} [animate] slide the step in (not when re-drawing the same step in place) */
+  function renderBody(animate = true) {
     const st = STEPS[s.step];
     let inner;
     if (s.step === SI.goal)
@@ -1048,10 +1129,48 @@ ${v ?? ''}</textarea>
           <h2 id="step-h" tabindex="-1">${s.step === SI.details ? type.name : st.title}</h2>
           <p class="muted">${st.lede}</p>
         </div>
+        <div class="step-tips" data-step-tips>${tipsHtml()}</div>
         ${errorSummary()}
-        <div class="step-body ${reduceMotion() ? '' : 'slide-in'}">${inner}</div>`,
+        <div class="step-body ${reduceMotion() || !animate ? '' : 'slide-in'}">${inner}</div>`,
     );
     renderFoot();
+  }
+  // Tips for this step, this kind of work, the requester's vertical and what's filled in so far (catalog tipsFor).
+  function tipsHtml() {
+    if (s.editing !== null && s.editing !== undefined) return '';
+    const tips = tipsFor({
+      type,
+      step: STEPS[s.step].id,
+      answers: s.brief,
+      vertical: store.profile?.vertical?.value || '',
+      files: s.files.length,
+      dueDate: s.due_date,
+      today,
+    });
+    if (!tips.length) return '';
+    return html`<aside class="tip-box" aria-label="Tips">
+      <span class="tip-ico" aria-hidden="true">${icon('sparkle', 16)}</span>
+      <ul>
+        ${tips.map(
+          (t) =>
+            html`<li>
+              ${
+                t.field && fieldStep(t.field) === s.step
+                  ? html`<button type="button" class="tip-link" data-tip-fix="${t.field}">${t.text}</button>`
+                  : t.text
+              }
+            </li>`,
+        )}
+      </ul>
+    </aside>`;
+  }
+  let tipsTimer = null;
+  function paintTips() {
+    clearTimeout(tipsTimer);
+    tipsTimer = setTimeout(() => {
+      const el = main.querySelector('[data-step-tips]');
+      if (el && !el.contains(document.activeElement)) el.innerHTML = String(tipsHtml());
+    }, 400);
   }
 
   function renderFoot() {
@@ -1192,9 +1311,12 @@ ${v ?? ''}</textarea>
         </div>
         <p class="hint">
           ${
-            store.profile?.manager_email?.source === 'directory'
-              ? 'Your manager comes from the company directory.'
-              : html`Not your manager? <button type="button" class="link-btn" data-ask-manager>Change it</button>`
+            store.profile?.manager_suggestion
+              ? html`You suggested ${nameOf(store.profile.manager_suggestion.suggested_manager, names)} as your manager; until a marketing
+                admin approves it, ${nameOf(s.approver, names)} approves.`
+              : isMgr
+                ? html`Not your manager? <button type="button" class="link-btn" data-suggest-manager>Suggest a change</button>`
+                : ''
           }
         </p>`;
     }
@@ -1248,13 +1370,6 @@ ${v ?? ''}</textarea>
         </ul>
       </div>
       ${stepQs(SI.references).map(fieldHtml)}
-      <p class="hint asset-hint">
-        ${icon('external', 14)}<span
-          >Need a logo, photo or brand file? Find it in the
-          <a href="https://assets.overyondrdev.com/" target="_blank" rel="noopener">Asset Library</a> and paste its link above, or upload it
-          as “Use in the design”.</span
-        >
-      </p>
     </div>`;
   }
   function uploadsHtml() {
@@ -1262,7 +1377,7 @@ ${v ?? ''}</textarea>
       (u) =>
         html`<li class="upload ${u.error ? 'failed' : ''}">
           ${icon(u.error ? 'alert' : 'upload', 18)}<span class="up-name">${u.name}</span>
-          ${u.error ? html`<span class="small bad-text">${u.error}</span>` : html`<span class="up-bar" role="progressbar" aria-label="Uploading ${u.name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(u.p * 100)}"><span style="--w:${Math.round(u.p * 100)}%"></span></span>`}
+          ${u.checking ? html`<span class="small muted">Checking for a copy…</span>` : u.error ? html`<span class="small bad-text">${u.error}</span>` : html`<span class="up-bar" role="progressbar" aria-label="Uploading ${u.name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(u.p * 100)}"><span style="--w:${Math.round(u.p * 100)}%"></span></span>`}
         </li>`,
     )}`;
   }
@@ -1358,11 +1473,27 @@ ${v ?? ''}</textarea>
         toast(`“${file.name}” is empty.`, { error: true });
         continue;
       }
-      const u = { name: file.name, p: 0 };
+      const u = { name: file.name, p: 0, checking: true };
       s.uploads.push(u);
+      paintUploads();
+      // Is this exact file already here, or on a request you can see? Ask before uploading it again (no duplicates).
+      const sha = await sha256Of(file);
+      const found = sha
+        ? await api
+            .post('/api/files/check', { sha256: sha })
+            .then((d) => d.matches)
+            .catch(() => [])
+        : [];
+      if (found.length && !(await confirmDuplicate(file, found))) {
+        s.uploads = s.uploads.filter((x) => x !== u);
+        paintUploads();
+        continue;
+      }
+      u.checking = false;
       paintUploads();
       try {
         const d = await upload(r.ref, file, {
+          sha256: sha,
           kind: 'reference',
           onProgress: (p) => {
             u.p = p;
@@ -1387,6 +1518,34 @@ ${v ?? ''}</textarea>
         }, 8000);
       }
     }
+  }
+  /** "We already have this file": a small preview of where it is (only requests you can open), then your choice. */
+  async function confirmDuplicate(file, matches) {
+    const here = matches.find((m) => m.ref === r.ref);
+    const v = await dialog({
+      title: here ? 'This file is already attached' : 'We already have this file',
+      text: here
+        ? `“${file.name}” is already attached to this request. Upload it again anyway?`
+        : `“${file.name}” is the same file as one already uploaded. You can link to that request instead, or upload it again.`,
+      body: html`<ul class="dup-list">
+        ${matches.map(
+          (m) =>
+            html`<li class="dup">
+              ${m.image ? html`<img class="thumb" src="/api/files/${m.id}?inline=1" alt="" loading="lazy" />` : html`<span class="thumb ico">${icon('file', 20)}</span>`}
+              <span class="dup-txt"
+                ><strong>${m.name}</strong
+                ><span class="small muted"
+                  >${m.ref === r.ref ? 'On this request' : html`On <a href="/requests/${m.ref}" target="_blank" rel="noopener">${m.ref}</a> · ${m.title}`}
+                  · ${m.mine ? 'added by you' : 'added by someone else'} ${ago(m.created_at)}</span
+                ></span
+              >
+            </li>`,
+        )}
+      </ul>`,
+      confirm: 'Upload anyway',
+      cancel: 'Don’t upload',
+    });
+    return v !== null;
   }
   const paintUploads = () => {
     const el = form.querySelector('[data-uploads]');
@@ -1636,7 +1795,7 @@ ${v ?? ''}</textarea>
   }
 
   // ----------------------------------------------------------------- brief strength: one compact line, tips on request
-  // A nice-to-have, not the page's main content: a small meter and "See tips" (1–3 nudges that jump to the question).
+  // A nice-to-have, not the page's main content: a small meter and "What would make it stronger" (1–3 nudges that jump to the question).
   let tipsOpen = false;
   function renderSide() {
     const sc = score();
@@ -1650,7 +1809,7 @@ ${v ?? ''}</textarea>
           ${
             sc.tips.length
               ? html`<button type="button" class="link-btn small" data-tips aria-expanded="${tipsOpen}" aria-controls="brief-tips">
-                  ${tipsOpen ? 'Hide tips' : `See tips (${sc.tips.length})`}
+                  ${tipsOpen ? 'Hide' : `What would make it stronger (${sc.tips.length})`}
                 </button>`
               : html`<span class="small muted">Marketing has what they need</span>`
           }
@@ -1673,6 +1832,7 @@ ${v ?? ''}</textarea>
 
   // ----------------------------------------------------------------- navigation
   function go(i, focusId) {
+    const fromBar = !!document.activeElement?.closest?.('[data-steps]');
     s.step = Math.max(0, Math.min(STEPS.length - 1, i));
     s.reached = Math.max(s.reached, s.step);
     s.editing = null;
@@ -1684,7 +1844,9 @@ ${v ?? ''}</textarea>
       main
         .querySelector('.wiz-head')
         .scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      main.querySelector('#step-h')?.focus({ preventScroll: true });
+      // From the step bar, focus stays on the step you picked (arrow keys keep working); otherwise the step's heading.
+      if (fromBar) main.querySelector(`[data-steps] [data-goto="${s.step}"]`)?.focus({ preventScroll: true });
+      else main.querySelector('#step-h')?.focus({ preventScroll: true });
     }
     if (isDraft && s.dirty) queueSave();
   }
@@ -1720,7 +1882,7 @@ ${v ?? ''}</textarea>
         : null;
     const val = a && (a.type === 'radio' || a.type === 'checkbox') ? a.value : null;
     const f = a?.dataset?.f;
-    renderBody();
+    renderBody(false);
     let el = id ? form.querySelector(`#${CSS.escape(id)}`) : null;
     if (!el && f && val !== null) el = form.querySelector(`[data-f="${f}"][value="${CSS.escape(val)}"]`);
     if (el) {
@@ -1741,6 +1903,7 @@ ${v ?? ''}</textarea>
       const v = readField(f);
       if (v === undefined) delete s.brief[f.id];
       else s.brief[f.id] = v;
+      if (f.regionDefault) s.regionDefaulted = false;
       if (s.errors[f.id] && !fieldError(f, v)) setFieldError(f.id, '');
       if (f.maxLength) {
         const c = form.querySelector(`[data-count="${f.id}"]`);
@@ -1752,6 +1915,7 @@ ${v ?? ''}</textarea>
       }
       scheduleSave();
       renderSide();
+      paintTips();
       if (e.type === 'change' && deps.has(f.id)) rerenderKeepFocus();
       return;
     }
@@ -1773,12 +1937,13 @@ ${v ?? ''}</textarea>
       delete s.errors.approver_email;
       const chip = form.querySelector('[data-approver-chip]');
       if (chip) chip.innerHTML = String(approverChip());
-      // Their manager, kept on their profile (unless the directory already knows it).
+      // Their manager, kept on their profile while we don't know one (a change later is a suggestion an admin approves).
       if (e.type === 'change' && EMAIL_RE.test(s.approver) && s.approver !== me.email && !approverNotAllowed(s.approver))
-        if (store.profile?.manager_email?.source !== 'directory') saveProfileFields({ manager_email: s.approver }).catch(() => {});
+        if (!store.profile?.manager_email?.value) saveProfileFields({ manager_email: s.approver }).catch(() => {});
     }
     scheduleSave();
     renderSide();
+    paintTips();
   }
   form.addEventListener('input', onInput);
   form.addEventListener('change', onInput);
@@ -1827,11 +1992,27 @@ ${v ?? ''}</textarea>
     }
     if ('editDone' in b.dataset) return closeEditInPlace();
     if ('profileConfirm' in b.dataset) return confirmProfile(b);
-    if ('askManager' in b.dataset) {
-      s.askManager = true;
-      rerenderKeepFocus();
-      return form.querySelector('#f-approver_email')?.focus();
+    if ('suggestManager' in b.dataset) {
+      s.pcOpen = true;
+      s.mgrOpen = true;
+      go(SI.goal);
+      return form.querySelector('#mgr-new')?.focus();
     }
+    if ('pcToggle' in b.dataset) {
+      s.pcOpen = !s.pcOpen;
+      if (!s.pcOpen) s.mgrOpen = false;
+      rerenderKeepFocus();
+      return form.querySelector('[data-pc-toggle]')?.focus();
+    }
+    if (b.dataset.clearMulti) {
+      delete s.brief[b.dataset.clearMulti];
+      s.regionDefaulted = false;
+      scheduleSave();
+      rerenderKeepFocus();
+      renderSide();
+      return form.querySelector(`[data-f="${b.dataset.clearMulti}"]`)?.focus();
+    }
+    if (b.dataset.tipFix) return focusField(b.dataset.tipFix);
     if ('allAud' in b.dataset) {
       s.allAudiences = true;
       rerenderKeepFocus();
@@ -1946,6 +2127,16 @@ ${v ?? ''}</textarea>
     const b = e.target.closest('[data-goto]');
     if (b) go(Number(b.dataset.goto));
   });
+  // Arrow keys, Home and End move between the steps; Enter or Space opens one (they're buttons).
+  main.querySelector('[data-steps]').addEventListener('keydown', (e) => {
+    const btns = [...main.querySelectorAll('[data-steps] [data-goto]')];
+    const i = btns.indexOf(document.activeElement);
+    if (i < 0) return;
+    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    btns[(to + btns.length) % btns.length].focus();
+  });
   side.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -2059,6 +2250,7 @@ ${v ?? ''}</textarea>
     ['keydown', 'pointerdown', 'input', 'scroll'].forEach((ev) => document.removeEventListener(ev, markUse, { capture: true }));
     document.removeEventListener('keydown', onShortcut);
     window.removeEventListener('beforeunload', beforeUnload);
+    window.removeEventListener('scroll', onScroll);
     if (isDraft && (s.dirty || timer)) queueSave();
   }
 
@@ -2104,7 +2296,7 @@ ${v ?? ''}</textarea>
 
   // Resuming a draft with answers: start on the first step with something missing.
   renderSaveState();
-  if (isDraft && Object.keys(s.brief).some((k) => k !== 'own_words')) {
+  if (isDraft && Object.keys(s.brief).some((k) => k !== 'own_words' && !k.startsWith('_') && k !== 'region')) {
     const firstIncomplete = STEPS.slice(0, SI.summary).findIndex((_, i) => Object.keys(stepErrors(i)).length);
     s.step = firstIncomplete === -1 ? SI.summary : firstIncomplete;
     s.reached = s.step;
@@ -2112,6 +2304,7 @@ ${v ?? ''}</textarea>
   renderSteps();
   renderBody();
   renderSide();
+  if (isDraft && s.dirty) scheduleSave(); // a migrated or pre-filled draft is saved straight away
   if (s.step === 0) main.querySelector(s.title ? '#f-objective' : '#f-title')?.focus({ preventScroll: true });
   return cleanup;
 }

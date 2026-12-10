@@ -3,7 +3,8 @@
 
 import { act, create, get, home, list, patch, removeDraft, watch } from './api/requests';
 import { changeComment, postComment } from './api/conversation';
-import { download, fileDetails, removeFile, upload } from './api/files';
+import { checkDuplicate, download, fileDetails, removeFile, upload } from './api/files';
+import { decideSuggestion, listSuggestions, suggestManager, withdrawSuggestion } from './api/managers';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
@@ -25,6 +26,10 @@ type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL,
 const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/me$/, (env, _c, me) => whoami(env, me)],
   ['PATCH', /^\/api\/me$/, (env, _c, me, req) => saveProfile(env, me, req)],
+  ['POST', /^\/api\/me\/manager-suggestion$/, (env, ctx, me, req) => suggestManager(env, ctx, me, req)],
+  ['DELETE', /^\/api\/me\/manager-suggestion$/, (env, _c, me) => withdrawSuggestion(env, me)],
+  ['GET', /^\/api\/admin\/manager-suggestions$/, (env, _c, me) => listSuggestions(env, me)],
+  ['POST', /^\/api\/admin\/manager-suggestions\/(\d+)$/, (env, ctx, me, req, _u, [id]) => decideSuggestion(env, ctx, me, Number(id), req)],
   ['GET', /^\/api\/people$/, (env) => directory(env)],
   ['GET', /^\/api\/catalog$/, (env) => catalogSettings(env)],
   ['GET', /^\/api\/home$/, (env, _c, me) => home(env, me)],
@@ -57,6 +62,7 @@ const routes: [string, RegExp, Handler][] = [
   ['PATCH', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['POST', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['DELETE', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
+  ['POST', /^\/api\/files\/check$/, (env, _c, me, req) => checkDuplicate(env, me, req)],
   ['GET', /^\/api\/files\/([\w-]+)$/, (env, _c, me, _r, url, [id]) => download(env, me, id, url)],
   ['DELETE', /^\/api\/files\/([\w-]+)$/, (env, _c, me, _r, _u, [id]) => removeFile(env, me, id)],
   ['PATCH', /^\/api\/files\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => fileDetails(env, me, id, req)],

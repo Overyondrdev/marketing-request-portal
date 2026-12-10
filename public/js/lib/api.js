@@ -59,10 +59,13 @@ export const api = {
  * Upload a file to a request with progress. Returns the request payload (like GET /api/requests/:ref).
  *   upload(ref, file, { kind: 'reference'|'deliverable', onProgress: (0..1) => {} })
  */
-export function upload(ref, file, { kind = 'reference', onProgress, purpose = '', note = '' } = {}) {
+export function upload(ref, file, { kind = 'reference', onProgress, purpose = '', note = '', sha256 = '' } = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const extra = (purpose ? `&purpose=${encodeURIComponent(purpose)}` : '') + (note ? `&note=${encodeURIComponent(note)}` : '');
+    const extra =
+      (purpose ? `&purpose=${encodeURIComponent(purpose)}` : '') +
+      (note ? `&note=${encodeURIComponent(note)}` : '') +
+      (sha256 ? `&sha256=${sha256}` : '');
     xhr.open('PUT', `/api/requests/${encodeURIComponent(ref)}/files?kind=${kind}&name=${encodeURIComponent(file.name)}${extra}`);
     xhr.setRequestHeader('x-requested-with', 'mrp');
     xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
@@ -81,3 +84,13 @@ export function upload(ref, file, { kind = 'reference', onProgress, purpose = ''
 }
 
 export const MAX_UPLOAD = 95 * 1024 * 1024;
+
+/** A file's SHA-256 as hex (for the duplicate check), or '' if the browser can't work it out. */
+export async function sha256Of(file) {
+  try {
+    const d = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
+}

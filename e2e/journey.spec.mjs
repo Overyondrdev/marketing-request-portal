@@ -27,13 +27,13 @@ test('requester briefs and submits a copywriting request', async ({ browser }) =
   await page.locator('label.choice', { hasText: 'Write it new' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
-  // Message (optional), then timing; the requester's manager approves (shown, not asked).
+  // Message (optional), Examples (none), then timing; the requester's manager approves (shown, not asked).
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('#f-due_date').fill(day(30));
   await expect(page.locator('[data-approver-info]')).toContainText('Morgan Manager');
-  await page.getByRole('button', { name: 'Continue' }).click();
 
-  // References (none), then the summary and submit.
+  // Then the summary and submit.
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[data-submit]').click();
   await page.waitForURL(new RegExp(`/requests/${ref}/submitted$`));

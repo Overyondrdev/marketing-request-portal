@@ -6,6 +6,10 @@
 // Field types: text, textarea, select, cards (big single-choice tiles), multi (chips), date, daterange, number,
 // money, url, links (several URLs), toggle, address.
 // showIf: { field, equals | in | truthy } shows a question only when it applies.
+// An option whose value is 'other' or 'Other' ("Something else") gets its own required text question right after it,
+// `<id>_other`, shown only when that option is chosen (withOther; `otherLabel` words it).
+// retiredOptions: answers no longer offered but still valid in older briefs. movedTo: a retired question whose answer
+// now belongs to another one (migrateBrief moves it when a draft opens).
 // weight: how much an optional answer adds to the brief score (required answers weigh 3).
 // step: which step of the brief asks it (FLOW_STEPS ids). Type questions default to 'details'.
 // examples: { good, avoid } shown under a question as a good and a weak answer (clearly generic, no facts or figures).
@@ -20,7 +24,8 @@
  * @typedef {{ id: string, label: string, type: string, required?: boolean, help?: string, placeholder?: string,
  *   options?: (string|Option)[], showIf?: Cond, min?: number, max?: number, maxLength?: number, weight?: number,
  *   width?: 'half'|'full', example?: string, step?: string, examples?: Examples, assist?: boolean, retired?: boolean,
- *   audienceByVertical?: boolean }} Field
+ *   audienceByVertical?: boolean, otherLabel?: string, otherOf?: string,
+ *   retiredOptions?: string[], movedTo?: string, regionDefault?: boolean }} Field
  */
 /**
  * @typedef {{ id: string, category: string, name: string, summary: string, icon: string, keywords: string[],
@@ -107,21 +112,22 @@ export const FLOW_STEPS = [
     id: 'message',
     label: 'Message',
     title: 'What should it say?',
-    lede: 'The one thing people must take away, and anything it must include or avoid.',
+    lede: 'The one thing people must take away, and the words, data or content it must include.',
   },
-  { id: 'timing', label: 'Timing', title: 'When, and who approves it', lede: 'The date you need it, why, and who signs it off.' },
+  // Examples come before Timing (owner, Dec 2026): show what you mean while it's fresh, then say when.
   {
     id: 'references',
-    label: 'References',
+    label: 'Examples',
     title: 'Show what you mean',
-    lede: 'Drafts, examples, logos, data or links. Anything that helps.',
+    lede: 'Examples you like, drafts, logos, data or links. Anything that helps.',
   },
+  { id: 'timing', label: 'Timing', title: 'When, and who approves it', lede: 'The date you need it, why, and who signs it off.' },
   { id: 'summary', label: 'Summary', title: 'Check your brief', lede: 'This is what your manager and the marketing team will read.' },
 ];
 
 // Questions every request answers. Type questions follow in the 'details' step.
 /** @type {Field[]} */
-export const BASE_FIELDS = [
+export const BASE_FIELDS = withOther([
   {
     // One box for the request in the person's own words (owner, Dec 2026): what it is, what they need, why, and who
     // it's for. "Suggest answers" reads it. The id stays `objective` so briefs written before keep their answer.
@@ -146,6 +152,7 @@ export const BASE_FIELDS = [
     type: 'multi',
     required: true,
     options: AUDIENCES,
+    otherLabel: 'Which other audience?',
     audienceByVertical: true,
     help: 'Pick every audience that will see it. The ones for your vertical come first.',
   },
@@ -169,16 +176,28 @@ export const BASE_FIELDS = [
     maxLength: 300,
   },
   {
+    // One place for what the work must contain (owner, Dec 2026): it absorbed graphic design's "Text, data or content
+    // to include" (that answer moves here when an old draft opens: migrateBrief). The id stays for stored briefs.
     id: 'must_include',
     step: 'message',
-    label: 'Must include or avoid',
+    label: 'Text, data or content to include, and anything to avoid',
     type: 'textarea',
-    weight: 1,
-    help: 'Required logos, legal lines, product names, facts that must be checked, things not to say.',
-    placeholder: 'e.g. Partner logo next to ours. No prices. Contact line for the front office.',
-    maxLength: 2000,
+    weight: 2,
+    help: 'The words, numbers, logos, legal lines or product names it needs, and anything it must not say.',
+    placeholder: 'e.g. Partner logo next to ours. The contact line for the front office. No prices.',
+    maxLength: 4000,
   },
-  { id: 'region', step: 'message', label: 'Where will it be used?', type: 'multi', options: REGIONS, weight: 1 },
+  {
+    // Pre-selected from the requester's region when it is known (REGION_DEFAULTS); nothing is selected otherwise.
+    id: 'region',
+    step: 'message',
+    label: 'Which regions will it be used in?',
+    type: 'multi',
+    options: [...REGIONS, { value: 'Other', label: 'Somewhere else' }],
+    otherLabel: 'Where else?',
+    weight: 1,
+    regionDefault: true,
+  },
   {
     id: 'due_reason',
     step: 'timing',
@@ -190,12 +209,13 @@ export const BASE_FIELDS = [
     maxLength: 300,
   },
   {
+    // The one place examples are asked for (graphic design's "Examples you like" moved here: migrateBrief).
     id: 'reference_links',
     step: 'references',
-    label: 'Links to examples, drafts or shared folders',
+    label: 'Links to examples you like, drafts or shared folders',
     type: 'links',
     weight: 2,
-    help: 'Google Drive, Dropbox, Figma, the Asset Library, examples you like: anything that shows what you mean.',
+    help: 'Google Drive, Dropbox or any page that shows what you mean.',
   },
   {
     // Filled by "Describe it in your own words" (never asked as a question): kept so the designer sees how the
@@ -208,7 +228,7 @@ export const BASE_FIELDS = [
     assist: true,
     maxLength: 4000,
   },
-];
+]);
 
 /** The step a question is asked in. */
 export const stepOf = (f) => f.step || 'details';
@@ -253,7 +273,7 @@ const adaptFields = (noun) => [
     type: 'url',
     weight: 1,
     showIf: { field: 'adapt_existing', equals: 'yes' },
-    help: 'Paste a link, for example from the Asset Library (assets.overyondrdev.com). Or upload it on the Files step as “Use in the design”.',
+    help: 'Paste a link to it, or upload it on the Examples step as “Use in the design”.',
   },
 ];
 /**
@@ -777,7 +797,7 @@ export const TYPES = [
     requiresApproval: true,
     summary: 'Infographics, illustrations, report layouts, certificates and other one-off graphics.',
     keywords: ['graphic', 'design', 'infographic', 'illustration', 'icon', 'layout', 'image', 'visual', 'certificate', 'chart', 'diagram'],
-    deliverables: 'Final files in the sizes and formats you list, plus editable source.',
+    deliverables: 'Final files in the sizes and formats you list.',
     fields: [
       {
         id: 'graphic_kind',
@@ -797,7 +817,8 @@ export const TYPES = [
         label: 'Where will it be used?',
         type: 'multi',
         required: true,
-        options: ['Website', 'Social', 'Email', 'Print', 'Presentation', 'Video'],
+        options: ['Website', 'Social', 'Email', 'Print', 'Presentation', 'Video', { value: 'Other', label: 'Something else' }],
+        otherLabel: 'Where else will it be used?',
       },
       { id: 'sizes', label: 'Sizes or dimensions', type: 'text', weight: 2, placeholder: 'e.g. 1080×1080, US Letter, 16:9' },
       {
@@ -805,10 +826,21 @@ export const TYPES = [
         label: 'File types',
         type: 'multi',
         weight: 1,
-        options: ['PNG', 'JPG', 'PDF', 'SVG', 'Print-ready PDF', 'Editable source (Figma, Canva…)'],
+        // Delivery formats only: Yondr doesn't hand out source files (owner, Dec 2026). Older briefs may still hold
+        // the retired option; it stays valid there and is dropped when a draft opens (migrateBrief).
+        options: ['PNG', 'JPG', 'PDF', 'SVG', 'Print-ready PDF'],
+        retiredOptions: ['Editable source (Figma, Canva…)'],
       },
-      { id: 'content', label: 'Text, data or content to include', type: 'textarea', weight: 3 },
-      { id: 'inspiration', label: 'Examples you like', type: 'links', weight: 1 },
+      // Retired (owner, Dec 2026): asked once now, by must_include (Message) and reference_links (Examples).
+      {
+        id: 'content',
+        step: 'message',
+        label: 'Text, data or content to include',
+        type: 'textarea',
+        retired: true,
+        movedTo: 'must_include',
+      },
+      { id: 'inspiration', step: 'references', label: 'Examples you like', type: 'links', retired: true, movedTo: 'reference_links' },
     ],
   },
   {
@@ -1455,7 +1487,8 @@ export const TYPES = [
         label: 'Where will it be shown?',
         type: 'multi',
         required: true,
-        options: ['Website', 'Social', 'Paid ads', 'Sales meetings', 'Events', 'Internal'],
+        options: ['Website', 'Social', 'Paid ads', 'Sales meetings', 'Events', 'Internal', { value: 'Other', label: 'Something else' }],
+        otherLabel: 'Where else will it be shown?',
       },
       { id: 'script', label: 'Script, story or key moments', type: 'textarea', weight: 3 },
       { id: 'budget', label: 'Budget (crew, music, travel)', type: 'money', weight: 1 },
@@ -1592,6 +1625,7 @@ export const TYPES = [
   },
 ];
 
+for (const t of TYPES) t.fields = withOther(t.fields);
 export const TYPE_BY_ID = Object.fromEntries(TYPES.map((t) => [t.id, t]));
 
 // ------------------------------------------------------------------ helpers (shared by browser and Worker)
@@ -1623,7 +1657,9 @@ export function visibleFields(type, answers) {
 /** The questions to ask now (not retired). */
 export const askedFields = (type, answers) => visibleFields(type, answers).filter((f) => !f.retired && !f.assist);
 
-const optValues = (f) => (f.options || []).map((o) => (typeof o === 'string' ? o : o.value));
+function optValues(f) {
+  return (f.options || []).map((o) => (typeof o === 'string' ? o : o.value));
+}
 const URL_RE = /^https?:\/\/[^\s.]+\.[^\s]+$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1638,9 +1674,11 @@ export function fieldError(f, v) {
       return '';
     case 'select':
     case 'cards':
-      return optValues(f).includes(v) ? '' : 'Choose one of the options.';
+      return [...optValues(f), ...(f.retiredOptions || [])].includes(v) ? '' : 'Choose one of the options.';
     case 'multi':
-      return Array.isArray(v) && v.every((x) => optValues(f).includes(x)) ? '' : 'Choose from the options.';
+      return Array.isArray(v) && v.every((x) => optValues(f).includes(x) || (f.retiredOptions || []).includes(x))
+        ? ''
+        : 'Choose from the options.';
     case 'date':
       return DATE_RE.test(v) ? '' : 'Enter a date.';
     case 'daterange':
@@ -1923,4 +1961,311 @@ export function formatAnswer(f, v) {
     default:
       return String(v);
   }
+}
+
+// ------------------------------------------------------------------ "Something else", old briefs, regions, tips
+
+/** The value of a question's "Something else" option, if it has one. */
+export function otherValue(f) {
+  return optValues(f).find((v) => v === 'other' || v === 'Other');
+}
+/**
+ * After every question with a "Something else" option, a required text question for what it is, shown only when
+ * that option is chosen. Its id is `<id>_other` (stable: stored in briefs).
+ * @param {Field[]} fields
+ * @returns {Field[]}
+ */
+function withOther(fields) {
+  const out = [];
+  for (const f of fields) {
+    out.push(f);
+    const o = !f.retired && ['cards', 'select', 'multi'].includes(f.type) ? otherValue(f) : undefined;
+    if (!o) continue;
+    out.push({
+      id: `${f.id}_other`,
+      ...(f.step ? { step: f.step } : {}),
+      label: f.otherLabel || (f.type === 'multi' ? 'What else? Tell us' : 'What is it? Tell us'),
+      type: 'text',
+      required: true,
+      maxLength: 200,
+      otherOf: f.id,
+      showIf: { field: f.id, in: [o] },
+    });
+  }
+  return out;
+}
+
+/**
+ * Bring an older brief up to today's questions, so drafts and requests written before a change still open and show
+ * everything: a retired question with `movedTo` hands its answer to that question (text joined, links merged), and
+ * answers that are no longer offered (`retiredOptions`) are dropped from multi-choice questions. Pure.
+ * @returns {{ brief: Record<string, any>, changed: boolean }}
+ */
+export function migrateBrief(type, brief) {
+  const b = { ...(brief || {}) };
+  let changed = false;
+  for (const f of type.fields) {
+    if (f.retired && f.movedTo && !isEmpty(b[f.id])) {
+      const to = [...BASE_FIELDS, ...type.fields].find((x) => x.id === f.movedTo);
+      const v = b[f.id];
+      if (to?.type === 'links') b[to.id] = [...new Set([...(Array.isArray(b[to.id]) ? b[to.id] : []), ...(Array.isArray(v) ? v : [v])])];
+      else b[to.id] = [b[to.id], v].filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
+      delete b[f.id];
+      changed = true;
+    }
+    if (f.retiredOptions && Array.isArray(b[f.id])) {
+      const kept = b[f.id].filter((x) => !f.retiredOptions.includes(x));
+      if (kept.length !== b[f.id].length) {
+        if (kept.length) b[f.id] = kept;
+        else delete b[f.id];
+        changed = true;
+      }
+    }
+  }
+  return { brief: b, changed };
+}
+
+// Which "Which regions will it be used in?" options to pre-select from the requester's region (their profile, or the
+// company directory). CONFIGURATION FOR THE OWNER TO CONFIRM (Dec 2026): the profile's region is free text ("Your
+// sales region or territory"), so each row lists the region names that mean that option, compared as whole words,
+// ignoring case. A region that matches no row pre-selects nothing. The US territory names in the first row are an
+// assumption (Yondr's US sales territories); remove them if a region like "West" can mean somewhere else.
+export const REGION_DEFAULTS = [
+  {
+    regions: ['United States'],
+    names: [
+      'united states',
+      'usa',
+      'us',
+      'u.s.',
+      'america',
+      'north america',
+      'west',
+      'east',
+      'northeast',
+      'southeast',
+      'midwest',
+      'southwest',
+      'northwest',
+      'mid-atlantic',
+      'west coast',
+      'east coast',
+    ],
+    exact: ['west', 'east', 'northeast', 'southeast', 'midwest', 'southwest', 'northwest', 'mid-atlantic', 'west coast', 'east coast'],
+  },
+  {
+    regions: ['United Kingdom & Ireland'],
+    names: [
+      'uk',
+      'united kingdom',
+      'great britain',
+      'britain',
+      'england',
+      'scotland',
+      'wales',
+      'northern ireland',
+      'ireland',
+      'uk & ireland',
+      'uk and ireland',
+      'uki',
+    ],
+  },
+  { regions: ['Europe'], names: ['europe', 'eu', 'emea'] },
+  { regions: ['Global'], names: ['global', 'worldwide'] },
+];
+/**
+ * The region options to pre-select for a requester's region ('' or unknown → none).
+ * @param {string} region
+ * @returns {string[]}
+ */
+export function regionsFor(region) {
+  const r = String(region || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9.&\- ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!r) return [];
+  const words = ` ${r} `;
+  const out = new Set();
+  for (const row of REGION_DEFAULTS)
+    for (const n of row.names) {
+      // Compass names ("West") count only as the whole region, so "Western Europe" isn't read as the US.
+      const hit = row.exact?.includes(n) ? r === n : words.includes(` ${n} `);
+      if (hit) row.regions.forEach((x) => out.add(x));
+    }
+  return [...out];
+}
+
+// ------------------------------------------------------------------ tips
+// Short tips beside each step that change with the kind of work, the requester's vertical, the step and what has been
+// filled in so far. Plain advice in Yondr's voice: no statistics, no claims, nothing a requester could take as a rule
+// that isn't one. `when(answers, ctx)` decides if a tip applies now; `field` lets the tip jump to the question.
+// The most specific tips that apply come first (a type beats a vertical beats a category beats a general tip).
+const text = (v) => (typeof v === 'string' ? v.trim() : '');
+const any = (v, xs) => (Array.isArray(v) ? v.some((x) => xs.includes(x)) : xs.includes(v));
+const PRINTED = (a, c) =>
+  ['print_signage', 'swag', 'trade_show'].includes(c.type.id) || any(a.usage, ['Printed']) || any(a.where_used, ['Print']);
+/** @type {{ step: string, text: string, types?: string[], categories?: string[], verticals?: string[], field?: string, when?: (a: any, c: any) => boolean }[]} */
+export const TIPS = [
+  // Goal
+  {
+    step: 'goal',
+    field: 'objective',
+    when: (a) => !text(a.objective),
+    text: 'Start with the problem, not the format: what should change once people have seen it?',
+  },
+  {
+    step: 'goal',
+    field: 'objective',
+    when: (a) => text(a.objective).length > 0 && text(a.objective).length < 90,
+    text: 'Add a line on why it matters now. It helps your manager approve it quickly.',
+  },
+  {
+    step: 'goal',
+    field: 'audience',
+    when: (a) => isEmpty(a.audience),
+    text: 'Pick the people who will actually see it. Marketing writes differently for each.',
+  },
+  {
+    step: 'goal',
+    verticals: ['Education'],
+    text: 'For schools, say whether staff, students or families will read it. Each needs a different tone.',
+  },
+  { step: 'goal', verticals: ['Entertainment'], text: 'For venues and artists, say whether fans or the venue team will see it first.' },
+  {
+    step: 'goal',
+    verticals: ['Commercial'],
+    text: 'For workplaces and courts, say who on their side will read it. A facilities team and a judge need different words.',
+  },
+  { step: 'goal', verticals: ['Special Events'], text: 'Name the event, so marketing can match its look and timing.' },
+  { step: 'goal', types: ['presentation'], text: 'Say who will be in the room and what you want them to decide.' },
+  { step: 'goal', types: ['paid_ads'], text: 'Name the one thing you want people to do after seeing the ad.' },
+  { step: 'goal', types: ['case_study'], text: 'Say what changed for the customer. That change is the story.' },
+  {
+    step: 'goal',
+    types: ['press_release', 'media_pr'],
+    text: 'Say why a reporter would care. If it isn’t news to them yet, marketing can help find the angle.',
+  },
+  // Details
+  { step: 'details', text: 'Skip what you don’t know. Marketing will ask, and a blank is better than a guess.' },
+  {
+    step: 'details',
+    types: ['presentation', 'collateral'],
+    field: 'adapt_existing',
+    when: (a) => !a.adapt_existing,
+    text: 'Have something close already? Link it and the designer can start from it.',
+  },
+  {
+    step: 'details',
+    types: ['graphic_design'],
+    field: 'sizes',
+    when: (a) => any(a.where_used, ['Social']) && !text(a.sizes),
+    text: 'For social, say which platforms. Each has its own sizes.',
+  },
+  {
+    step: 'details',
+    types: ['graphic_design'],
+    field: 'sizes',
+    when: (a) => !text(a.sizes),
+    text: 'Not sure of the sizes? Say where it will appear and the designer will choose.',
+  },
+  {
+    step: 'details',
+    types: ['paid_ads', 'print_signage', 'swag', 'trade_show', 'event_support'],
+    field: 'cost_center',
+    when: (a) => !text(a.cost_center),
+    text: 'Know whose budget pays for it? Add them now and save a round of emails.',
+  },
+  { step: 'details', types: ['video'], field: 'footage_link', text: 'Have footage already? A link can save a shoot.' },
+  { step: 'details', types: ['social_media'], text: 'Planning to tag a partner or a school? Check they’re happy to be tagged first.' },
+  { step: 'details', when: PRINTED, text: 'Printed pieces need time at the printer. Leave room for it in your date.' },
+  // Message
+  {
+    step: 'message',
+    field: 'key_message',
+    when: (a) => !text(a.key_message),
+    text: 'Write the takeaway as one sentence someone could repeat to a friend.',
+  },
+  {
+    step: 'message',
+    field: 'must_include',
+    when: (a) => !text(a.must_include),
+    text: 'Paste the exact words, numbers or legal lines it must have. Marketing can’t guess those.',
+  },
+  {
+    step: 'message',
+    field: 'must_include',
+    when: (a) => /\d/.test(text(a.must_include) + text(a.key_message)),
+    text: 'Numbers and claims need a source. Add a link so marketing can check them.',
+  },
+  {
+    step: 'message',
+    types: ['presentation'],
+    field: 'outline',
+    text: 'A rough list of slides is enough. The order matters more than the wording.',
+  },
+  { step: 'message', verticals: ['Education'], text: 'Writing for families? Plain words and one clear next step.' },
+  // Examples
+  {
+    step: 'references',
+    when: (a, c) => !c.files && isEmpty(a.reference_links),
+    text: 'One example you like says more than a paragraph. A screenshot is fine.',
+  },
+  {
+    step: 'references',
+    when: (a, c) => c.files > 0,
+    text: 'Say why each file is here, so the designer knows what to use and what is just for reference.',
+  },
+  { step: 'references', categories: ['design', 'sales'], text: 'An example you don’t like helps too. Say so in its note.' },
+  {
+    step: 'references',
+    types: ['brand_assets'],
+    when: (a) => any(a.assets_needed, ['Co-branded logo (with a partner)']),
+    text: 'Attach the partner’s logo in the best quality you have: SVG, EPS or PDF if they can send it.',
+  },
+  // Timing
+  {
+    step: 'timing',
+    field: 'due_date',
+    when: (a, c) => !c.dueDate,
+    text: 'Pick the date you need it in hand, not the date of the event. Leave time to review it.',
+  },
+  {
+    step: 'timing',
+    field: 'due_reason',
+    when: (a, c) => !!c.dueDate && !!c.today && businessDaysBetween(c.today, c.dueDate) <= 5 && !text(a.due_reason),
+    text: 'That’s soon. Say why in “Why that date?” so your manager and marketing can plan around it.',
+  },
+  {
+    step: 'timing',
+    field: 'due_reason',
+    when: (a, c) => !!c.dueDate && !text(a.due_reason),
+    text: 'A reason for the date helps marketing plan, and tells your manager what’s at stake.',
+  },
+  { step: 'timing', when: PRINTED, text: 'Printing and shipping take extra days. Build them into your date.' },
+  // Summary
+  { step: 'summary', text: 'Read it as your manager would. If anything would raise a question, answer it now.' },
+];
+/**
+ * The tips for a step now, most specific first.
+ * @param {{ type: any, step: string, answers?: any, vertical?: string, files?: number, dueDate?: string, today?: string }} c
+ * @param {number} [limit]
+ * @returns {{ text: string, field?: string }[]}
+ */
+export function tipsFor(c, limit = 2) {
+  const a = c.answers || {};
+  const ctx = { ...c, files: c.files || 0 };
+  return TIPS.filter(
+    (t) =>
+      t.step === c.step &&
+      (!t.types || t.types.includes(c.type.id)) &&
+      (!t.categories || t.categories.includes(c.type.category)) &&
+      (!t.verticals || t.verticals.includes(c.vertical || '')) &&
+      (!t.when || t.when(a, ctx)),
+  )
+    .map((t, i) => ({ t, i, s: (t.types ? 8 : 0) + (t.verticals ? 4 : 0) + (t.categories ? 2 : 0) + (t.when ? 1 : 0) }))
+    .sort((x, y) => y.s - x.s || x.i - y.i)
+    .filter(({ t }, i, all) => !t.field || all.findIndex((x) => x.t.field === t.field) === i) // one tip per question
+    .slice(0, limit)
+    .map(({ t }) => ({ text: t.text, ...(t.field ? { field: t.field } : {}) }));
 }

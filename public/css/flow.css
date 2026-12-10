@@ -2003,3 +2003,315 @@
 .wk-row > .wk-meta {
   grid-area: meta;
 }
+
+/* ================================================================ round 5: sticky steps, details box, tips, duplicates */
+/* The step bar stays at the top while you scroll (under the app bar), so you can move between steps from anywhere. It
+   sits inside the page's content column, which already keeps clear of the feedback tab (--tab-room in base.css). */
+.wiz-sticky {
+  position: sticky;
+  top: var(--top-h);
+  z-index: 20;
+  display: grid;
+  gap: 10px;
+  margin: -12px 0 12px;
+  padding: 10px 0 12px;
+  background: var(--paper);
+  border-bottom: 1px solid transparent;
+}
+.wiz-sticky.stuck {
+  border-bottom-color: var(--line);
+  box-shadow: 0 6px 12px -10px rgba(28, 48, 11, 0.25);
+}
+/* Fields scrolled to (errors, tips, "Edit") land below the bar, not under it. */
+.wiz-page {
+  scroll-padding-top: calc(var(--top-h) + 120px);
+}
+.wiz-page .field,
+.wiz-page [data-field] {
+  scroll-margin-top: calc(var(--top-h) + 130px);
+}
+.step-btn:focus-visible {
+  outline: 3px solid var(--forest);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  /* Phones: the steps are numbered dots (the step's name is in the line above and read by screen readers). */
+  .wiz-sticky nav[aria-label='Steps'] {
+    display: block;
+  }
+  .wiz-sticky .steps {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    overflow: visible;
+  }
+  .wiz-sticky .steps li {
+    flex: none;
+  }
+  .wiz-sticky .step-btn {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    border-radius: 50%;
+    border-width: 1.5px;
+  }
+  .wiz-sticky .step-btn .step-l {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .wiz-sticky .step-btn .step-n {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+/* "Your details": one line until you open it. */
+.profile-card {
+  padding: 0;
+}
+.pc-h {
+  margin: 0;
+  font: inherit;
+}
+.pc-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  border-radius: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.pc-toggle:hover .pc-title {
+  text-decoration: underline;
+}
+.pc-toggle:focus-visible {
+  outline: 3px solid var(--forest);
+  outline-offset: -3px;
+}
+.pc-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.pc-title {
+  font: 700 16px/1.3 var(--font-text);
+  color: var(--forest);
+}
+.pc-sum {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-card.open .pc-sum {
+  white-space: normal;
+}
+.pc-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--pill);
+  background: var(--mist);
+  color: var(--moss);
+  font-weight: 600;
+}
+.pc-badge.wait {
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+.pc-chev {
+  flex: none;
+  display: grid;
+  color: var(--moss);
+  transition: transform 0.2s var(--ease);
+}
+.profile-card.open .pc-chev {
+  transform: rotate(180deg);
+}
+.pc-body {
+  padding: 0 16px 16px;
+}
+.pc-body > p {
+  margin: 0 0 12px;
+}
+@media (max-width: 640px) {
+  .pc-badge {
+    display: none;
+  }
+}
+
+/* Suggesting a different manager (an admin approves it). */
+.mgr-suggest {
+  margin-top: 4px;
+}
+.mgr-suggest.pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--wait-bg);
+  color: var(--wait);
+  font-size: 14px;
+}
+.mgr-suggest.pending > span {
+  flex: 1 1 200px;
+}
+.mgr-suggest.open {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--white);
+}
+.mgr-suggest.open p {
+  margin: 0;
+}
+.mgr-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mgr-fields .sub {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.mgr-changes {
+  margin-bottom: 20px;
+}
+.mgr-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.mgr-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.mgr-item > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mgr-done {
+  margin-top: 12px;
+}
+
+/* Tips beside each step: short, and they change as you fill the brief in. */
+.tip-box {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: -10px 0 22px;
+  padding: 10px 14px;
+  border-radius: var(--r);
+  background: var(--mist);
+  color: var(--forest);
+  font-size: 14px;
+}
+.tip-ico {
+  flex: none;
+  display: grid;
+  margin-top: 2px;
+  color: var(--moss);
+}
+.tip-box ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.tip-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--sage);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.tip-link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Pre-selected from your region. */
+.pre-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 0 8px;
+  color: var(--moss);
+}
+.pre-note > span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* "We already have this file". */
+.dup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.dup {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.dup .thumb {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: var(--r-sm, 6px);
+  background: var(--mist);
+  display: grid;
+  place-items: center;
+}
+.dup-txt {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-chev {
+    transition: none;
+  }
+}
+.wiz-page > .wiz-meta {
+  margin-bottom: 16px;
+}

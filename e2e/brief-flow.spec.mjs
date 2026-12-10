@@ -89,7 +89,9 @@ test('a new employee finds the right type from Home and submits a good brief in 
     await expect(card).toContainText('From the company directory');
     await expect(card).toContainText('Education');
     await h.click(card.getByRole('button', { name: 'These are right' }));
-    await expect(card).toHaveCount(0);
+    // Confirmed: the box stays as one line (open it any time), so it takes little space.
+    await expect(card.locator('[data-pc-toggle]')).toHaveAttribute('aria-expanded', 'false');
+    await expect(card).toContainText('Manager: Morgan Manager');
   }
   await h.type(
     page.locator('#f-objective'),
@@ -118,6 +120,9 @@ test('a new employee finds the right type from Home and submits a good brief in 
   await h.type(page.locator('#f-must_include'), 'School logo next to the Yondr logo. Contact line for the front office. No prices.');
   await h.click(cont(page));
   await h.read();
+  // Examples (before Timing): skip.
+  await h.click(cont(page));
+  await h.read();
   // Timing: "When do you need this by?", why; nobody is asked who approves: Sam's manager does.
   await expect(page.getByText('When do you need this by?')).toBeVisible();
   await h.click(page.locator('.due-chips .chip').filter({ hasText: 'In 2 weeks' }));
@@ -125,9 +130,6 @@ test('a new employee finds the right type from Home and submits a good brief in 
   await expect(page.locator('#f-approver_email')).toHaveCount(0);
   await expect(page.locator('[data-approver-info]')).toContainText('Morgan Manager, your manager,');
   await expect(page.locator('#f-department')).toHaveCount(0);
-  await h.click(cont(page));
-  await h.read();
-  // References: skip.
   await h.click(cont(page));
   await h.read();
   // Summary: the readable brief, then submit.
@@ -186,11 +188,11 @@ test('"Something else" from Home, and "Make another request"', async ({ browser 
   await page.locator('label.chip', { hasText: 'Partners & distributors' }).click();
   await cont(page).click();
   await page.locator('#f-description').fill('About 100 words and our logo, in their template.');
-  await cont(page).click();
-  await cont(page).click();
+  await cont(page).click(); // → Message
+  await cont(page).click(); // → Examples
+  await cont(page).click(); // → Timing
   await page.locator('.due-chips .chip').filter({ hasText: 'In a month' }).click();
-  await cont(page).click();
-  await cont(page).click();
+  await cont(page).click(); // → Summary
   await page.locator('[data-submit]').click();
   await page.waitForURL(/\/submitted$/);
   expect(await statusOf(page, ref)).toBe('pending_approval');
@@ -280,8 +282,8 @@ test('drafts autosave and resume from Home; each file says why it is there; draf
   await draft.getByRole('link', { name: /^Resume/ }).click();
   await expect(page.locator('#f-objective')).toHaveValue('Walk new partners through how a phone-free school day works.');
 
-  // Step buttons jump straight to References; files by the picker and by drag and drop.
-  await page.locator('.step-btn', { hasText: 'References' }).click();
+  // Step buttons jump straight to Examples; files by the picker and by drag and drop.
+  await page.locator('.step-btn', { hasText: 'Examples' }).click();
   await page
     .locator('[data-file-input]')
     .setInputFiles({ name: 'old-deck-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
@@ -315,11 +317,11 @@ test('drafts autosave and resume from Home; each file says why it is there; draf
   // The summary shows it.
   await page.locator('.step-btn', { hasText: 'Summary' }).click();
   await expect(page.getByRole('article', { name: 'The brief' })).toContainText('Use in the design: Put it next to our logo on the cover');
-  await page.locator('.step-btn', { hasText: 'References' }).click();
+  await page.locator('.step-btn', { hasText: 'Examples' }).click();
   await page.getByRole('button', { name: /^Back/ }).click();
-  await expect(page.getByText(/Step 4 of 6/)).toBeVisible();
+  await expect(page.getByText(/Step 3 of 6/)).toBeVisible();
   // "What would make this brief great" nudges jump to their question.
-  await page.getByRole('button', { name: /See tips/ }).click();
+  await page.getByRole('button', { name: /What would make it stronger/ }).click();
   const tip = page.locator('.tip').first();
   await tip.click();
   await expect(page.locator('main :focus')).toHaveCount(1);
@@ -358,10 +360,10 @@ test('the summary is edited in place, then submitted', async ({ browser }) => {
   await page.locator('label.choice', { hasText: 'Write it new' }).click();
   await cont(page).click();
   await page.locator('#f-key_message').fill('First version');
-  await cont(page).click();
+  await cont(page).click(); // → Examples
+  await cont(page).click(); // → Timing
   await page.locator('#f-due_date').fill(day(21));
-  await cont(page).click();
-  await cont(page).click();
+  await cont(page).click(); // → Summary
   await page.getByRole('button', { name: 'Edit key message and must-haves' }).click();
   await expect(page.getByRole('heading', { name: /Editing: Message/ })).toBeVisible();
   await page.locator('#f-key_message').fill('Second version, edited from the summary');
@@ -504,7 +506,9 @@ test('keyboard only: from the search field to a submitted brief', async ({ brows
   await expect(page.getByText(/Step 2 of 6/)).toBeVisible();
   await page.keyboard.press('Control+Enter');
   await page.keyboard.press('Control+Enter');
-  await expect(page.getByText(/Step 4 of 6/)).toBeVisible();
+  await expect(page.getByText(/Step 4 of 6/)).toBeVisible(); // Examples, before Timing
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText(/Step 5 of 6/)).toBeVisible();
   // A quick date with the keyboard: Shift+Tab back from "Why that date?" to the chips, Enter picks one.
   await page.locator('#f-due_reason').focus();
   await page.keyboard.press('Shift+Tab');
@@ -512,8 +516,6 @@ test('keyboard only: from the search field to a submitted brief', async ({ brows
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(page.locator('#f-due_date')).toHaveValue(day(14));
-  await page.keyboard.press('Control+Enter');
-  await expect(page.getByText(/Step 5 of 6/)).toBeVisible();
   await page.keyboard.press('Control+Enter');
   await expect(page.getByText(/Step 6 of 6/)).toBeVisible();
   await page.keyboard.press('Control+Enter');

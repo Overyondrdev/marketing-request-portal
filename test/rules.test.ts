@@ -98,7 +98,15 @@ describe('approvers', () => {
   it('prefills the manager as approver only if they may approve', async () => {
     await call(REQ, 'PATCH', '/api/me', { manager_email: PEER });
     expect((await call(REQ, 'POST', '/api/requests', { type_id: 'presentation' })).request.approver_email).toBe(null);
-    await call(REQ, 'PATCH', '/api/me', { manager_email: BOSS });
+    // Once a manager is known, changing it is a suggestion a portal admin approves.
+    expect((await call(REQ, 'PATCH', '/api/me', { manager_email: BOSS })).status).toBe(409);
+    const sug = await call(REQ, 'POST', '/api/me/manager-suggestion', { manager_email: BOSS });
+    expect(sug.status).toBe(201);
+    expect(sug.profile.manager_suggestion.suggested_manager).toBe(BOSS);
+    expect(sug.profile.manager_email.value).toBe(PEER);
+    const list = await call(OWNER, 'GET', '/api/admin/manager-suggestions');
+    const id = list.pending.find((x: any) => x.email === REQ).id;
+    await call(OWNER, 'POST', `/api/admin/manager-suggestions/${id}`, { decision: 'approve' });
     expect((await call(REQ, 'POST', '/api/requests', { type_id: 'presentation' })).request.approver_email).toBe(BOSS);
   });
 

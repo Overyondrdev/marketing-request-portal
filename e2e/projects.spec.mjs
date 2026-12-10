@@ -113,10 +113,10 @@ test('a project is created inline during a brief, and the brief still takes unde
   await type(page.locator('#f-must_include'), 'School logo next to the Yondr logo. Contact line for the front office. No prices.');
   await click(cont(page));
   await read();
+  await click(cont(page)); // Examples: none
+  await read();
   await click(page.locator('.due-chips .chip').filter({ hasText: 'In 2 weeks' }));
   await type(page.locator('#f-due_reason'), 'Back-to-school night');
-  await click(cont(page));
-  await read();
   await click(cont(page));
   await read();
   // The summary names the project; timing and what happens next are here at the end, not in a side column.
@@ -169,12 +169,12 @@ test('from the project page: progress, requests, timeline, edit, and "Add a requ
   await cont(page).click();
   await page.locator('label.choice', { hasText: 'Email' }).first().click();
   await page.locator('label.choice', { hasText: 'Write it new' }).click();
-  await cont(page).click();
-  await cont(page).click();
+  await cont(page).click(); // → Message
+  await cont(page).click(); // → Examples
+  await cont(page).click(); // → Timing
   await expect(page.locator('#f-due_reason')).toHaveValue(/Back-to-school 2027/);
   await page.locator('.due-chips .chip').filter({ hasText: 'In a month' }).click();
-  await cont(page).click();
-  await cont(page).click();
+  await cont(page).click(); // → Summary
   await page.locator('[data-submit]').click();
   await page.waitForURL(/\/submitted$/);
   await page.goto(`/projects/${state.project}`);

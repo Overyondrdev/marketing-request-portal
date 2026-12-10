@@ -70,6 +70,118 @@ export default async function (main, ctx) {
 }
 
 // ------------------------------------------------------------------ people
+// Manager changes requesters suggested (src/api/managers.ts): admins approve or decline each one.
+async function managerChanges(panel) {
+  let d;
+  try {
+    d = await api.get('/api/admin/manager-suggestions');
+  } catch {
+    panel.innerHTML = '';
+    return;
+  }
+  const n = (e) => nameOf(e, d.names);
+  const draw = () => {
+    if (!d.pending.length && !d.decided.length) return (panel.innerHTML = '');
+    panel.innerHTML = String(
+      html`<section class="card pad mgr-changes" id="managers" aria-labelledby="mgr-changes-h">
+        <div class="card-head">
+          <h2 id="mgr-changes-h">Manager changes</h2>
+          <span class="small muted">${d.pending.length ? `${d.pending.length} waiting for you` : 'Nothing waiting'}</span>
+        </div>
+        <p class="small muted">
+          People suggest a different manager when the one we have is wrong. Their manager approves their requests, so the change waits for
+          an admin. Approving it also moves their drafts to the new manager.
+        </p>
+        ${
+          d.pending.length
+            ? html`<ul class="mgr-list">
+                ${d.pending.map(
+                  (x) =>
+                    html`<li class="mgr-item" data-mgr-id="${x.id}">
+                      <div>
+                        <strong>${n(x.email)}</strong>
+                        <span class="small"
+                          >${x.current_manager ? html`${n(x.current_manager)} → ` : ''}<strong>${n(x.suggested_manager)}</strong></span
+                        >
+                        <span class="tiny muted">${ago(x.created_at)}${x.note ? html` · “${x.note}”` : ''}</span>
+                      </div>
+                      <div class="btn-row">
+                        <button
+                          type="button"
+                          class="btn sm primary"
+                          data-mgr-decide="approve"
+                          aria-label="Approve ${n(x.suggested_manager)} as ${n(x.email)}’s manager"
+                        >
+                          ${icon('check', 16)}Approve
+                        </button>
+                        <button
+                          type="button"
+                          class="btn sm ghost"
+                          data-mgr-decide="decline"
+                          aria-label="Decline ${n(x.suggested_manager)} as ${n(x.email)}’s manager"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </li>`,
+                )}
+              </ul>`
+            : ''
+        }
+        ${
+          d.decided.length
+            ? html`<details class="mgr-done">
+                <summary class="small">Recently decided (${d.decided.length})</summary>
+                <ul class="small">
+                  ${d.decided.map(
+                    (x) =>
+                      html`<li>
+                        ${n(x.email)} → ${n(x.suggested_manager)}: <strong>${x.status === 'approved' ? 'approved' : 'declined'}</strong> by
+                        ${n(x.decided_by)} ${ago(x.decided_at)}
+                      </li>`,
+                  )}
+                </ul>
+              </details>`
+            : ''
+        }
+      </section>`,
+    );
+  };
+  draw();
+  if (location.hash === '#managers') panel.querySelector('#managers')?.scrollIntoView();
+  panel.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mgr-decide]');
+    if (!b) return;
+    const id = b.closest('[data-mgr-id]').dataset.mgrId;
+    let note = '';
+    if (b.dataset.mgrDecide === 'decline') {
+      const v = await dialog({
+        title: 'Decline this manager change?',
+        text: 'They keep the manager they have. Tell them why, so they know what to do next.',
+        body: html`<label class="label" for="mgr-why">Note <span class="opt">Optional</span></label
+          ><textarea class="textarea" id="mgr-why" name="note" rows="3" maxlength="300"></textarea>`,
+        confirm: 'Decline',
+        tone: 'danger',
+      });
+      if (v === null) return;
+      note = v.note || '';
+    }
+    b.disabled = true;
+    try {
+      const r = await api.post(`/api/admin/manager-suggestions/${id}`, { decision: b.dataset.mgrDecide, note });
+      d.pending = r.pending;
+      d.decided = r.decided;
+      Object.assign(d.names, r.names);
+      toast(b.dataset.mgrDecide === 'approve' ? 'Approved. Their requests now go to the new manager.' : 'Declined. They’ve been told.');
+      draw();
+      panel.querySelector('[data-mgr-decide]')?.focus();
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, { error: true });
+    }
+  });
+}
+
 async function peopleTab(out, auditOnly) {
   let d;
   try {
@@ -84,7 +196,8 @@ async function peopleTab(out, auditOnly) {
   const names = Object.fromEntries(d.people.map((p) => [p.email, p.name]));
 
   out.innerHTML = String(
-    html`<div class="filters">
+    html`${d.can_edit_roles ? html`<div data-mgr-panel></div>` : ''}
+      <div class="filters">
         <div class="filter-search">
           <label class="visually-hidden" for="pq">Search people</label>${icon('search', 18)}<input
             class="input"
@@ -129,6 +242,8 @@ async function peopleTab(out, auditOnly) {
       </div>`,
   );
 
+  const mgrPanel = out.querySelector('[data-mgr-panel]');
+  if (mgrPanel) managerChanges(mgrPanel);
   const tbody = out.querySelector('[data-rows]');
   function rows() {
     const ql = q.toLowerCase();

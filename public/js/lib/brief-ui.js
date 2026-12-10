@@ -186,7 +186,7 @@ export function briefDoc(type, b) {
     ${sec('goal', 'goal', 'Goal', 'target', rows(goal))} ${sec('audience', 'goal', 'Audience', 'users', rows(audience))}
     ${sec('deliverables', 'details', 'Deliverables', 'shapes', rows(byStep('details')), html`<p class="bd-note small">${icon('checkCircle', 14)}<span>You’ll get: ${type.deliverables}</span></p>`)}
     ${sec('message', 'message', 'Key message and must-haves', 'message', rows(byStep('message')))}
-    ${sec('references', 'references', 'References', 'link', html`${rows(byStep('references'))}${filesRow(b.files || [], errs)}`)}
+    ${sec('references', 'references', 'Examples and files', 'link', html`${rows(byStep('references'))}${filesRow(b.files || [], errs)}`)}
     ${sec(
       'timing',
       'timing',
