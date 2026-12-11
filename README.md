@@ -240,6 +240,43 @@ One number sits with them: **`stale_days`** (default **5**, 2–30): working day
 approver before a request counts as _quiet_. Admins change it in People & routing → Process (a number field; leads see
 it). See _Follow-ups and quiet requests_ below.
 
+## Final review (the daily veto)
+
+Owner request (11 Dec 2026): a named person gets an approval email at the end of each day with requests, so they can
+veto any of them; what isn't vetoed is approved, as long as the manager approved it. Off until someone is named.
+
+- **Who:** People & routing → _Process_ → **Final reviewers (daily veto)**: one or more people, chosen with the
+  directory picker (admins and owners change it; audited as `process_updated`; never hard-coded). Nobody named: a
+  manager's approval goes straight to marketing, exactly as before. Requests that need no approval (or leads' own) skip
+  final review too: it follows a manager's approval only.
+- **The flow:** the manager approves → **Approved · in final review**. The requester sees "Approved by your manager.
+  Final review closes 9:00 am EST, Mon, Dec 14." Nothing goes to marketing or Yondr Tasks yet. When the window closes
+  (the hourly run), the request becomes **Approved** and everything a normal approval does runs: the requester is told,
+  routing to the type's default assignee or the queue, and the Tasks project. A final reviewer (or an owner) can also
+  **Approve now**, or **Veto** with a reason (required) until the window closes: the request becomes **Vetoed**, the
+  requester and the manager see the reason and are told, the requester revises and resubmits (back to the manager), and
+  the veto is audited (`request_vetoed`; Approve now: `request_approved_now`). Nobody final-reviews their own request.
+- **The daily email:** one per final reviewer, on working days with requests waiting, at the send hour: "3 marketing
+  requests approved today: veto by 9:00 am tomorrow". Each request has its title, the requester (with photo), the
+  manager who approved it, type, due date, a short summary, and **Open** and **Veto** links. Veto opens the request page
+  with the veto dialog (sign-in first); nothing changes until it is confirmed there. Sent through `notify()` as
+  action-needed (staging: the Outbox). Requests approved after the email are in the next working day's.
+- **The window:** closes the next working day after that email at the close hour. Weekends roll forward (Monday to
+  Friday; the portal has no holiday calendar).
+- **Settings** (with the reviewers in Process): **time zone** (default **America/New_York**), **send hour** (default
+  **5:00 pm**), **close hour** (default **9:00 am**). The Worker's cron runs hourly in UTC (`0 * * * *`,
+  `src/lib/final-review.ts`); each run works out the local time with the time zone, so daylight saving time needs
+  nothing.
+- **Queue:** final reviewers see **Approvals → In final review** (with Approve now and Veto), and Home lists them.
+- **Data** (migration `0012`, additive): the table's `CHECK` on `status` can't change without rebuilding the table, so
+  the two new statuses are views: _in final review_ is stored as `pending_approval` + `final_review = 'review'`,
+  _vetoed_ as `rejected` + `final_review = 'vetoed'` (`virtualStatus` / `storedStatus` / `statusSql` in `workflow.js`).
+  Also `final_review_at`, `_by`, `_day`, `_closes_at`, `final_decided_by`, `_at`, `veto_reason`, and
+  `final_review_digests` (one email per reviewer per day). Requests approved before it was switched on are unaffected.
+- **Staging:** no cron; `POST /__staging/final-review` (CI key) `{ action: 'digest' }` sends the email as at the send
+  hour, `{ action: 'close' }` closes every window. "Reset the demo" names Riley Director as the final reviewer, with one
+  request in final review and one vetoed.
+
 ## Files already in the Asset Library
 
 Owner's decision (10 Dec 2026): "If we have it in the library we already have it and just need to know they are
@@ -300,31 +337,32 @@ in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`s
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.
 
-| Path                                                | What                                                                                                         |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `scripts/build-static.mjs`, `src/lib/static.ts`     | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
-| `src/index.ts`                                      | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
-| `src/lib/access.ts`, `src/lib/yondr-session.js`     | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
-| `src/api/requests.ts`                               | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
-| `src/api/conversation.ts`                           | Comments, questions (blocking or not), answers, internal notes                                               |
-| `src/api/files.ts`                                  | Uploads to and downloads from R2, with permission checks; the duplicate check; Asset Library references      |
-| `src/lib/library.ts`, `public/js/lib/library.js`    | "Already in the Asset Library": asks the library as the person; the choice dialog                            |
-| `src/api/reports.ts`                                | Report figures and CSV export                                                                                |
-| `src/api/admin.ts`, `src/api/me.ts`                 | People, roles, routing per type; profile, directory                                                          |
-| `src/lib/notify.ts`                                 | In-app notifications, email (Resend) and Slack                                                               |
-| `src/cron.ts`                                       | Reminders (weekdays, twice a day)                                                                            |
-| `public/js/shared/catalog.js`                       | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
-| `public/js/shared/workflow.js`                      | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
-| `public/js/app.js`, `public/js/views/*`             | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
-| `public/js/lib/brief-ui.js`                         | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
-| `src/api/assist.ts`                                 | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
-| `src/api/projects.ts`, `public/js/lib/work.js`      | Projects (list, page, create, edit, members) and "Your work" (`GET /api/work`)                               |
-| `src/lib/profile.ts`, `public/js/lib/profile-ui.js` | The requester profile (directory first) and its snapshot at submit; the profile form and confirm card        |
-| `public/css/*`                                      | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
-| `migrations/`                                       | D1 schema (`yondr-marketing-requests-db`)                                                                    |
-| `test/`                                             | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
-| `e2e/`                                              | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
-| `src/lib/staging.ts`, `src/lib/test-people.js`      | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
+| Path                                                          | What                                                                                                         |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `scripts/build-static.mjs`, `src/lib/static.ts`               | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
+| `src/index.ts`                                                | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
+| `src/lib/access.ts`, `src/lib/yondr-session.js`               | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
+| `src/api/requests.ts`                                         | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
+| `src/api/conversation.ts`                                     | Comments, questions (blocking or not), answers, internal notes                                               |
+| `src/api/files.ts`                                            | Uploads to and downloads from R2, with permission checks; the duplicate check; Asset Library references      |
+| `src/lib/library.ts`, `public/js/lib/library.js`              | "Already in the Asset Library": asks the library as the person; the choice dialog                            |
+| `src/api/reports.ts`                                          | Report figures and CSV export                                                                                |
+| `src/api/admin.ts`, `src/api/me.ts`                           | People, roles, routing per type; profile, directory                                                          |
+| `src/lib/notify.ts`                                           | In-app notifications, email (Resend) and Slack                                                               |
+| `src/cron.ts`                                                 | Reminders (weekdays, twice a day)                                                                            |
+| `src/lib/final-review.ts`, `public/js/shared/final-review.js` | Final review: the hourly run (close windows, the daily email) and the window maths (time zones, DST)         |
+| `public/js/shared/catalog.js`                                 | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
+| `public/js/shared/workflow.js`                                | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
+| `public/js/app.js`, `public/js/views/*`                       | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
+| `public/js/lib/brief-ui.js`                                   | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
+| `src/api/assist.ts`                                           | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
+| `src/api/projects.ts`, `public/js/lib/work.js`                | Projects (list, page, create, edit, members) and "Your work" (`GET /api/work`)                               |
+| `src/lib/profile.ts`, `public/js/lib/profile-ui.js`           | The requester profile (directory first) and its snapshot at submit; the profile form and confirm card        |
+| `public/css/*`                                                | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
+| `migrations/`                                                 | D1 schema (`yondr-marketing-requests-db`)                                                                    |
+| `test/`                                                       | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
+| `e2e/`                                                        | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
+| `src/lib/staging.ts`, `src/lib/test-people.js`                | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
 
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
@@ -423,6 +461,7 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
   the staging ribbon; production answers 404 for every `/__staging/` path (`test/staging.test.ts`), and
   `npm run check:staging` fails if `public/` ever mentions it or the staging guards go. The end-to-end tests stand in for
   a real owner with a CI-key-only cookie (`POST /__staging/test-login` `{ as_owner: true }`), never a real account;
+- **final review** (CI key): `POST /__staging/final-review` `{ action: 'digest' | 'close' }` (see _Final review_);
 - **age** (CI key): `POST /__staging/age` `{ ref, days, due_date? }` moves a request's history back, so the sample data
   and tests can show a quiet or overdue request.
 
