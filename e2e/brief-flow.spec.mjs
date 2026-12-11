@@ -188,6 +188,9 @@ test('"Something else" from Home, and "Make another request"', async ({ browser 
   await page.locator('label.chip', { hasText: 'Partners & distributors' }).click();
   await cont(page).click();
   await page.locator('#f-description').fill('About 100 words and our logo, in their template.');
+  // No new photos or video, so no media release (README "Media releases").
+  await page.locator('[data-field="new_media"] label.choice', { hasText: /^No$/ }).click();
+  await expect(page.locator('#media-release')).toHaveCount(0);
   await cont(page).click(); // → Message
   await cont(page).click(); // → Examples
   await cont(page).click(); // → Timing
