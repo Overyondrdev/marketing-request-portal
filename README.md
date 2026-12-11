@@ -325,7 +325,7 @@ no-store` in a sandbox.
   **Operations contact for media releases** (a person or team address chosen there with the directory picker; settings
   key `release_ops_contact`; once a day per person). With no contact set, the text shows without a button, and admins
   see a setup prompt. The same page lists **open requests with photos or video** (their release state), including those started before the rule.
-- **Requests already in flight** (migration `0010_media_releases.sql`): open video and photo requests (by the same
+- **Requests already in flight** (migration `0011_media_releases.sql`): open video and photo requests (by the same
   rules) were marked _Media release: needed_ with a gentle prompt to the requester; `release_required` stays NULL for
   them, so nothing they're doing is blocked. Requests submitted from now on have `release_required = 1`.
 - Staging's demo has one example per state (fictional sample forms and releases; the Operations contact is the
