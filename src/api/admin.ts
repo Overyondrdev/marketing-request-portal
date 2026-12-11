@@ -1,6 +1,6 @@
 // Admin: people and roles (admins), request-type settings and routing (leads and admins), audit log.
 
-import { TYPES, TYPE_BY_ID } from '../../public/js/shared/catalog.js';
+import { TYPES, TYPE_BY_ID, VERTICALS } from '../../public/js/shared/catalog.js';
 import { PROCESS_SETTINGS, ROLES } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
@@ -67,6 +67,14 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
   if ('name' in b) set('name', str(b.name, 80) || null);
   if ('title' in b) set('title', str(b.title, 80) || null);
   if ('department' in b) set('department', str(b.department, 80) || null);
+  if ('vertical' in b) {
+    const v = str(b.vertical, 40);
+    const known = VERTICALS.find((x: string) => x.toLowerCase() === v.toLowerCase());
+    if (v && !known) fail(400, `Choose one of Yondr’s verticals: ${VERTICALS.join(', ')}.`);
+    set('vertical', known || null);
+  }
+  if ('region' in b) set('region', str(b.region, 60) || null);
+  if ('territory' in b) set('territory', str(b.territory, 80) || null);
   if ('manager_email' in b) {
     const m = b.manager_email ? String(b.manager_email).trim().toLowerCase() : null;
     if (m && (!isEmail(m) || !allowedDomain(env, m) || m === email)) fail(400, 'Choose a different Yondr colleague as manager.');

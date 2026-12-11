@@ -26,6 +26,7 @@ export interface Me {
   title: string | null;
   vertical: string | null;
   region: string | null;
+  territory?: string | null;
   profile_confirmed_at: string | null;
   email_updates: boolean;
   tour_done_at: string | null;
@@ -100,6 +101,7 @@ function toMe(env: Env, row: any): Me {
     title: row.title,
     vertical: row.vertical ?? null,
     region: row.region ?? null,
+    territory: row.territory ?? null,
     profile_confirmed_at: row.profile_confirmed_at ?? null,
     email_updates: !!row.email_updates,
     tour_done_at: row.tour_done_at,
