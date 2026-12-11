@@ -93,7 +93,7 @@ test('a manager approves: the request is in final review, and the requester sees
     await page.goto(`/requests/${refs.veto}`);
     await settle(page);
     await expect(page.locator('.rq-badges')).toContainText('Approved · in final review');
-    await expect(page.locator('.trk-now')).toContainText(/Approved by your manager\. Final review closes 9:00 am E[SD]T/);
+    await expect(page.locator('.trk-note')).toContainText(/Approved by your manager\. Final review closes 9:00 am E[SD]T/);
     await expectCleanLayout(page, `request in final review at ${width}px`, OPTS);
     await shot(page, `14-in-final-review-${width === 375 ? '375' : 'desktop'}`);
     await page.context().close();
