@@ -47,7 +47,12 @@
   ],
 
   // Briefs' reference files and deliverables. Private: files are only served through the Worker, after a permission check.
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-files" }],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "yondr-marketing-requests-files" },
+    // The licensed brand fonts (Exposure, Milling; 205TF), shared by every signed-in tool and read only here
+    // (src/lib/yondr-fonts.js serves /fonts/* after the sign-in). Never in the repository (public); handbook 13 "Brand type".
+    { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
+  ],
 
   // Reminders: approvals waiting, proofs waiting for review, due soon and overdue work. Weekdays 14:05 and 19:05 UTC
   // (9:05 and 14:05 US Eastern in winter).
@@ -87,7 +92,11 @@
           "migrations_dir": "migrations",
         },
       ],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-staging-files" }],
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "yondr-marketing-requests-staging-files" },
+        // The same read-only brand fonts as production (no data in it; scripts/staging-rules.mjs allows only this one).
+        { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
+      ],
       // No reminder emails on staging.
       "triggers": { "crons": [] },
     },

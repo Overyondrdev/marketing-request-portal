@@ -34,6 +34,14 @@ jobs:
       # Bundles the Worker exactly as a deploy would, without deploying. Needs no Cloudflare credentials.
       - run: npx wrangler deploy --dry-run --outdir dist
       - run: npm audit --audit-level=high
+      # Every signed-in tool uses the same brand type (handbook 13 "Brand type"): unchanged copies of the canonical files.
+      - name: Brand type copies match overyondr-website-v1 scripts/shared
+        run: |
+          base=https://raw.githubusercontent.com/Overyondrdev/overyondr-website-v1/main/scripts/shared
+          curl -fsSL "$base/fonts.js" -o "$RUNNER_TEMP/fonts.js"
+          curl -fsSL "$base/yondr-type.css" -o "$RUNNER_TEMP/yondr-type.css"
+          cmp "$RUNNER_TEMP/fonts.js" src/lib/yondr-fonts.js || { echo "src/lib/yondr-fonts.js differs from overyondr-website-v1/scripts/shared/fonts.js"; exit 1; }
+          cmp "$RUNNER_TEMP/yondr-type.css" public/css/yondr-type.css || { echo "public/css/yondr-type.css differs from overyondr-website-v1/scripts/shared/yondr-type.css"; exit 1; }
 
 # Deploys are done by Cloudflare Workers Builds (Git integration) on merge to main, not by Actions,
 # so no Cloudflare secrets live in GitHub. See docs/setup.md.
