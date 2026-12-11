@@ -448,6 +448,12 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
 - **reset**: `POST /__staging/reset` empties staging and recreates the test people;
+- **Yondr Tasks' twin** (staging has one database for the demo and the end-to-end tests): a CI reset with no body
+  (the tests) marks the database as the tests', and every call to Tasks' twin then carries `X-Staging-Scope: e2e`, so
+  their projects land in Tasks' tests' database, never its demo. `{ demo: true }` (`npm run seed:staging`) and **Reset
+  the demo** mark it as the demo again; after seeding, the link ids we have go to Tasks' twin
+  (`POST /__staging/tasks-sync`, CI key; `syncTasksDemo` in `src/lib/tasks.ts`), which drops the projects of earlier
+  seeds, so its demo keeps one project per request. Production sends neither;
 - **the owner's role bar and walkthrough** (`src/lib/staging-roles.ts`): signed in with their own Yondr account, an
   owner (`OWNER_EMAILS` on the staging Worker) sees a bar at the very top of every page with **Requester · Approver ·
   Worker**, "You're viewing as …", **Back to me** and **Walkthrough**. One click switches the whole app to Sam Requester,
