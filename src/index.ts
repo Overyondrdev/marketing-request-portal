@@ -23,6 +23,7 @@ import {
 import { decideSuggestion, listSuggestions, suggestManager, withdrawSuggestion } from './api/managers';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
+import { applyLines, previewLines } from './api/reporting-lines';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { assistBrief, assistStatus } from './api/assist';
@@ -107,6 +108,8 @@ const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/reports\/export\.csv$/, (env, _c, me, _r, url) => exportCsv(env, me, url)],
   ['GET', /^\/api\/admin\/people$/, (env, _c, me) => people(env, me)],
   ['PUT', /^\/api\/admin\/people\/([^/]+)$/, (env, ctx, me, req, _u, [email]) => savePerson(env, ctx, me, email, req)],
+  ['POST', /^\/api\/admin\/reporting-lines\/preview$/, (env, _c, me, req) => previewLines(env, me, req)],
+  ['POST', /^\/api\/admin\/reporting-lines\/apply$/, (env, _c, me, req) => applyLines(env, me, req)],
   ['GET', /^\/api\/admin\/types$/, (env, _c, me) => types(env, me)],
   ['PUT', /^\/api\/admin\/types\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => saveType(env, me, id, req)],
   ['GET', /^\/api\/admin\/process$/, (env, _c, me) => getProcess(env, me)],

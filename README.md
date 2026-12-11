@@ -77,7 +77,25 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   routing and get a bell/email; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
   directory) and moves the person's drafts to the new manager, _Decline_ keeps the old one (with an optional note).
   `GET/POST /api/admin/manager-suggestions[/:id]`, `src/api/managers.ts`, table `manager_suggestions` (migration
-  `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way. At submit each request keeps a snapshot
+  `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way.
+  People also sets a person's vertical, region and **territory** (`users.territory`, migration `0010_territory.sql`: the
+  states or area within the region, e.g. `CA/HI`; the directory has none).
+- **Import reporting lines** (admins; People & routing → People → _Import reporting lines_; `src/api/reporting-lines.ts`):
+  paste an org chart from a spreadsheet (tab-separated) or a CSV, one person per row: name or email, manager (name or
+  email), and optionally vertical, region, title, territory, with or without a header row. Blank cells change nothing.
+  `POST /api/admin/reporting-lines/preview { text }` matches each name to **exactly one** person in the people directory
+  (or the portal's own named people) and returns the plan without writing; a name that matches no one or several people
+  is _unresolved_ (with the closest names offered, never picked) and nothing is written for its row; so is a person
+  listed twice, someone as their own manager, or a deactivated manager. `POST /api/admin/reporting-lines/apply
+{ text, source, confirm: true }` re-plans on the server and applies the ready rows: the manager counts as decided
+  (`manager_approved_at`, wins over the directory), drafts waiting on the old manager move to the new one, managers who
+  can't approve yet are marked as approvers, people who haven't signed in get their row (as _Add person_ does), and every
+  change is audited (`person_updated` with the `source` label, plus one `reporting_lines_imported`). No emails are sent.
+- **Region defaults.** "Which regions will it be used in?" is pre-selected from the requester's region
+  (`REGION_DEFAULTS`/`regionsFor` in `public/js/shared/catalog.js`; "South/Central US", "Western US" → United States),
+  and from their territory when the region alone doesn't say: a territory made only of US states (upper-case codes such
+  as `MI/IL`, `North TX/OK`, `So CA`, or full names such as `Colorado/Utah`) counts as the United States.
+- At submit each request keeps a snapshot
   (`requester_name`, `_title`, `_vertical`, `_department`, `_region`, `_manager`), shown as _Requested by_ on the brief.
   Staging uses the fictional `TEST_DIRECTORY` (`src/lib/test-people.js`), never the real directory.
 - **Suggest answers from this** (under the _In your own words_ box). The person gets suggested answers to the other

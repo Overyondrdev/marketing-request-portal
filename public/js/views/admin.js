@@ -26,7 +26,7 @@ import {
   plural,
 } from '../lib/ui.js';
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
-import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
+import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, VERTICALS, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
 import { releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 
 const TABS = [
@@ -222,6 +222,7 @@ async function peopleTab(out, auditOnly) {
           ${ROLES.map((r) => html`<option value="${r}">${ROLE_LABELS[r]}</option>`)}
           <option value="approver">Approvers</option>
         </select>
+        ${d.can_edit_roles ? html`<button type="button" class="btn" data-import>${icon('upload', 18)}Import reporting lines</button>` : ''}
         <button type="button" class="btn primary" data-add>${icon('plus', 18)}Add person</button>
       </div>
       <div class="role-key">
@@ -384,6 +385,13 @@ async function peopleTab(out, auditOnly) {
     roleFilter = e.target.value;
     rows();
   });
+  out.querySelector('[data-import]')?.addEventListener('click', async () => {
+    if (await importLines()) {
+      d = await api.get('/api/admin/people');
+      Object.assign(names, Object.fromEntries(d.people.map((p) => [p.email, p.name])));
+      rows();
+    }
+  });
   out.querySelector('[data-add]').addEventListener('click', async () => {
     const v = await personDialog(null, d);
     if (!v) return;
@@ -392,6 +400,136 @@ async function peopleTab(out, auditOnly) {
     if (!d.can_edit_roles) delete v.role;
     save(email, v, `${v.name || email} added.`);
   });
+}
+
+// ------------------------------------------------------------------ import reporting lines (admins)
+// Paste an org chart (src/api/reporting-lines.ts): preview first, then apply only after confirming.
+const FIELD_LABEL = {
+  name: 'name',
+  manager_email: 'manager',
+  vertical: 'vertical',
+  region: 'region',
+  title: 'title',
+  territory: 'territory',
+};
+async function importLines() {
+  let text = '';
+  let source = '';
+  for (;;) {
+    const v = await dialog({
+      title: 'Import reporting lines',
+      text: 'Paste rows from a spreadsheet or a CSV: one person per row. Names are matched to the Yondr directory; nothing changes until you confirm the preview.',
+      confirm: 'Preview',
+      wide: true,
+      body: html`<div class="field">
+          <label class="label" for="rl-text">Rows <span class="req">*</span></label
+          ><textarea class="textarea mono" id="rl-text" name="text" rows="10" required autofocus spellcheck="false">${text}</textarea
+          ><span class="hint"
+            >Columns, with or without a header row: <strong>name or email</strong>, <strong>manager</strong> (name or email), vertical,
+            region, title, territory. Blank cells change nothing. A person’s manager approves their requests.</span
+          >
+        </div>
+        <div class="field">
+          <label class="label" for="rl-source">What is this? (for the audit log)</label
+          ><input
+            class="input"
+            id="rl-source"
+            name="source"
+            maxlength="200"
+            value="${source}"
+            placeholder="e.g. Org chart: Sales, from the VP"
+          />
+        </div>`,
+    });
+    if (!v) return false;
+    text = v.text;
+    source = v.source;
+    let p;
+    try {
+      p = await api.post('/api/admin/reporting-lines/preview', { text });
+    } catch (e) {
+      toast(e.message, { error: true });
+      continue;
+    }
+    const s = p.summary;
+    const ready = p.rows.filter((r) => r.status === 'ready');
+    const unresolved = p.rows.filter((r) => r.status === 'unresolved');
+    const change = (k, c) =>
+      k === 'manager_email'
+        ? html`<li>manager → <strong>${c.to}</strong>${c.from ? html` <span class="muted">(was ${c.from})</span>` : ''}</li>`
+        : html`<li>
+            ${FIELD_LABEL[k] || k} → <strong>${c.to}</strong>${c.from ? html` <span class="muted">(was ${c.from})</span>` : ''}
+          </li>`;
+    const go = await dialog({
+      title: 'Check the import',
+      text: `${s.rows} rows: ${s.ready} to update${s.new_people ? ` (${s.new_people} not in the portal yet)` : ''}, ${s.unchanged} already up to date, ${s.unresolved} unresolved.`,
+      wide: true,
+      confirm: ready.length || p.approvers.length ? `Apply ${ready.length} ${ready.length === 1 ? 'change' : 'changes'}` : 'Done',
+      alt: 'Back to edit',
+      tone: 'primary',
+      body: html`<div class="rl-preview">
+        ${
+          unresolved.length
+            ? html`<section aria-labelledby="rl-unres">
+                <h3 id="rl-unres" class="rl-h">Unresolved (nothing is written for these)</h3>
+                <ul class="rl-list">
+                  ${unresolved.map(
+                    (r) =>
+                      html`<li class="rl-bad">
+                        <strong>Row ${r.line}: ${r.input.person || '—'}</strong>${r.input.manager ? html` → ${r.input.manager}` : ''}
+                        <ul>
+                          ${r.problems.map((x) => html`<li>${x}</li>`)}
+                        </ul>
+                        ${r.candidates.length ? html`<p class="small muted">Did you mean: ${r.candidates.map((c) => `${c.name} (${c.email})`).join('; ')}?</p>` : ''}
+                      </li>`,
+                  )}
+                </ul>
+              </section>`
+            : ''
+        }
+        ${
+          p.approvers.length
+            ? html`<section aria-labelledby="rl-appr">
+                <h3 id="rl-appr" class="rl-h">Become approvers</h3>
+                <p class="small">
+                  ${p.approvers.map((a) => `${a.name} (${a.email})`).join('; ')}: they manage someone here and can’t approve yet.
+                </p>
+              </section>`
+            : ''
+        }
+        ${
+          ready.length
+            ? html`<section aria-labelledby="rl-ready">
+                <h3 id="rl-ready" class="rl-h">Changes</h3>
+                <ul class="rl-list">
+                  ${ready.map(
+                    (r) =>
+                      html`<li>
+                        <strong>${r.person.name}</strong>
+                        <span class="tiny muted">${r.person.email}${r.is_new ? ' · new to the portal' : ''}</span>
+                        <ul>
+                          ${Object.entries(r.changes).map(([k, c]) => change(k, c))}
+                        </ul>
+                      </li>`,
+                  )}
+                </ul>
+              </section>`
+            : html`<p class="small muted">Nothing to change.</p>`
+        }
+      </div>`,
+    });
+    if (go === 'alt') continue;
+    if (!go || (!ready.length && !p.approvers.length)) return false;
+    try {
+      const r = await api.post('/api/admin/reporting-lines/apply', { text, source, confirm: true });
+      toast(
+        `Imported: ${r.applied} updated${r.approvers ? `, ${r.approvers} new approvers` : ''}${r.unresolved.length ? `, ${r.unresolved.length} unresolved` : ''}.`,
+      );
+      return true;
+    } catch (e) {
+      toast(e.message, { error: true });
+    }
+  }
 }
 
 function personDialog(p, d) {
@@ -434,6 +572,21 @@ function personDialog(p, d) {
           <option value="">—</option>
           ${DEPARTMENTS.map((x) => html`<option ${p?.department === x ? 'selected' : ''}>${x}</option>`)}
         </select>
+      </div>
+      <div class="field">
+        <label class="label" for="pd-vertical">Vertical</label
+        ><select class="select" id="pd-vertical" name="vertical">
+          <option value="">—</option>
+          ${VERTICALS.map((x) => html`<option ${p?.vertical === x ? 'selected' : ''}>${x}</option>`)}
+        </select>
+      </div>
+      <div class="field">
+        <label class="label" for="pd-region">Region</label
+        ><input class="input" id="pd-region" name="region" value="${p?.region || ''}" maxlength="60" placeholder="e.g. Western US" />
+      </div>
+      <div class="field">
+        <label class="label" for="pd-territory">Territory</label
+        ><input class="input" id="pd-territory" name="territory" value="${p?.territory || ''}" maxlength="80" placeholder="e.g. CA/HI" />
       </div>
       <div class="field">
         <label class="label" for="pd-mgr">Manager (default approver)</label
@@ -493,7 +646,8 @@ function auditTab(out, audit, people) {
       det = JSON.parse(a.detail || '{}');
     } catch {}
     if (a.action === 'person_updated') {
-      const parts = Object.entries(det).map(([k, v]) =>
+      const { source, via, ...rest } = det;
+      const parts = Object.entries(rest).map(([k, v]) =>
         k === 'role'
           ? `role → ${ROLE_LABELS[v] || v}`
           : k === 'is_approver'
@@ -508,7 +662,12 @@ function auditTab(out, audit, people) {
                 ? `manager → ${v ? nameOf(v, names) : 'none'}`
                 : `${k.replace('_', ' ')} → ${v ?? '—'}`,
       );
-      return html`updated <strong>${nameOf(a.target, names)}</strong>: ${parts.join(', ')}`;
+      return html`updated <strong>${nameOf(a.target, names)}</strong>:
+        ${parts.join(', ')}${source ? html` <span class="muted">(${source})</span>` : ''}`;
+    }
+    if (a.action === 'reporting_lines_imported') {
+      return html`imported reporting lines${det.source ? html` (${det.source})` : ''}: ${det.updated ?? 0}
+      updated${det.new_approvers ? `, ${det.new_approvers} new approvers` : ''}${det.unresolved ? `, ${det.unresolved} unresolved` : ''}`;
     }
     if (a.action === 'type_updated') {
       return html`changed routing for <strong>${typeName(a.target)}</strong>: ${det.enabled ? 'on' : 'off'},

@@ -2150,12 +2150,93 @@ export const REGION_DEFAULTS = [
   { regions: ['Europe'], names: ['europe', 'eu', 'emea'] },
   { regions: ['Global'], names: ['global', 'worldwide'] },
 ];
+// US states, for territories written as states ("MI/IL", "North TX/OK", "So CA", "Colorado/Utah"; org charts, Dec
+// 2026). Conservative: a territory counts as the United States only when every part of it is a state, as an upper-case
+// two-letter code or a full name (Georgia's name is left out: it is also a country; "GA" counts). Parts may start with
+// a direction ("North TX", "So CA").
+const US_STATE_CODES =
+  'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(
+    ' ',
+  );
+const US_STATE_NAMES = [
+  'alabama',
+  'alaska',
+  'arizona',
+  'arkansas',
+  'california',
+  'colorado',
+  'connecticut',
+  'delaware',
+  'florida',
+  'hawaii',
+  'idaho',
+  'illinois',
+  'indiana',
+  'iowa',
+  'kansas',
+  'kentucky',
+  'louisiana',
+  'maine',
+  'maryland',
+  'massachusetts',
+  'michigan',
+  'minnesota',
+  'mississippi',
+  'missouri',
+  'montana',
+  'nebraska',
+  'nevada',
+  'new hampshire',
+  'new jersey',
+  'new mexico',
+  'new york',
+  'north carolina',
+  'north dakota',
+  'ohio',
+  'oklahoma',
+  'oregon',
+  'pennsylvania',
+  'rhode island',
+  'south carolina',
+  'south dakota',
+  'tennessee',
+  'texas',
+  'utah',
+  'vermont',
+  'virginia',
+  'washington',
+  'west virginia',
+  'wisconsin',
+  'wyoming',
+];
+const DIRECTION = /^(?:north|south|east|west|central|northern|southern|eastern|western|so|no|upstate|downstate)\.?\s+/i;
 /**
- * The region options to pre-select for a requester's region ('' or unknown → none).
+ * Is this territory only US states?
+ * @param {string} territory
+ */
+export function onlyUsStates(territory) {
+  const parts = String(territory || '')
+    .split(/\s*(?:\/|,|;|&|\+|\band\b)\s*/i)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!parts.length) return false;
+  return parts.every((x) => {
+    // A full state name first ("North Carolina", "West Virginia"), then a direction in front of a state ("North TX").
+    if (US_STATE_NAMES.includes(x.toLowerCase().replace(/\s+/g, ' '))) return true;
+    const y = x.replace(DIRECTION, '');
+    return US_STATE_CODES.includes(y) || US_STATE_NAMES.includes(y.toLowerCase().replace(/\s+/g, ' '));
+  });
+}
+/**
+ * The region options to pre-select for a requester's region ('' or unknown → none). Their territory (states) counts
+ * too, when the region alone doesn't say.
  * @param {string} region
+ * @param {string} [territory]
  * @returns {string[]}
  */
-export function regionsFor(region) {
+export function regionsFor(region, territory = '') {
+  if (territory && !regionsFor(region).length) return onlyUsStates(territory) ? ['United States'] : regionsFor(territory);
+  if (onlyUsStates(region)) return ['United States'];
   const r = String(region || '')
     .toLowerCase()
     .replace(/[^a-z0-9.&\- ]+/g, ' ')
