@@ -12,7 +12,9 @@ const H = { 'x-requested-with': 'mrp' };
 const OPTS = {
   cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .rcard`,
   ignore: `${LAYOUT_DEFAULTS.ignore}, [role="note"][aria-label="Staging"]`,
-  overlays: `${LAYOUT_DEFAULTS.overlays}, .wiz-foot`,
+  // `.loop-stack li`: "who's in the loop" is a pile of avatars overlapping by 6 px on purpose, each on its own solid
+  // background with a white ring, so one person's initials may sit on the edge of the photo beside it.
+  overlays: `${LAYOUT_DEFAULTS.overlays}, .wiz-foot, .loop-stack li`,
 };
 const PHOTO = (who) => `https://lh3.googleusercontent.com/a/stand-in-${who}=s96-c`;
 
