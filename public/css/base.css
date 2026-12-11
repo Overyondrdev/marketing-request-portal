@@ -1695,6 +1695,13 @@ details.faq p {
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-start;
+    min-width: 0;
+  }
+  /* "Waiting on …" and the due date wrap onto two lines on a phone instead of widening the row (Milling is wider). */
+  .req-row .side-meta > .row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    min-width: 0;
   }
   .card.pad {
     padding: 18px;
