@@ -42,7 +42,13 @@ async function cookieFor(who) {
 
 /** Staging: empty the portal and recreate the test people (POST /__staging/reset). */
 export async function resetStaging() {
-  const res = await fetch(BASE + '/__staging/reset', { method: 'POST', headers: { 'x-staging-key': KEY } });
+  // { demo: true }: the database holds the demo now (not the end-to-end tests' data), so Yondr Tasks' twin puts these
+  // requests' projects in its demo (src/lib/staging.ts tasksScope).
+  const res = await fetch(BASE + '/__staging/reset', {
+    method: 'POST',
+    headers: { 'x-staging-key': KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ demo: true }),
+  });
   if (!res.ok) throw new Error(`reset: ${res.status} ${await res.text()}`);
 }
 
@@ -75,6 +81,11 @@ const age = STAGING
     }
   : null;
 const { count } = await seedDemo({ call, age, log: (m) => console.log(m) });
+if (STAGING) {
+  // Yondr Tasks' twin: keep the projects of these requests, drop the ones from earlier seeds.
+  const res = await fetch(BASE + '/__staging/tasks-sync', { method: 'POST', headers: { 'x-staging-key': KEY } });
+  console.log(`Yondr Tasks demo: ${res.ok ? JSON.stringify(await res.json()) : `not synced (${res.status})`}`);
+}
 console.log(
   `\nSeeded ${count} requests. ${STAGING ? 'Sign in on staging as' : 'Try X-Dev-Email (or DEV_EMAIL) as'} any of:\n  ${Object.values(P).join('\n  ')}`,
 );

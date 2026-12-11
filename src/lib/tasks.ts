@@ -30,7 +30,7 @@ import { releaseBlocks } from '../../public/js/shared/workflow.js';
 import { now, parse } from './http';
 import { notify } from './notify';
 import { quietly } from './resilience';
-import { isStaging } from './staging';
+import { isStaging, tasksScope } from './staging';
 import { forwardCookie, libraryBase } from './library';
 
 const TASKS_ORIGIN = 'https://tasks.overyondrdev.com'; // the host is not used for routing over a binding
@@ -125,6 +125,9 @@ export async function payloadFor(env: Env, r: any, link: TasksLink) {
 async function callLink(env: Env, path: string, init: RequestInit = {}) {
   const b = binding(env);
   if (!b || typeof b.fetch !== 'function') throw new Error('no TASKS binding');
+  // Staging only: our one database holds either the demo or the end-to-end tests' data; Tasks' twin puts the tests'
+  // projects in its tests' database (src/lib/staging.ts tasksScope). Never sent in production.
+  const scope = await tasksScope(env);
   return b.fetch(
     new Request(TASKS_ORIGIN + path, {
       ...init,
@@ -132,6 +135,7 @@ async function callLink(env: Env, path: string, init: RequestInit = {}) {
         accept: 'application/json',
         'content-type': 'application/json',
         'user-agent': 'yondr-marketing-requests',
+        ...(scope ? { 'x-staging-scope': scope } : {}),
         ...(init.headers || {}),
       },
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -214,6 +218,26 @@ export async function releaseTasksHold(env: Env, requestId: number) {
     .bind(now(), now(), requestId)
     .run();
   if (res.meta.changes) await quietly('tasks project', () => pushRequest(env, requestId));
+}
+
+/**
+ * Staging only, after the demo is seeded again: send Tasks' twin the link ids we have, so it drops the projects of
+ * earlier seeds (its demo keeps one project per request). Not while we hold the tests' data. Never throws.
+ */
+export async function syncTasksDemo(env: Env): Promise<{ synced: boolean; removed?: number }> {
+  if (!isStaging(env) || (await tasksScope(env)) !== 'demo' || !binding(env)) return { synced: false };
+  try {
+    const { results } = await env.DB.prepare('SELECT link_id FROM tasks_links').all<{ link_id: string }>();
+    const res = await callLink(env, '/link/staging/requests-demo', {
+      method: 'POST',
+      body: JSON.stringify({ keep: results.map((r) => r.link_id) }),
+    });
+    const b = (await res.json().catch(() => null)) as any;
+    return res.ok ? { synced: true, removed: Number(b?.removed) || 0 } : { synced: false };
+  } catch (e) {
+    console.error('Yondr Tasks demo sync failed', (e as Error)?.message);
+    return { synced: false };
+  }
 }
 
 /** New people on a linked request (assigned later): keep the Tasks project in step. Never throws. */
