@@ -4,7 +4,8 @@
 // the portal (type_settings); everything else is edited here. README "Adding or changing a request type".
 //
 // Field types: text, textarea, select, cards (big single-choice tiles), multi (chips), date, daterange, number,
-// money, url, links (several URLs), toggle, address.
+// quantity (how many to print or order: a whole number, or QTY_UNKNOWN when they don't know yet), money, url, links
+// (several URLs), toggle, address.
 // showIf: { field, equals | in | truthy } shows a question only when it applies.
 // An option whose value is 'other' or 'Other' ("Something else") gets its own required text question right after it,
 // `<id>_other`, shown only when that option is chosen (withOther; `otherLabel` words it).
@@ -32,6 +33,14 @@
  *   requiresApproval: boolean, deliverables: string, fields: Field[], adLibrary?: boolean, titleExample?: string,
  *   departments?: string[], verticals?: string[] }} RequestType
  */
+
+// How many to print or order (owner, Dec 2026: "unknown should be an option, and people just put a number in"): a
+// whole number, or QTY_UNKNOWN. Older briefs may hold a number as text ("1,500") or words ("500–1000"): migrateBrief
+// tidies drafts, formatAnswer shows either.
+export const QTY_UNKNOWN = 'unknown';
+export const QTY_MAX = 1000000;
+export const QTY_HELP = 'Not sure yet? Choose Unknown: the marketing team can help you estimate.';
+const QUANTITY = { type: 'quantity', min: 1, max: QTY_MAX, help: QTY_HELP };
 
 export const CATEGORIES = [
   { id: 'content', name: 'Copy & content', blurb: 'Words: copy, articles, case studies, press, internal comms', icon: 'pen' },
@@ -631,8 +640,7 @@ export const TYPES = [
       {
         id: 'print_qty',
         label: 'How many printed copies?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         required: true,
         showIf: { field: 'usage', in: ['Printed'] },
       },
@@ -726,8 +734,7 @@ export const TYPES = [
       {
         id: 'print_qty',
         label: 'How many printed leave-behinds?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Printed leave-behinds'] },
       },
@@ -869,11 +876,14 @@ export const TYPES = [
           'Other',
         ],
       },
+      // How many is a plain number or Unknown (owner, Dec 2026); the breakdown by size stays as words. `quantities`
+      // was required before this: older briefs keep their answer.
+      { id: 'print_qty', label: 'How many in total?', ...QUANTITY, required: true },
       {
         id: 'quantities',
-        label: 'Quantities and sizes',
+        label: 'Sizes, and how many of each',
         type: 'textarea',
-        required: true,
+        weight: 2,
         placeholder: 'e.g. 20 posters 18×24", 2 banners 3×6\'',
       },
       {
@@ -1246,16 +1256,14 @@ export const TYPES = [
       {
         id: 'handout_qty',
         label: 'How many handouts?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Handouts or one-pagers'] },
       },
       {
         id: 'swag_qty',
         label: 'How many giveaways?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Swag / giveaways'] },
       },
@@ -1357,11 +1365,12 @@ export const TYPES = [
         required: true,
         options: ['T-shirts', 'Hoodies or jackets', 'Hats', 'Stickers', 'Tote bags', 'Water bottles', 'Notebooks', 'Gift boxes', 'Other'],
       },
+      { id: 'swag_qty', label: 'How many in total?', ...QUANTITY, required: true },
       {
         id: 'quantities',
-        label: 'Quantities and sizes',
+        label: 'Sizes, and how many of each',
         type: 'textarea',
-        required: true,
+        weight: 2,
         placeholder: 'e.g. 50 tees: 10 S, 20 M, 15 L, 5 XL',
       },
       { id: 'recipients', label: 'Who is it for?', type: 'text', weight: 2 },
@@ -1637,6 +1646,31 @@ const isEmpty = (v) =>
   (Array.isArray(v) && v.length === 0) ||
   (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => x === '' || x == null));
 
+/**
+ * Read a quantity answer: { unknown: true } for "Unknown / not sure yet", { n } for a whole number (also written as
+ * text, "1,500" or "250 copies"), { n: null } for anything else (an older answer in words, such as "500–1000").
+ * @param {any} v
+ * @returns {{ unknown: boolean, n: number | null }}
+ */
+export function readQuantity(v) {
+  if (typeof v === 'number') return { unknown: false, n: Number.isInteger(v) ? v : null };
+  const t = String(v ?? '')
+    .trim()
+    .toLowerCase();
+  if (t === QTY_UNKNOWN || /^(not sure( yet)?|unknown|unsure|tbc|tbd|don'?t know|n\/?a|\?+)\.?$/.test(t)) return { unknown: true, n: null };
+  const m = t.replace(/(\d)[,\s](?=\d{3}\b)/g, '$1').match(/^(\d+)(\s*(copies|pieces|pcs|items|units|x))?\.?$/);
+  return { unknown: false, n: m ? Number(m[1]) : null };
+}
+/**
+ * The stored form of a quantity answer: QTY_UNKNOWN, a whole number, or (an older answer we can't read) the text as it
+ * was, so nothing anyone wrote is lost.
+ */
+export function normalizeQuantity(v) {
+  if (isEmpty(v)) return v;
+  const q = readQuantity(v);
+  return q.unknown ? QTY_UNKNOWN : q.n !== null ? q.n : typeof v === 'string' ? v.trim() : v;
+}
+
 /** Does a condition hold for these answers? */
 export function holds(cond, answers) {
   if (!cond) return true;
@@ -1692,6 +1726,14 @@ export function fieldError(f, v) {
       if (f.max !== undefined && n > f.max) return `At most ${f.max}.`;
       return '';
     }
+    case 'quantity': {
+      const q = readQuantity(v);
+      if (q.unknown) return '';
+      if (q.n === null) return 'Enter a whole number, or choose Unknown.';
+      if (f.min !== undefined && q.n < f.min) return `At least ${f.min.toLocaleString('en-US')}, or choose Unknown.`;
+      if (f.max !== undefined && q.n > f.max) return `At most ${f.max.toLocaleString('en-US')}.`;
+      return '';
+    }
     case 'url':
       return URL_RE.test(String(v).trim()) ? '' : 'Enter a full link starting with https://';
     case 'links':
@@ -1720,7 +1762,8 @@ export function validateBrief(type, answers) {
 /** Keep only answers to questions that apply, so hidden answers don't linger in a brief. */
 export function cleanBrief(type, answers) {
   const out = {};
-  for (const f of visibleFields(type, answers)) if (!isEmpty(answers[f.id])) out[f.id] = answers[f.id];
+  for (const f of visibleFields(type, answers))
+    if (!isEmpty(answers[f.id])) out[f.id] = f.type === 'quantity' ? normalizeQuantity(answers[f.id]) : answers[f.id];
   return out;
 }
 
@@ -1922,6 +1965,7 @@ const SECONDS = {
   date: 10,
   daterange: 15,
   number: 8,
+  quantity: 8,
   money: 8,
   url: 15,
   links: 15,
@@ -1952,6 +1996,10 @@ export function formatAnswer(f, v) {
       return `${v.start} to ${v.end}`;
     case 'money':
       return '$' + Number(v).toLocaleString('en-US');
+    case 'quantity': {
+      const q = readQuantity(v);
+      return q.unknown ? 'Unknown' : q.n !== null ? q.n.toLocaleString('en-US') : String(v).trim();
+    }
     case 'links':
       return v.join('\n');
     case 'address':
@@ -1997,8 +2045,9 @@ function withOther(fields) {
 
 /**
  * Bring an older brief up to today's questions, so drafts and requests written before a change still open and show
- * everything: a retired question with `movedTo` hands its answer to that question (text joined, links merged), and
- * answers that are no longer offered (`retiredOptions`) are dropped from multi-choice questions. Pure.
+ * everything: a retired question with `movedTo` hands its answer to that question (text joined, links merged),
+ * answers that are no longer offered (`retiredOptions`) are dropped from multi-choice questions, and quantities written
+ * as text become numbers or Unknown (normalizeQuantity; words we can't read stay, for the person to replace). Pure.
  * @returns {{ brief: Record<string, any>, changed: boolean }}
  */
 export function migrateBrief(type, brief) {
@@ -2012,6 +2061,13 @@ export function migrateBrief(type, brief) {
       else b[to.id] = [b[to.id], v].filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
       delete b[f.id];
       changed = true;
+    }
+    if (f.type === 'quantity' && !isEmpty(b[f.id])) {
+      const q = normalizeQuantity(b[f.id]);
+      if (q !== b[f.id]) {
+        b[f.id] = q;
+        changed = true;
+      }
     }
     if (f.retiredOptions && Array.isArray(b[f.id])) {
       const kept = b[f.id].filter((x) => !f.retiredOptions.includes(x));

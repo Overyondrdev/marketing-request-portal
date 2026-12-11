@@ -4,7 +4,7 @@
 
 import { api } from '../lib/api.js';
 import { store, loadPeople } from '../lib/store.js';
-import { html, icon, setTitle, toast, spinner } from '../lib/ui.js';
+import { html, icon, setTitle, toast, spinner, avatar } from '../lib/ui.js';
 import { profileFieldsHtml, readProfileFields, saveProfileFields, wireProfileFields, wireManagerSuggest } from '../lib/profile-ui.js';
 
 export default async function profile(main) {
@@ -20,12 +20,15 @@ export default async function profile(main) {
     main.innerHTML = String(
       html`<div class="page narrow">
         <div class="page-head">
-          <div>
-            <p class="eyebrow">Your account</p>
-            <h1>Your profile</h1>
-            <p class="lede">
-              Every request you make shows who asked and where you work, so marketing can pitch it right, and your manager approves it.
-            </p>
+          <div class="pf-head">
+            ${avatar(store.me.email, p.name.value || store.me.name, 'lg')}
+            <div>
+              <p class="eyebrow">Your account</p>
+              <h1>Your profile</h1>
+              <p class="lede">
+                Every request you make shows who asked and where you work, so marketing can pitch it right, and your manager approves it.
+              </p>
+            </div>
           </div>
         </div>
         <form class="card pad profile-form" data-form novalidate>

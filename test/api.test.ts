@@ -109,7 +109,8 @@ describe('app files', () => {
           .find((d) => d.startsWith(name + ' '))!;
       expect(directive('script-src')).toBe("script-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com");
       expect(directive('connect-src')).toBe("connect-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com");
-      expect(directive('img-src')).toBe("img-src 'self' data: blob: https://feedback.overyondrdev.com");
+      // …and people's Google profile photos, from exactly lh3.googleusercontent.com (avatars, public/js/lib/photos.js).
+      expect(directive('img-src')).toBe("img-src 'self' data: blob: https://feedback.overyondrdev.com https://lh3.googleusercontent.com");
       expect(directive('font-src')).toBe("font-src 'self' https://feedback.overyondrdev.com");
       expect(directive('default-src')).toBe("default-src 'self'");
       expect(directive('frame-ancestors')).toBe("frame-ancestors 'none'");

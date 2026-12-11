@@ -1201,7 +1201,7 @@ ${composer.text}</textarea>
           ${ev.map(
             (e) =>
               html`<li>
-                <span class="tl-dot" aria-hidden="true"></span>
+                ${e.actor_email && e.actor_email !== 'system' ? avatar(e.actor_email, nm(e.actor_email), 'xs tl-av') : html`<span class="tl-dot" aria-hidden="true"></span>`}
                 <div>
                   <span><strong>${e.actor_email === me().email ? 'You' : nm(e.actor_email)}</strong> ${describe(e)}</span>
                   ${e.detail?.note ? html`<q class="tl-note">${e.detail.note}</q>` : ''}

@@ -33,7 +33,15 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   `withOther()` in the catalog, worded by `otherLabel`), shown only when that option is picked. **Regions:** _Which
   regions will it be used in?_ is pre-selected once from the requester's region (profile or directory) through the
   editable `REGION_DEFAULTS` table (`regionsFor()`); an unknown region selects nothing, and _Clear all_ or unticking
-  changes it. **No source files:** Yondr delivers final formats only; graphic design's _Editable source_ file type is in
+  changes it. **How many to print or order** (owner, Dec 2026: "unknown should be an option, and people just put a
+  number in"): every print or order amount (one-pager copies, leave-behinds, handouts, giveaways, and _How many in
+  total?_ on Print, signage or packaging and on Swag; field type `quantity` in the catalog) is a whole-number box
+  (1 to 1,000,000, a numeric keypad on phones) plus **Unknown / not sure yet**, which clears and disables the box. Where
+  it was required, a number or Unknown is required. The value is a number or `"unknown"` (`QTY_UNKNOWN`); summaries,
+  the request page, emails, exports and Tasks show _1,500_ or _Unknown_ (`formatAnswer()`). Older answers written as
+  text are tidied when a draft opens (`migrateBrief()`: "1,500" → 1500, "not sure" → Unknown); words it can't read
+  ("500–1000") stay as written, with a note asking for one number. The size breakdown on those two types (_Sizes, and
+  how many of each_, id `quantities`) is now optional words. **No source files:** Yondr delivers final formats only; graphic design's _Editable source_ file type is in
   `retiredOptions` (still valid in old briefs, dropped from drafts). Quick dates for _When do you need this by?_ (in 1 week /
   2 weeks / a month, plus the usual time when there is data) and "why that date". Nobody is asked who approves: the
   requester's direct manager does (their profile), shown as information; only when we don't know the manager yet does
@@ -140,13 +148,26 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   people in _People & routing_) uses the shared people picker from `auth.overyondrdev.com`: type a letter or two and
   pick from up to 6 matching people (name and title). The Worker still checks every address server-side. See
   [platform guide §8](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
+  **Faces, not just names** (owner, Dec 2026): wherever a person appears (requester, approver, assignee and manager,
+  who's in the loop, comments and the activity history, queue cards, My account and the account menu, People &
+  routing, and staging's role bar) their avatar is their **Google profile photo**. The sign-in keeps it when they sign
+  in, and the browser loads the map once per visit from `https://auth.overyondrdev.com/api/people/photos`
+  (`public/js/lib/photos.js`, cached for the tab for 15 minutes). The image comes straight from
+  `lh3.googleusercontent.com`, the one host added to `img-src`, with `referrerpolicy="no-referrer"`. It is laid over
+  the initials in a coloured circle, which show while it loads, for anyone without a photo (not signed in since the
+  change; staging's fictional people) and if it fails (`avatar()` in `public/js/lib/ui.js`). Beside a written name the
+  avatar is `aria-hidden`; on its own (queue card assignee) it is an image named after the person. Why not proxy the
+  photos through this Worker: the browser already signs in to the sign-in host, and the images are Google's own
+  public CDN, so a proxy would add a cache and bandwidth to run, with no privacy gain beyond `no-referrer`.
 - **Feedback on the portal.** The Yondr feedback tool ([yondr-feedback](https://github.com/Overyondrdev/yondr-feedback),
   one script tag in `public/index.html`, `data-project="requests"`) adds a _Give feedback_ tab to every screen. Its
   options fit the portal: _Something's broken_ (stored as a bug, the only kind Yondr Ops may auto-fix), _Hard to use_,
   _Wording or help_, _Idea or improvement_, _Question_, _Love it_, _Other_, and _Which part of the portal?_ (preselected
   from the screen). It records only the screen's route (e.g. "Request MR-311"), never a request's title or contents.
   Feedback is reviewed at https://feedback.overyondrdev.com/admin (project _Marketing requests_). The CSP allows
-  `https://feedback.overyondrdev.com` in `script-src`, `connect-src`, `img-src` and `font-src`, nothing else.
+  `https://feedback.overyondrdev.com` in `script-src`, `connect-src`, `img-src` and `font-src`, and nothing else from
+  any other host except the sign-in (`auth.overyondrdev.com`: the people picker and photos) and Google's photo host
+  `lh3.googleusercontent.com` in `img-src` (avatars).
 - **Yondr only.** The Yondr Google sign-in (`auth.overyondrdev.com`, `@overyondr.com` Google accounts only), checked by
   the Worker on every request. See the [overyondrdev.com platform guide](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
   One exception: **`GET /api/ops/health`**, Yondr Ops' deep health check (`src/lib/ops-health.ts`). It needs no

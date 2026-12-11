@@ -963,6 +963,24 @@ main {
   font: 700 13px/1 var(--font-text);
   letter-spacing: 0.02em;
 }
+/* A Google profile photo laid over the initials (js/lib/ui.js avatar(), js/lib/photos.js): the initials show while
+   it loads, when there is none and if it fails. */
+.avatar {
+  position: relative;
+  overflow: hidden;
+}
+.avatar .av-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--a);
+}
+.avatar.has-photo {
+  box-shadow: 0 0 0 1px rgba(28, 48, 11, 0.12);
+}
 .avatar.sm {
   width: 26px;
   height: 26px;

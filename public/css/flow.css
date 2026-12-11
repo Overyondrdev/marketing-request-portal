@@ -2333,3 +2333,25 @@
   color: var(--forest);
   font-weight: 600;
 }
+
+/* Your profile: your avatar (your Google photo once you've signed in) beside the heading. */
+.pf-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.pf-head > .avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 19px;
+}
+@media (max-width: 480px) {
+  .pf-head {
+    align-items: flex-start;
+  }
+  .pf-head > .avatar {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+}

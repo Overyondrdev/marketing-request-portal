@@ -42,6 +42,8 @@ import {
   migrateBrief,
   regionsFor,
   tipsFor,
+  readQuantity,
+  QTY_UNKNOWN,
 } from '../shared/catalog.js';
 import { briefDoc } from '../lib/brief-ui.js';
 import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
@@ -605,7 +607,7 @@ async function wizard(main, ctx, ref) {
     const a = html`data-f="${f.id}" aria-describedby="${desc}" aria-invalid="${err ? 'true' : 'false'}"
     ${f.required ? html`aria-required="true"` : ''}`;
     // Short answers sit two to a row on wide screens (wizard.css); long ones take the full width.
-    const half = f.width === 'half' || (f.width !== 'full' && ['select', 'number', 'date', 'url', 'money'].includes(f.type));
+    const half = f.width === 'half' || (f.width !== 'full' && ['select', 'number', 'quantity', 'date', 'url', 'money'].includes(f.type));
     const wrap = (inner, group = false) =>
       group
         ? html`<fieldset class="field fgroup ${half ? 'half' : ''}" data-field="${f.id}">
@@ -771,6 +773,37 @@ ${v ?? ''}</textarea>
             value="${v ?? ''}"
           />`,
         );
+      case 'quantity': {
+        // How many to print or order: a whole number, or "Unknown / not sure yet", which clears and disables the number.
+        const q = readQuantity(v);
+        const old = v !== undefined && v !== '' && !q.unknown && q.n === null ? String(v) : '';
+        return wrap(
+          html`<div class="qty">
+              <input
+                class="input num"
+                id="${id}"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                ${a}
+                data-part="n"
+                value="${q.unknown ? '' : q.n !== null ? q.n : (v ?? '')}"
+                placeholder="${q.unknown ? '' : 'e.g. 500'}"
+                ${q.unknown ? 'disabled' : ''}
+              />
+              <label class="chip qty-unknown"
+                ><input
+                  type="checkbox"
+                  data-f="${f.id}"
+                  data-part="unknown"
+                  ${q.unknown ? 'checked' : ''}
+                  aria-describedby="${desc}"
+                />${icon('check', 14)}<span>Unknown / not sure yet</span></label
+              >
+            </div>
+            ${old ? html`<p class="small muted qty-old">Earlier answer: “${old}”. Enter one number, or choose Unknown.</p>` : ''}`,
+        );
+      }
       case 'money':
         return wrap(
           html`<div class="money">
@@ -857,6 +890,13 @@ ${v ?? ''}</textarea>
       case 'number':
       case 'money':
         return els[0].value === '' ? undefined : Number(els[0].value);
+      case 'quantity': {
+        if (els.find((e) => e.dataset.part === 'unknown')?.checked) return QTY_UNKNOWN;
+        const raw = (els.find((e) => e.dataset.part === 'n')?.value || '').trim();
+        if (!raw) return undefined;
+        const q = readQuantity(raw);
+        return q.unknown ? QTY_UNKNOWN : q.n !== null ? q.n : raw;
+      }
       case 'cards':
         return els.find((e) => e.checked)?.value;
       case 'multi': {
@@ -1935,6 +1975,17 @@ ${v ?? ''}</textarea>
     if (t.dataset.f) {
       const f = allFields.find((x) => x.id === t.dataset.f);
       if (!f) return;
+      if (f.type === 'quantity' && t.dataset.part === 'unknown') {
+        // "Unknown" clears and disables the number; unticking it puts the cursor back in the box.
+        const n = form.querySelector(`[data-f="${f.id}"][data-part="n"]`);
+        if (n) {
+          n.disabled = t.checked;
+          if (t.checked) n.value = '';
+          n.placeholder = t.checked ? '' : 'e.g. 500';
+          if (!t.checked && e.type === 'change') n.focus();
+        }
+        form.querySelector(`[data-field="${f.id}"] .qty-old`)?.remove();
+      }
       const v = readField(f);
       if (v === undefined) delete s.brief[f.id];
       else s.brief[f.id] = v;

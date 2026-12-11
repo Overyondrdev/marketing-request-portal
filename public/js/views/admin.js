@@ -19,6 +19,7 @@ import {
   setTitle,
   ago,
   nameOf,
+  person,
   fmtDateTime,
 } from '../lib/ui.js';
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
@@ -99,9 +100,11 @@ async function managerChanges(panel) {
                   (x) =>
                     html`<li class="mgr-item" data-mgr-id="${x.id}">
                       <div>
-                        <strong>${n(x.email)}</strong>
-                        <span class="small"
-                          >${x.current_manager ? html`${n(x.current_manager)} → ` : ''}<strong>${n(x.suggested_manager)}</strong></span
+                        <strong>${person(x.email, d.names)}</strong>
+                        <span class="small mgr-move"
+                          >${x.current_manager ? html`${person(x.current_manager, d.names, { size: 'xs' })} → ` : ''}<strong
+                            >${person(x.suggested_manager, d.names, { size: 'xs' })}</strong
+                          ></span
                         >
                         <span class="tiny muted">${ago(x.created_at)}${x.note ? html` · “${x.note}”` : ''}</span>
                       </div>
@@ -270,7 +273,9 @@ async function peopleTab(out, auditOnly) {
                   >
                 </th>
                 <td class="nowrap">${p.department || html`<span class="muted">—</span>`}</td>
-                <td class="nowrap">${p.manager_email ? nameOf(p.manager_email, names) : html`<span class="muted">—</span>`}</td>
+                <td class="nowrap">
+                  ${p.manager_email ? person(p.manager_email, names, { size: 'xs' }) : html`<span class="muted">—</span>`}
+                </td>
                 <td>
                   ${
                     lockRole
@@ -582,11 +587,15 @@ async function routing(out) {
                         ></label>
                       </td>
                       <td>
-                        <label class="visually-hidden" for="as-${t.id}">Default owner for ${t.name}</label
-                        ><select class="select sm" id="as-${t.id}" data-f="default_assignee">
-                          <option value="">Lead triages</option>
-                          ${makers.map((m) => html`<option value="${m.email}" ${s.default_assignee === m.email ? 'selected' : ''}>${m.name}</option>`)}
-                        </select>
+                        <span class="as-cell"
+                          ><span data-as-av
+                            >${s.default_assignee ? avatar(s.default_assignee, nameOf(s.default_assignee, Object.fromEntries(makers.map((m) => [m.email, m.name]))), 'sm') : ''}</span
+                          ><label class="visually-hidden" for="as-${t.id}">Default owner for ${t.name}</label
+                          ><select class="select sm" id="as-${t.id}" data-f="default_assignee">
+                            <option value="">Lead triages</option>
+                            ${makers.map((m) => html`<option value="${m.email}" ${s.default_assignee === m.email ? 'selected' : ''}>${m.name}</option>`)}
+                          </select></span
+                        >
                       </td>
                       <td>
                         <label class="visually-hidden" for="ap-${t.id}">Approval for ${t.name}</label
@@ -627,6 +636,10 @@ async function routing(out) {
       );
       const row = out.querySelector(`tr[data-type="${id}"]`);
       if (f === 'enabled') row.classList.toggle('inactive', !v);
+      if (f === 'default_assignee') {
+        const av = row.querySelector('[data-as-av]');
+        if (av) av.innerHTML = v ? String(avatar(v, nameOf(v, Object.fromEntries(makers.map((m) => [m.email, m.name]))), 'sm')) : '';
+      }
     } catch (err) {
       toast(err.message, { error: true });
       draw();

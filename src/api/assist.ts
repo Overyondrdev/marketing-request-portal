@@ -13,7 +13,7 @@ import type { Me } from '../lib/users';
 export const ASSIST_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const MAX_TEXT = 4000;
 // Question kinds a paragraph can answer. Dates, money, addresses and toggles are left to the person.
-const KINDS = new Set(['text', 'textarea', 'select', 'cards', 'multi', 'number', 'url', 'links']);
+const KINDS = new Set(['text', 'textarea', 'select', 'cards', 'multi', 'number', 'quantity', 'url', 'links']);
 
 type Suggestion = { field: string; value: unknown };
 type Field = any;
@@ -97,6 +97,7 @@ export function vet(fields: Field[], raw: Record<string, unknown>, source: strin
         break;
       }
       case 'number':
+      case 'quantity': // only a number they wrote; never "Unknown" on their behalf
         v = Number(v);
         if (!Number.isFinite(v) || !new RegExp(`\\b${String(v).replace('.', '\\.')}\\b`).test(source.replace(/,/g, ''))) continue;
         break;

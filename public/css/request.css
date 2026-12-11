@@ -1125,3 +1125,27 @@
   flex: none;
   margin-top: 2px;
 }
+
+/* Who did it: their avatar on the activity line (the line runs through the avatars' centres). */
+.timeline li:has(> .tl-av)::before {
+  left: 9px;
+  top: 22px;
+}
+.timeline li:has(> .tl-av) {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.timeline .tl-av {
+  position: relative;
+  z-index: 1;
+  margin-top: 0;
+  box-shadow: 0 0 0 2px var(--white);
+}
+.timeline li:has(> .tl-dot) {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.timeline li:has(> .tl-dot) .tl-dot {
+  margin-left: 4px;
+}
+.timeline li:has(> .tl-dot)::before {
+  left: 9px;
+}

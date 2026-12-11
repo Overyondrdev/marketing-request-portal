@@ -227,7 +227,7 @@ const SAMPLES = [
       ...base('A one-pager court administrators can share internally to get budget approval.', ['Courts & government']),
       piece: 'one_pager',
       usage: ['Emailed as PDF', 'Printed'],
-      print_qty: 200,
+      print_qty: 'unknown', // "Unknown / not sure yet": the team helps estimate
       content_ready: 'partial',
     },
   },
@@ -277,6 +277,7 @@ const SAMPLES = [
     brief: {
       ...base('Make the field team recognizable at school visits.', ['Yondr team (internal)']),
       swag_items: ['T-shirts'],
+      swag_qty: 60,
       quantities: '60 tees: 15 S, 25 M, 15 L, 5 XL',
       ship_to: { line1: '1 Example St', city: 'Example', country: 'United States' },
       budget: 1500,

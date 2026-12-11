@@ -7,6 +7,7 @@ import { store, loadMe, isMarketing, isLead } from './lib/store.js';
 import { html, icon, avatar, ago, toast, esc, setTitle, empty } from './lib/ui.js';
 import { ROLE_LABELS } from './shared/workflow.js';
 import { renderWork, invalidateWork, waitingCount } from './lib/work.js';
+import { loadPhotos } from './lib/photos.js';
 
 const ROUTES = [
   [/^\/$/, 'home'],
@@ -370,6 +371,8 @@ window.addEventListener('popstate', render);
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  // People's Google photos for avatars, in the background: avatars drawn before they arrive get them then.
+  loadPhotos();
   try {
     await loadMe();
   } catch (e) {

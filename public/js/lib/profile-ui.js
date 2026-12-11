@@ -4,7 +4,7 @@
 
 import { api } from './api.js';
 import { store } from './store.js';
-import { html, icon, nameOf, fmtDate, toast } from './ui.js';
+import { html, icon, nameOf, fmtDate, toast, person } from './ui.js';
 import { VERTICALS, DEPARTMENTS, REGION_DEPARTMENTS } from '../shared/catalog.js';
 
 const FROM_DIR = html`<span class="src-tag">${icon('lock', 12)}From the company directory</span>`;
@@ -122,7 +122,7 @@ export function profileFieldsHtml(p, { prefix = 'pf', names = {}, mgrOpen = fals
           placeholder="Type their name"
           aria-describedby="${id('manager')}-h"
         /><span class="hint" id="${id('manager')}-h">They approve your requests.</span>`,
-      (v, n) => nameOf(v, n),
+      (v, n) => person(v, n),
       names,
     )}
   </div>`;
@@ -168,8 +168,8 @@ export function managerSuggestHtml(p, names = {}, { open = false } = {}) {
   if (s)
     return html`<div class="mgr-suggest pending" data-mgr-suggest role="status">
       ${icon('clock', 14)}<span
-        >You suggested <strong>${nameOf(s.suggested_manager, names)}</strong> on ${fmtDate(s.created_at)}. A marketing admin will approve
-        it; until then your requests go to ${nameOf(p.manager_email.value, names)}.</span
+        >You suggested <strong>${person(s.suggested_manager, names, { size: 'xs' })}</strong> on ${fmtDate(s.created_at)}. A marketing admin
+        will approve it; until then your requests go to ${nameOf(p.manager_email.value, names)}.</span
       >
       <button type="button" class="link-btn small" data-mgr-withdraw>Withdraw</button>
     </div>`;

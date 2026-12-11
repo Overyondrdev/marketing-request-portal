@@ -85,6 +85,14 @@ export const ROLEBAR_JS = `// Staging only (src/lib/staging-roles.ts): the owner
     d = await r.json();
   } catch { return; }
   if (!d.owner) return;
+  // Avatars as everywhere in the portal (the app's own avatar(): initials, or the person's Google photo once the
+  // sign-in has it; the fictional people have none). Without them the bar still works.
+  let av = () => '';
+  try {
+    const [ui, ph] = await Promise.all([import('/js/lib/ui.js'), import('/js/lib/photos.js')]);
+    av = (email, name) => String(ui.avatar(email, name, 'xs'));
+    ph.loadPhotos();
+  } catch {}
   const css = document.createElement('style');
   css.textContent = \`
 .stg-rolebar{position:relative;z-index:80;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 56px 8px 16px;background:#F4F9D1;border-bottom:2px solid #1C300B;color:#1C300B;font:600 14px/1.3 var(--font-text,Arial,sans-serif)}
@@ -95,6 +103,7 @@ export const ROLEBAR_JS = `// Staging only (src/lib/staging-roles.ts): the owner
 .stg-rolebar button:focus-visible,.stg-rolebar a.rb-link:focus-visible{outline:3px solid #1C300B;outline-offset:2px}
 .stg-rolebar .rb-now{min-width:0;flex:1 1 220px;font-weight:600}
 .stg-rolebar .rb-now strong{font-weight:700}
+.stg-rolebar .avatar{vertical-align:middle;margin-right:2px}
 .stg-rolebar .rb-end{display:flex;gap:6px;flex-wrap:wrap}
 @media (max-width:640px){.stg-rolebar{padding:8px 44px 8px 12px}.stg-rolebar .rb-now{flex-basis:100%;order:-1}.stg-rolebar button,.stg-rolebar a.rb-link{height:34px;padding:0 11px;font-size:13px}}
 \`;
@@ -109,15 +118,15 @@ export const ROLEBAR_JS = `// Staging only (src/lib/staging-roles.ts): the owner
     '<span class="rb-tag">Staging</span>' +
     '<span class="rb-now" aria-live="polite">' +
     (acting
-      ? 'You’re viewing as <strong>' + esc(acting.label) + '</strong>: ' + esc(acting.name) + ' (' + esc(acting.what) + ')'
+      ? 'You’re viewing as <strong>' + esc(acting.label) + '</strong>: ' + av(acting.email, acting.name) + esc(acting.name) + ' (' + esc(acting.what) + ')'
       : d.acting
-        ? 'You’re viewing as <strong>' + esc(d.acting) + '</strong>'
-        : 'You’re viewing as <strong>yourself</strong> (' + esc(d.me) + ')') +
+        ? 'You’re viewing as ' + av(d.acting, '') + '<strong>' + esc(d.acting) + '</strong>'
+        : 'You’re viewing as ' + av(d.me, '') + '<strong>yourself</strong> (' + esc(d.me) + ')') +
     '</span>' +
     '<span class="rb-btns" role="group" aria-label="View as">' +
-    d.roles.map((r) => '<button type="button" data-role="' + r.id + '" aria-pressed="' + (r.email === d.acting) + '">' + esc(r.label) + '</button>').join('') +
+    d.roles.map((r) => '<button type="button" data-role="' + r.id + '" aria-pressed="' + (r.email === d.acting) + '">' + av(r.email, r.name) + esc(r.label) + '</button>').join('') +
     '</span><span class="rb-end">' +
-    (d.acting ? '<button type="button" data-role="me">Back to me</button>' : '') +
+    (d.acting ? '<button type="button" data-role="me">' + av(d.me, '') + 'Back to me</button>' : '') +
     '<a class="rb-link" href="/__staging/flows" target="_self">Walkthrough</a></span>';
   document.body.prepend(bar);
   bar.addEventListener('click', async (e) => {

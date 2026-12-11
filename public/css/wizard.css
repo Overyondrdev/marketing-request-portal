@@ -600,6 +600,31 @@ fieldset.fgroup > .choices {
 .input.num {
   max-width: 200px;
 }
+/* How many to print or order: a number box, or "Unknown / not sure yet" (which clears and disables the box). */
+.qty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.qty .input.num {
+  flex: 0 1 150px;
+  min-width: 0;
+}
+.qty .input.num:disabled {
+  background: var(--mist);
+  cursor: not-allowed;
+}
+.qty .chip > svg {
+  display: none;
+}
+.qty .chip:has(input:checked) > svg {
+  display: block;
+  color: var(--lichen);
+}
+.qty-old {
+  margin-top: 6px;
+}
 .money {
   position: relative;
   max-width: 240px;

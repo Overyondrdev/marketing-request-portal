@@ -7,6 +7,7 @@
 // Never build markup by string concatenation with user data, and never put style="" in markup (use classes).
 
 import { STATUSES } from '../shared/workflow.js';
+import { photoOf } from './photos.js';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 export const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ESC[c]);
@@ -191,10 +192,33 @@ export function initials(name, email) {
     .filter(Boolean);
   return ((n[0]?.[0] || '?') + (n.length > 1 ? n[n.length - 1][0] : '')).toUpperCase();
 }
-export function avatar(email, name, size = '') {
+/**
+ * A person's avatar: their Google profile photo (lib/photos.js) over their initials in a coloured circle, so the
+ * initials show while it loads, when there is none and if it fails. Beside the written name it is hidden from screen
+ * readers; on its own, pass `label` (their name) and it is announced as an image with that name.
+ */
+export function avatar(email, name, size = '', { label = '' } = {}) {
   let h = 0;
   for (const c of email || '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return html`<span class="avatar ${size} tint-${h % TINTS.length}" aria-hidden="true">${initials(name, email)}</span>`;
+  const src = photoOf(email);
+  return html`<span
+    class="avatar ${size} tint-${h % TINTS.length}${src ? ' has-photo' : ''}"
+    data-av="${String(email || '').toLowerCase()}"
+    ${label ? html`role="img" aria-label="${label}"` : html`aria-hidden="true"`}
+    >${initials(name, email)}${
+      src
+        ? html`<img
+            class="av-img"
+            src="${src}"
+            alt=""
+            referrerpolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
+            data-for="${String(email).toLowerCase()}"
+          />`
+        : ''
+    }</span
+  >`;
 }
 /** Name for an email from a names map (API responses include `names`). */
 export const nameOf = (email, names = {}) =>
