@@ -14,7 +14,7 @@ import { today } from './lib/http';
 import { notify } from './lib/notify';
 import { leads } from './lib/users';
 import { quietly } from './lib/resilience';
-import { processConfig } from './lib/requests';
+import { processConfig, withStatus } from './lib/requests';
 import { TRACKING_COLUMNS } from './api/requests';
 import { quietDays } from '../public/js/shared/workflow.js';
 import { sweepTasks } from './lib/tasks';
@@ -24,11 +24,14 @@ export async function reminders(env: Env, ctx: ExecutionContext) {
   await quietly('tasks sweep', () => sweepTasks(env));
   const day = today();
   const { results } = await env.DB.prepare(
-    `SELECT id, ref, title, status, requester_email, approver_email, assignee_email, awaiting_email, due_date, estimated_date, submitted_at, updated_at,
+    `SELECT id, ref, title, status, final_review, requester_email, approver_email, assignee_email, awaiting_email, due_date, estimated_date, submitted_at, updated_at,
        (SELECT MAX(created_at) FROM events e WHERE e.request_id = requests.id AND e.to_status = requests.status) AS status_since,
        ${TRACKING_COLUMNS}
      FROM requests WHERE status IN ('pending_approval','needs_info','approved','in_progress','in_review')`,
-  ).all<any>();
+  )
+    .all<any>()
+    // Final review rows (stored as pending_approval) read as final_review, so no approval reminder goes to the manager.
+    .then((x) => ({ results: x.results.map(withStatus) }));
   const leadList = await leads(env);
   const staleDays = (await processConfig(env)).stale_days;
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);

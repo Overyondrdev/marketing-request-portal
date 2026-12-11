@@ -71,7 +71,8 @@
   ],
 
   // The people directory (yondr-auth's KV, handbook 05): read only (src/lib/profile.ts: `get` of `directory:v1`), for
-  // each requester's role, vertical or department, region and manager. Staging has none (fictional TEST_DIRECTORY).
+  // each requester's role, vertical or department, region and manager; and `get` of `directory:photos` for the requester
+  // photos in the final review's daily email. Staging has none (fictional TEST_DIRECTORY).
   "kv_namespaces": [{ "binding": "DIRECTORY", "id": "5339d6576e0f40ca83134966a8d50536" }],
 
   // Workers AI (the same binding yondr-ops and yondr-feedback use): "Describe it in your own words" suggestions
@@ -80,7 +81,9 @@
 
   // Reminders: approvals waiting, proofs waiting for review, due soon and overdue work. Weekdays 14:05 and 19:05 UTC
   // (9:05 and 14:05 US Eastern in winter).
-  "triggers": { "crons": ["5 14,19 * * 1-5"] },
+  // Final review (src/lib/final-review.ts): hourly, on the hour. It closes the veto windows that are due and sends the
+  // daily email at the send hour in the settings' time zone (worked out per run, so daylight saving time needs nothing).
+  "triggers": { "crons": ["5 14,19 * * 1-5", "0 * * * *"] },
 
   "observability": { "enabled": true },
   "upload_source_maps": true,

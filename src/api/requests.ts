@@ -23,7 +23,10 @@ import {
   canViewProject,
   DEFAULT_PROCESS,
   FOLLOW_UP_STATUSES,
+  statusSql,
+  storedStatus,
 } from '../../public/js/shared/workflow.js';
+import { closesLabel, finalReviewConfig, FINAL_REVIEW_DEFAULTS, windowFor } from '../../public/js/shared/final-review.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, parse, str, today, ymd } from '../lib/http';
 import { notify, type Note } from '../lib/notify';
@@ -39,13 +42,14 @@ import {
   refOf,
   touchFirstResponse,
   typeSettings,
+  withStatus,
   type Req,
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
 import { queueTasksProject, syncRequest, tasksPanel } from '../lib/tasks';
 import { isProjectMember, loadProject } from './projects';
 import { profileOf, snapshotOf } from '../lib/profile';
-import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
+import { approverProblem, audit, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 /** "Sat, Jan 23, 2027" for a YYYY-MM-DD date. */
@@ -69,14 +73,19 @@ export const TRACKING_COLUMNS = `project_id,
   (SELECT MAX(c.created_at) FROM comments c WHERE c.request_id = requests.id AND c.followup = 1) AS last_followup_at`;
 export const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
   assignee_email, awaiting_email, department, due_date, estimated_date, brief_score, revision_count, rating, created_at, updated_at, submitted_at,
-  approved_at, started_at, first_delivery_at, completed_at, closed_at, ${TRACKING_COLUMNS}`;
+  approved_at, started_at, first_delivery_at, completed_at, closed_at, final_review, final_review_at, final_review_by,
+  final_review_closes_at, final_decided_at, veto_reason, ${TRACKING_COLUMNS}`;
 
 // Open questions addressed to the person asking (bound as the first parameter): their next action on a request.
 export const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
   AND c.resolved_at IS NULL AND c.to_email = ?1) AS my_questions`;
 
-/** A request as lists and cards need it. `staleDays`: the process setting (how quiet is too quiet). */
-export function summary(r: Req | any, staleDays = DEFAULT_PROCESS.stale_days) {
+/**
+ * A request as lists and cards need it. `staleDays`: the process setting (how quiet is too quiet); `tz`: the final review
+ * time zone (for when its window closes). Stored rows get the status people see (workflow.js virtualStatus).
+ */
+export function summary(row: Req | any, staleDays = DEFAULT_PROCESS.stale_days, tz = FINAL_REVIEW_DEFAULTS.timezone) {
+  const r = 'stored_status' in row ? row : withStatus(row);
   const followupOpen = !!r.last_followup_at && r.last_followup_at > (r.last_update_at || '') && FOLLOW_UP_STATUSES.includes(r.status);
   return {
     ...r,
@@ -86,6 +95,7 @@ export function summary(r: Req | any, staleDays = DEFAULT_PROCESS.stale_days) {
     overdue: isOverdue(r),
     quiet_days: quietDays(r, staleDays, today(), businessDaysBetween),
     followup_open: followupOpen,
+    final_review_closes_label: r.status === 'final_review' ? closesLabel(r.final_review_closes_at, tz) : '',
   };
 }
 
@@ -101,14 +111,21 @@ export async function list(env: Env, me: Me, url: URL) {
   };
 
   // Deactivated people keep only their own requests and ones they follow.
-  if (!me.active && ['approvals', 'assigned'].includes(scope)) return json({ items: [], names: {} });
+  if (!me.active && ['approvals', 'assigned', 'final_review'].includes(scope)) return json({ items: [], names: {} });
   switch (scope) {
     case 'mine':
       add('requester_email = ?', me.email);
       break;
     case 'approvals':
       add('approver_email = ?', me.email);
-      if (!p.get('status')) add("status = 'pending_approval'");
+      if (!p.get('status')) add(statusSql('pending_approval'));
+      break;
+    case 'final_review':
+      // Final reviewers (and owners): what managers approved and is waiting for the window, or (with ?status=) what has
+      // been through final review.
+      if (!me.final_reviewer && !me.owner) fail(403, 'Only final reviewers can see the final review queue.');
+      add('final_review_at IS NOT NULL');
+      if (!p.get('status')) add(statusSql('final_review'));
       break;
     case 'assigned':
       add('assignee_email = ?', me.email);
@@ -147,7 +164,7 @@ export async function list(env: Env, me: Me, url: URL) {
   if (scope !== 'mine' && scope !== 'all') add("status <> 'draft'");
 
   const statuses = (p.get('status') || '').split(',').filter((s) => s in STATUSES);
-  if (statuses.length) add(`status IN (${statuses.map(() => '?').join(',')})`, ...statuses);
+  if (statuses.length) add(`(${statuses.map((s) => statusSql(s)).join(' OR ')})`);
   if (p.get('open') === '1') add("status NOT IN ('completed', 'cancelled')");
   const types = (p.get('type') || '').split(',').filter((t) => t in TYPE_BY_ID);
   if (types.length) add(`type_id IN (${types.map(() => '?').join(',')})`, ...types);
@@ -191,8 +208,8 @@ export async function list(env: Env, me: Me, url: URL) {
   )
     .bind(me.email, ...args)
     .all<any>();
-  const stale = (await processConfig(env)).stale_days;
-  const items = results.map((r) => summary(r, stale));
+  const process = await processConfig(env);
+  const items = results.map((r) => summary(r, process.stale_days, process.final_review_timezone));
   const names = await namesFor(
     env,
     items.flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
@@ -208,12 +225,13 @@ export async function home(env: Env, me: Me) {
     env.DB.prepare(
       `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE
         (requester_email = ?1 AND status IN ('in_review','rejected'))
-        OR (approver_email = ?1 AND status = 'pending_approval')
+        OR (approver_email = ?1 AND ${statusSql('pending_approval')})
+        OR (?2 = 1 AND requester_email <> ?1 AND ${statusSql('final_review')})
         OR (status = 'needs_info' AND COALESCE(awaiting_email, requester_email) = ?1)
         OR (assignee_email = ?1 AND status IN ('approved','in_progress'))
         OR id IN (SELECT request_id FROM comments WHERE to_email = ?1 AND kind = 'question' AND resolved_at IS NULL)
        ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date LIMIT 100`,
-    ).bind(me.email),
+    ).bind(me.email, me.final_reviewer ? 1 : 0),
     env.DB.prepare(
       `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE requester_email = ?1 AND (status NOT IN ('completed','cancelled') OR closed_at > ?2)
        ORDER BY updated_at DESC LIMIT 100`,
@@ -235,7 +253,8 @@ export async function home(env: Env, me: Me) {
           SUM(status = 'approved' AND assignee_email IS NULL) AS unassigned,
           SUM(status IN ('approved','in_progress','on_hold','needs_info')) AS active,
           SUM(status = 'in_review') AS in_review,
-          SUM(status = 'pending_approval') AS pending_approval,
+          SUM(${statusSql('pending_approval')}) AS pending_approval,
+          SUM(${statusSql('final_review')}) AS final_review,
           SUM(due_date < ?1 AND status IN ('pending_approval','needs_info','approved','in_progress','on_hold')) AS overdue,
           SUM(due_date BETWEEN ?1 AND ?2 AND status IN ('approved','in_progress','on_hold','needs_info')) AS due_this_week,
           SUM(completed_at >= ?3) AS completed_30d
@@ -244,8 +263,8 @@ export async function home(env: Env, me: Me) {
     );
   }
   const res = await env.DB.batch(stmts);
-  const stale = (await processConfig(env)).stale_days;
-  const sum = (r: any) => summary(r, stale);
+  const process = await processConfig(env);
+  const sum = (r: any) => summary(r, process.stale_days, process.final_review_timezone);
   const waiting = res[0].results.filter((r: any) => me.active || r.requester_email === me.email).map(sum);
   const mine = res[1].results.map(sum);
   const watching = res[2].results.map(sum);
@@ -370,6 +389,8 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
     r.approver_email,
     r.assignee_email,
     r.awaiting_email,
+    r.final_review_by,
+    r.final_decided_by,
     ...(comments.results as any[]).flatMap((c) => [c.author_email, c.to_email]),
     ...(events.results as any[]).map((e) => e.actor_email),
     ...(watchers.results as any[]).map((w) => w.email),
@@ -380,7 +401,7 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
   return json(
     {
       request: {
-        ...summary({ ...r, ...((tracking.results as any[])[0] || {}) }, process.stale_days),
+        ...summary({ ...r, ...((tracking.results as any[])[0] || {}) }, process.stale_days, process.final_review_timezone),
         brief: parse(r.brief, {}),
         links: parse(r.links, []),
         approver_ok: approverOk,
@@ -391,6 +412,8 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
       watchers: watchers.results,
       names,
       settings,
+      // Final review (the daily veto): whether it is on, and its time zone (for the approve dialog and the page).
+      final_review: { on: finalReviewConfig(process).on, timezone: finalReviewConfig(process).timezone },
       me: {
         actions: availableActions(me, r, process),
         can_edit: canEditBrief(me, r),
@@ -465,7 +488,7 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
   }
   if ('department' in b) set('department', str(b.department, 80) || null);
   if ('approver_email' in b) {
-    if (!(rel.requester && ['draft', 'pending_approval', 'rejected'].includes(r.status)) && !isLead(me))
+    if (!(rel.requester && ['draft', 'pending_approval', 'rejected', 'vetoed'].includes(r.status)) && !isLead(me))
       fail(403, 'Only the requester (before approval) or a marketing lead can change the approver.');
     const a = b.approver_email ? String(b.approver_email).trim().toLowerCase() : null;
     if (a && (!isEmail(a) || !allowedDomain(env, a))) fail(400, 'Choose an approver with a Yondr email address.');
@@ -635,8 +658,38 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
     }
 
     case 'approve': {
-      Object.assign(updates, { approved_at: ts, decided_at: ts });
       if (r.approver_email !== me.email) detail.on_behalf_of = r.approver_email;
+      // Final review (the daily veto): with final reviewers named, the manager's approval waits for the window. The
+      // work goes to marketing (and Yondr Tasks) only when the window closes or a final reviewer approves it now.
+      const fr = finalReviewConfig(process);
+      if (fr.on) {
+        const win = windowFor(new Date(ts), fr);
+        to = 'final_review';
+        Object.assign(updates, {
+          decided_at: ts,
+          final_review_at: ts,
+          final_review_by: me.email,
+          final_review_day: win.day,
+          final_review_closes_at: win.closes_at,
+          final_decided_by: null,
+          final_decided_at: null,
+          veto_reason: null,
+        });
+        detail.final_review_closes_at = win.closes_at;
+        const closes = closesLabel(win.closes_at, fr.timezone);
+        after.push(() =>
+          notify(env, ctx, [r.requester_email], {
+            kind: 'final_review',
+            actor: me.email,
+            request: rq,
+            subject: `Approved by your manager: ${r.title} (${r.ref})`,
+            text: `Approved by your manager. Final review closes ${closes}; then it goes to the marketing team.`,
+            quote: note || undefined,
+          }),
+        );
+        break;
+      }
+      Object.assign(updates, { approved_at: ts, decided_at: ts });
       after.push(() =>
         notify(env, ctx, [r.requester_email], {
           kind: 'approved',
@@ -651,6 +704,47 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       after.push(() => queueTasksProject(env, ctx, { ...r, ...updates }, me.email));
       break;
     }
+
+    case 'veto': {
+      // Until the window closes (can() refuses after it). A reason is required (ACTIONS.veto.needs).
+      Object.assign(updates, { decided_at: ts, final_decided_by: me.email, final_decided_at: ts, veto_reason: note });
+      after.push(() =>
+        notify(env, ctx, [r.requester_email], {
+          kind: 'vetoed',
+          actor: me.email,
+          request: rq,
+          actionNeeded: true,
+          subject: `Vetoed in final review: ${r.title} (${r.ref})`,
+          text: `${myName} vetoed this request in final review. Revise the brief and resubmit it (it goes back to your manager), or cancel it.`,
+          quote: note,
+          cta: 'Revise the request',
+        }),
+      );
+      after.push(() =>
+        notify(
+          env,
+          ctx,
+          [r.approver_email, r.final_review_by].filter((e) => e !== r.requester_email),
+          {
+            kind: 'vetoed_info',
+            actor: me.email,
+            request: rq,
+            subject: `Vetoed in final review: ${r.title} (${r.ref})`,
+            text: `${myName} vetoed a request you approved. The requester can revise it and resubmit it to you.`,
+            quote: note,
+          },
+        ),
+      );
+      after.push(() => audit(env, me.email, 'request_vetoed', r.ref, { reason: note.slice(0, 500) }));
+      break;
+    }
+
+    case 'approve_now':
+      Object.assign(updates, { approved_at: ts, final_review: 'approved_now', final_decided_by: me.email, final_decided_at: ts });
+      after.push(() => audit(env, me.email, 'request_approved_now', r.ref, {}));
+      for (const f of finalApprovalSteps(env, ctx, me.email, { ...r, ...updates } as Req, settings.defaultAssignee, rq, myName))
+        after.push(f);
+      break;
 
     case 'reject':
       Object.assign(updates, { decided_at: ts });
@@ -942,11 +1036,19 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
     }
   }
 
-  if (to !== r.status) updates.status = to;
+  if (to !== r.status) {
+    // final_review and vetoed are stored as an existing status plus requests.final_review (workflow.js storedStatus).
+    const st = storedStatus(to);
+    if (st.status !== r.stored_status) updates.status = st.status;
+    if (st.final_review) updates.final_review = st.final_review;
+    else if (r.final_review === 'review' || r.final_review === 'vetoed') updates.final_review ??= null;
+  }
   const cols = Object.keys(updates);
-  // Optimistic concurrency: only apply if the status hasn't changed since we read it.
-  const res = await env.DB.prepare(`UPDATE requests SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND status = ?`)
-    .bind(...cols.map((c) => updates[c]), r.id, r.status)
+  // Optimistic concurrency: only apply if the status (and the final review state) hasn't changed since we read it.
+  const res = await env.DB.prepare(
+    `UPDATE requests SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND status = ? AND COALESCE(final_review, '') = ?`,
+  )
+    .bind(...cols.map((c) => updates[c]), r.id, r.stored_status || r.status, r.final_review || '')
     .run();
   if (!res.meta.changes) fail(409, 'Someone else just updated this request. Refresh to see the latest.');
   await logEvent(env, r, me.email, action, r.status, to, detail);
@@ -958,6 +1060,38 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
   // Notifications and routing follow the saved change: they never fail it (src/lib/resilience.ts).
   for (const f of after) await quietly(`after ${action}`, f);
   return readBack(env, me, r.ref);
+}
+
+/**
+ * What follows the final approval of a request that was in final review (the window closed, or Approve now): tell the
+ * requester, then everything a plain approval does (routing, Yondr Tasks). Each step is run quietly by the caller.
+ */
+export function finalApprovalSteps(
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  actor: string,
+  r: Req,
+  defaultAssignee: string | null,
+  rq: Note['request'],
+  actorName = '',
+): (() => Promise<unknown>)[] {
+  const by = { email: actor } as Me;
+  return [
+    () =>
+      notify(env, ctx, [r.requester_email], {
+        kind: 'approved',
+        actor,
+        request: rq,
+        text:
+          actor === 'system'
+            ? 'Final review is done. Your request is approved and with the marketing team.'
+            : `${actorName || 'The final reviewer'} approved your request in final review. It’s with the marketing team now.`,
+      }),
+    () => routeApproved(env, ctx as ExecutionContext, by, r, defaultAssignee, rq),
+    // Approved: it becomes a Yondr Tasks project (src/lib/tasks.ts), queued and retried if Tasks can't be reached.
+    // The Tasks project's approver is the manager who approved it, not the final reviewer or the hourly run.
+    () => queueTasksProject(env, ctx as ExecutionContext, r, r.final_review_by || actor),
+  ];
 }
 
 /** After approval: route to the type's default assignee, or to the queue for leads to triage. */

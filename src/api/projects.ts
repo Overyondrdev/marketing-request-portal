@@ -5,7 +5,15 @@
 // admins see every project. Inside a project, each request is still shown only to people who may see it (canView).
 
 import { AUDIENCES } from '../../public/js/shared/catalog.js';
-import { canEditProject, canManageMembers, canView, canViewProject, nextAction, STATUSES } from '../../public/js/shared/workflow.js';
+import {
+  canEditProject,
+  canManageMembers,
+  canView,
+  canViewProject,
+  nextAction,
+  statusSql,
+  STATUSES,
+} from '../../public/js/shared/workflow.js';
 import { body, fail, isEmail, json, now, parse, str, ymd } from '../lib/http';
 import { allowedDomain } from '../lib/access';
 import { notify } from '../lib/notify';
@@ -253,7 +261,7 @@ export async function work(env: Env, me: Me) {
     `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE
        (requester_email = ?1 AND status <> 'draft' AND (status NOT IN ('completed','cancelled') OR closed_at > ?2))
        OR (assignee_email = ?1 AND status IN ('approved','in_progress','on_hold','needs_info','in_review'))
-       OR (approver_email = ?1 AND status = 'pending_approval')
+       OR (approver_email = ?1 AND ${statusSql('pending_approval')})
        OR (status = 'needs_info' AND COALESCE(awaiting_email, requester_email) = ?1)
        OR id IN (SELECT request_id FROM comments WHERE to_email = ?1 AND kind = 'question' AND resolved_at IS NULL)
        ${lead ? `OR (assignee_email IS NULL AND status IN ('approved','in_progress','on_hold') AND id IN (SELECT request_id FROM comments WHERE followup = 1))` : ''}

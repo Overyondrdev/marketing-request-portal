@@ -1103,6 +1103,62 @@
 .process-text p {
   margin: 0 0 4px;
 }
+/* Final review (the daily veto): a heading for the group, and the reviewers as chips with the directory picker. */
+.process-group {
+  padding: 20px 20px 4px;
+  border-top: 1px solid var(--line);
+}
+.process-group h2 {
+  margin: 0;
+}
+.process-group + .process-item {
+  border-top: 0;
+}
+.process-sel {
+  width: auto;
+  min-width: 11rem;
+  flex: none;
+}
+.process-item.wide {
+  flex-wrap: wrap;
+}
+.process-people {
+  flex: 1 1 18rem;
+  min-width: 0;
+  max-width: 28rem;
+}
+.process-people .chips-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.process-people .person-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface, #fff);
+}
+.process-people .add-person {
+  gap: 8px;
+}
+.process-people .add-person .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .process-item {
+    flex-wrap: wrap;
+  }
+  .process-sel {
+    width: 100%;
+  }
+}
 
 /* Avatars beside names (js/lib/ui.js avatar(); Google photos from js/lib/photos.js) */
 .qcard-from {

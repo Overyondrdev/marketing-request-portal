@@ -412,6 +412,41 @@ const SAMPLES = [
   },
 ];
 
+// Final review (the daily veto; README "Final review"): seeded after the rest, once Riley is named as the final
+// reviewer, so every other sample is approved the usual way. One waits in final review, one was vetoed.
+const FINAL_REVIEW_SAMPLES = [
+  {
+    by: 'jo',
+    type: 'collateral',
+    title: 'District pricing one-pager',
+    due: 18,
+    to: 'final_review',
+    brief: {
+      ...base('Give district buyers one page with the pricing tiers and what each includes.', ['Schools (K-12)']),
+      piece: 'one_pager',
+      usage: ['Emailed as PDF'],
+      content_ready: 'partial',
+      key_message: 'Simple pricing, with everything a district needs to start.',
+    },
+  },
+  {
+    by: 'sam',
+    type: 'social_media',
+    title: 'Instagram reel for the spring open house',
+    due: 12,
+    to: 'vetoed',
+    veto: 'We already have an open house reel from the fall in the Asset Library. Reuse it with the new date instead.',
+    brief: {
+      ...base('Get more families to the spring open house.', ['Parents & families']),
+      platforms: ['Instagram'],
+      account: 'yondr',
+      has_count: 'yes',
+      count: 1,
+      content_idea: 'A 20-second reel: the pouch, a calm classroom, the open house date.',
+    },
+  },
+];
+
 async function advance(call, s, projectRefs) {
   const who = P[s.by];
   const { request } = await call(who, 'POST', '/api/requests', {
@@ -444,6 +479,11 @@ async function advance(call, s, projectRefs) {
     return ref;
   }
   await call(approver, 'POST', `/api/requests/${ref}/actions/approve`, { note: 'Approved.' }).catch(() => {});
+  if (s.to === 'final_review') return ref;
+  if (s.to === 'vetoed') {
+    await call(P.riley, 'POST', `/api/requests/${ref}/actions/veto`, { note: s.veto });
+    return ref;
+  }
   if (s.assignTo) await call(P.lead, 'POST', `/api/requests/${ref}/actions/assign`, { assignee: P[s.assignTo] });
   if (s.to === 'approved') return ref;
   let d = await call(P.lead, 'GET', `/api/requests/${ref}`);
@@ -505,5 +545,8 @@ export async function seedDemo({ call, age = null, log = () => {}, parallel = fa
   // In order by default (stable refs for the CLI); `parallel` runs the requests side by side (the Worker's reset).
   if (parallel) await Promise.all(SAMPLES.map(one));
   else for (const s of SAMPLES) await one(s);
-  return { projects: projectRefs, requests: refs, count: SAMPLES.length };
+  // Final review on, with Riley as the final reviewer, then its two samples.
+  await call(P.owner, 'PUT', '/api/admin/process', { final_reviewers: [P.riley] });
+  for (const s of FINAL_REVIEW_SAMPLES) await one(s);
+  return { projects: projectRefs, requests: refs, count: SAMPLES.length + FINAL_REVIEW_SAMPLES.length };
 }

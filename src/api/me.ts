@@ -2,7 +2,7 @@
 // the catalog's live settings.
 
 import { TYPES } from '../../public/js/shared/catalog.js';
-import { atLeast } from '../../public/js/shared/workflow.js';
+import { atLeast, statusSql } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { emailEnabled } from '../lib/notify';
@@ -15,7 +15,8 @@ import { VERTICALS } from '../../public/js/shared/catalog.js';
 export async function whoami(env: Env, me: Me) {
   const counts = await env.DB.prepare(
     `SELECT
-      (SELECT COUNT(*) FROM requests WHERE approver_email = ?1 AND status = 'pending_approval') AS approvals,
+      (SELECT COUNT(*) FROM requests WHERE approver_email = ?1 AND ${statusSql('pending_approval')}) AS approvals,
+      (SELECT COUNT(*) FROM requests WHERE requester_email <> ?1 AND ${statusSql('final_review')}) AS final_review,
       (SELECT COUNT(*) FROM notifications WHERE email = ?1 AND read_at IS NULL) AS unread,
       (SELECT COUNT(*) FROM requests WHERE status = 'approved' AND assignee_email IS NULL) AS unassigned`,
   )
@@ -25,11 +26,14 @@ export async function whoami(env: Env, me: Me) {
     me,
     counts: {
       approvals: me.active ? counts?.approvals || 0 : 0,
+      // Final review: what is waiting for the window, for final reviewers (Approvals → In final review).
+      final_review: me.final_reviewer ? counts?.final_review || 0 : 0,
       unread: counts?.unread || 0,
       unassigned: atLeast(me.role, 'marketing') ? counts?.unassigned || 0 : 0,
     },
     email_enabled: emailEnabled(env),
-    process: await processConfig(env),
+    // The process settings, without who the final reviewers are (leads and admins see that in Process).
+    process: await processConfig(env).then(({ final_reviewers, ...p }) => ({ ...p, final_review_on: final_reviewers.length > 0 })),
     profile: await profileOf(env, me),
   });
 }

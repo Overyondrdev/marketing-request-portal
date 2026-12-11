@@ -35,13 +35,15 @@ import { tasksCard } from '../lib/tasks-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
-const EDIT_STATUSES = ['draft', 'pending_approval', 'needs_info', 'rejected'];
+const EDIT_STATUSES = ['draft', 'pending_approval', 'needs_info', 'rejected', 'vetoed'];
 const IMG = /^image\/(png|jpeg|gif|webp|avif)$/;
 const AD_LIBRARY = 'https://ads.overyondrdev.com';
 // Order of buttons in the action bar; the first available one is the primary action.
 const ORDER = [
   'approve',
   'reject',
+  'approve_now',
+  'veto',
   'resubmit',
   'start',
   'estimate',
@@ -57,7 +59,7 @@ const ORDER = [
   'reopen',
   'cancel',
 ];
-const PRIMARY = new Set(['approve', 'resubmit', 'start', 'deliver', 'accept', 'resume']);
+const PRIMARY = new Set(['approve', 'approve_now', 'resubmit', 'start', 'deliver', 'accept', 'resume']);
 
 export default async function view(main, ctx) {
   const ref = ctx.params.ref.toUpperCase();
@@ -84,7 +86,7 @@ export default async function view(main, ctx) {
   // Yondr Tasks: the project's progress, as this viewer sees it there (after the page, so it never slows it down).
   let tasks = null;
   function loadTasks() {
-    if (!d || ['draft', 'pending_approval', 'needs_info', 'rejected'].includes(d.request.status)) return;
+    if (!d || ['draft', 'pending_approval', 'needs_info', 'rejected', 'final_review', 'vetoed'].includes(d.request.status)) return;
     api
       .get(`/api/requests/${ref}/tasks`)
       .then((t) => {
@@ -233,6 +235,22 @@ ${replies[q.id] || ''}</textarea>
         ? 'Review the ads in the ad library, then accept them here or ask for changes.'
         : 'Look over the deliverables below, then accept them or ask for changes.';
       buttons = html`${btn('accept', html`${icon('check', 18)}Accept and close`, 'lime')}${btn('request_changes', 'Request changes', 'ghost-light')}`;
+    } else if (r.status === 'final_review' && (acts.includes('veto') || acts.includes('approve_now'))) {
+      // Final review (the daily veto): a final reviewer (or an owner) vetoes it, or approves it now, until the window closes.
+      title = 'In final review';
+      text = `${nm(r.final_review_by || r.approver_email)} approved this request from ${nm(r.requester_email)}. It goes to the marketing team when final review closes, ${r.final_review_closes_label}, unless you veto it.`;
+      buttons = html`${btn('approve_now', html`${icon('check', 18)}Approve now`, 'lime')}${btn('veto', 'Veto…', 'ghost-light')}`;
+    } else if (r.status === 'vetoed' && rel.requester) {
+      tone = 'warn';
+      title = 'Vetoed in final review';
+      text = r.veto_reason
+        ? `${first(nm(r.final_decided_by))}: “${r.veto_reason}” Revise the brief and resubmit it: it goes back to your manager.`
+        : 'Revise the brief and resubmit it: it goes back to your manager. Or cancel the request.';
+      buttons = html`${d.me.can_edit ? html`<a class="btn lime" href="/requests/${r.ref}/edit" data-link>${icon('edit', 18)}Revise the brief</a>` : ''}${btn('resubmit', 'Resubmit as is', 'ghost-light')}`;
+    } else if (r.status === 'vetoed' && (rel.approver || r.final_review_by === me().email)) {
+      tone = 'warn';
+      title = 'Vetoed in final review';
+      text = `${first(nm(r.final_decided_by))} vetoed it${r.veto_reason ? `: “${r.veto_reason}”` : '.'} ${first(nm(r.requester_email))} can revise it and resubmit it to you.`;
     } else if (r.status === 'rejected' && rel.requester) {
       tone = 'warn';
       title = 'Not approved yet';
@@ -297,7 +315,7 @@ ${replies[q.id] || ''}</textarea>
     const auto = submit?.to_status === 'approved' ? submit.created_at : null;
     const dates = {
       submitted: submit?.created_at || null,
-      approved: last('approve')?.created_at || auto,
+      approved: last('final_approved', 'approve_now', 'approve')?.created_at || auto,
       in_progress: firstEv('start')?.created_at || null,
       review: last('deliver')?.created_at || null,
       done: last('accept', 'complete')?.created_at || null,
@@ -433,12 +451,47 @@ ${replies[q.id] || ''}</textarea>
       case 'approve': {
         const v = await dialog({
           title: 'Approve this request?',
-          text: `It goes to the marketing team${d.settings?.defaultAssignee ? '' : ' queue'} straight away, and ${who(r.requester_email)} is told.`,
+          text: d.final_review?.on
+            ? `It goes to final review, then to the marketing team when final review closes (the next working morning), and ${who(r.requester_email)} is told.`
+            : `It goes to the marketing team${d.settings?.defaultAssignee ? '' : ' queue'} straight away, and ${who(r.requester_email)} is told.`,
           body: noteField('Note for the requester and marketing', { placeholder: 'e.g. Approved. Keep it under budget.' }),
           confirm: 'Approve',
           tone: 'lime',
         });
-        if (v) run('approve', { note: v.note }, 'Approved. It’s with the marketing team now.');
+        if (v)
+          run(
+            'approve',
+            { note: v.note },
+            d.final_review?.on
+              ? 'Approved. It’s in final review until the next working morning.'
+              : 'Approved. It’s with the marketing team now.',
+          );
+        return;
+      }
+      case 'veto': {
+        const v = await dialog({
+          title: 'Veto this request?',
+          text: `It won’t go to the marketing team. ${who(r.requester_email)} and ${who(r.final_review_by || r.approver_email)} see your reason, and ${who(r.requester_email)} can revise it and resubmit it for approval.`,
+          body: noteField('Why', {
+            required: true,
+            placeholder: 'e.g. We already have this in the Asset Library. Use the spring deck.',
+            hint: `Final review closes ${r.final_review_closes_label}.`,
+          }),
+          confirm: 'Veto',
+          tone: 'danger',
+        });
+        if (v) run('veto', { note: v.note }, 'Vetoed. The requester and their manager have been told why.');
+        return;
+      }
+      case 'approve_now': {
+        if (
+          await confirmDialog(
+            'Approve it now?',
+            `It goes to the marketing team now instead of when final review closes, and ${who(r.requester_email)} is told.`,
+            'Approve now',
+          )
+        )
+          run('approve_now', {}, 'Approved. It’s with the marketing team now.');
         return;
       }
       case 'reject': {
@@ -1125,6 +1178,12 @@ ${composer.text}</textarea>
         return t.on_behalf_of ? `approved the request on behalf of ${who(t.on_behalf_of)}` : 'approved the request';
       case 'reject':
         return 'declined the request';
+      case 'veto':
+        return 'vetoed the request in final review';
+      case 'approve_now':
+        return 'approved the request in final review';
+      case 'final_approved':
+        return 'final review closed: approved';
       case 'assign':
         if (t.auto) return `routed it automatically to ${who(t.assignee)}`;
         return t.assignee === e.actor_email
@@ -1759,6 +1818,18 @@ ${composer.text}</textarea>
   for (const t of ['dragenter', 'dragover', 'dragleave', 'drop']) main.addEventListener(t, onDrag);
   document.addEventListener('visibilitychange', onVisible);
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView({ block: 'start' });
+  // The daily email's "Veto" link: the request page with the veto dialog open. Nothing changes until it is confirmed.
+  if (ctx.query.veto === '1') {
+    history.replaceState(history.state, '', location.pathname);
+    if (d.me.actions.includes('veto')) doAction('veto');
+    else
+      toast(
+        d.request.status === 'vetoed'
+          ? 'This request was already vetoed.'
+          : 'Final review has closed for this request, so it can’t be vetoed now.',
+        { error: true },
+      );
+  }
 
   return () => {
     main.removeEventListener('click', onClick);

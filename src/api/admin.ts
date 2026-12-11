@@ -2,11 +2,12 @@
 
 import { TYPES, TYPE_BY_ID, VERTICALS } from '../../public/js/shared/catalog.js';
 import { PROCESS_SETTINGS, ROLES } from '../../public/js/shared/workflow.js';
+import { validTimezone } from '../../public/js/shared/final-review.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { notify } from '../lib/notify';
 import { processConfig, typeSettings } from '../lib/requests';
-import { audit, ensureUser, isAdmin, isLead, nameFromEmail, owners, type Me } from '../lib/users';
+import { audit, ensureUser, isAdmin, isLead, nameFromEmail, namesFor, owners, type Me } from '../lib/users';
 
 const ROLE_NAMES: Record<string, string> = {
   requester: 'a requester',
@@ -164,11 +165,16 @@ export async function getProcess(env: Env, me: Me) {
     updated_at: string | null;
   }>();
   const meta = Object.fromEntries(results.map((r) => [r.key, r]));
+  const people = Object.entries(PROCESS_SETTINGS)
+    .filter(([, d]: [string, any]) => d.type === 'people')
+    .flatMap(([k]) => values[k] as string[]);
   return json({
+    names: await namesFor(env, [...people, ...results.map((r) => r.updated_by)]),
     settings: Object.entries(PROCESS_SETTINGS).map(([key, def]: [string, any]) => ({
       key,
       label: def.label,
       help: def.help,
+      group: def.group || null,
       type: def.type || 'boolean',
       min: def.min,
       max: def.max,
@@ -183,25 +189,47 @@ export async function getProcess(env: Env, me: Me) {
 
 export async function saveProcess(env: Env, me: Me, request: Request) {
   if (!isAdmin(me)) fail(403, 'Only admins can change how the process works.');
-  const b = await body(request);
+  // `note`: why (kept in the audit log), e.g. "Owner's request".
+  const { note, ...b } = await body(request);
   const before = await processConfig(env);
-  const changes: Record<string, boolean | number> = {};
+  const changes: Record<string, boolean | number | string | string[]> = {};
   for (const [key, v] of Object.entries(b)) {
     const def = (PROCESS_SETTINGS as Record<string, any>)[key];
     if (!def) fail(400, 'Unknown setting.');
-    if (def.type === 'number') {
+    if (def.type === 'number' || def.type === 'hour') {
       if (typeof v !== 'number' || !Number.isInteger(v) || v < def.min || v > def.max)
-        fail(400, `Choose a whole number from ${def.min} to ${def.max}.`);
+        fail(400, def.type === 'hour' ? 'Choose an hour of the day.' : `Choose a whole number from ${def.min} to ${def.max}.`);
+    } else if (def.type === 'timezone') {
+      if (!validTimezone(v)) fail(400, 'Choose a time zone from the list.');
+    } else if (def.type === 'people') {
+      // Final reviewers: Yondr people, chosen with the directory picker. Never hard-coded: they are data in D1.
+      if (!Array.isArray(v) || v.length > def.max) fail(400, `Choose up to ${def.max} people.`);
+      const list = [
+        ...new Set(
+          v.map((e: unknown) =>
+            String(e || '')
+              .trim()
+              .toLowerCase(),
+          ),
+        ),
+      ];
+      for (const e of list) if (!isEmail(e) || !allowedDomain(env, e)) fail(400, 'Choose Yondr colleagues (an @overyondr.com address).');
+      for (const e of list) await ensureUser(env, e, me.email);
+      if (JSON.stringify(list) !== JSON.stringify(before[key])) changes[key] = list;
+      continue;
     } else if (typeof v !== 'boolean') fail(400, 'Settings are on or off.');
-    if (v !== before[key]) changes[key] = v as boolean | number;
+    if (v !== before[key]) changes[key] = v as boolean | number | string;
   }
+  const stored = (v: unknown) =>
+    Array.isArray(v) ? JSON.stringify(v) : typeof v === 'number' || typeof v === 'string' ? String(v) : v ? '1' : '0';
   for (const [key, v] of Object.entries(changes))
     await env.DB.prepare(
       `INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
-      .bind(key, typeof v === 'number' ? String(v) : v ? '1' : '0', me.email, now())
+      .bind(key, stored(v), me.email, now())
       .run();
-  if (Object.keys(changes).length) await audit(env, me.email, 'process_updated', null, changes);
+  if (Object.keys(changes).length)
+    await audit(env, me.email, 'process_updated', null, { ...changes, ...(str(note, 200) ? { note: str(note, 200) } : {}) });
   return getProcess(env, me);
 }

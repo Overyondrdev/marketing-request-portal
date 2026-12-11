@@ -31,6 +31,8 @@ export interface Me {
   email_updates: boolean;
   tour_done_at: string | null;
   first_visit: boolean;
+  // Named in Process → Final reviewers (set per request in src/index.ts; workflow.js relation()).
+  final_reviewer?: boolean;
 }
 
 export function owners(env: Env): string[] {

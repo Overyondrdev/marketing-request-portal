@@ -26,12 +26,28 @@ import { STATUSES, nextAction } from '../shared/workflow.js';
 import { CATEGORIES, TYPES, TYPE_BY_ID } from '../shared/catalog.js';
 import { GROUPS, groupOf, stageTagHtml } from '../lib/brief-ui.js';
 
-const DECIDED = ['approved', 'in_progress', 'in_review', 'on_hold', 'needs_info', 'completed', 'cancelled', 'rejected'];
+const DECIDED = [
+  'final_review',
+  'approved',
+  'in_progress',
+  'in_review',
+  'on_hold',
+  'needs_info',
+  'completed',
+  'cancelled',
+  'rejected',
+  'vetoed',
+];
 
 function tabsFor() {
   const t = [{ id: 'mine', label: 'Mine', href: '/requests?scope=mine' }];
-  if (store.me.is_approver || store.counts.approvals)
-    t.push({ id: 'approvals', label: 'To approve', href: '/approvals', n: store.counts.approvals });
+  if (store.me.is_approver || store.me.final_reviewer || store.counts.approvals)
+    t.push({
+      id: 'approvals',
+      label: 'To approve',
+      href: '/approvals',
+      n: (store.counts.approvals || 0) + (store.counts.final_review || 0),
+    });
   t.push({ id: 'watching', label: 'Following', href: '/requests?scope=watching' });
   if (isMarketing()) {
     t.push({ id: 'assigned', label: 'Assigned to me', href: '/requests?scope=assigned' });
@@ -42,7 +58,7 @@ function tabsFor() {
 
 const TITLES = {
   mine: ['My requests', 'Everything you’ve asked marketing for: drafts you haven’t sent yet, work in progress, and what’s been delivered.'],
-  approvals: ['Approvals', 'Requests from your team waiting for your go-ahead. Approved work goes straight to marketing.'],
+  approvals: ['Approvals', 'Requests from your team waiting for your go-ahead. Approved work goes to marketing.'],
   watching: [
     'Following',
     'Other people’s requests you follow, were added to, or that are in a project you belong to. Only the requester accepts or approves them.',
@@ -90,7 +106,14 @@ export default async function (main, ctx) {
         scope === 'approvals'
           ? html`<div class="filters">
               <div class="seg" role="group" aria-label="Show">
-                <button type="button" data-view="waiting" aria-pressed="${q.view !== 'decided'}">Waiting on me</button>
+                <button type="button" data-view="waiting" aria-pressed="${q.view === 'waiting'}">Waiting on me</button>
+                ${
+                  store.me.final_reviewer
+                    ? html`<button type="button" data-view="final" aria-pressed="${q.view === 'final'}">
+                        In final review${store.counts.final_review ? html` <span class="n">${store.counts.final_review}</span>` : ''}
+                      </button>`
+                    : ''
+                }
                 <button type="button" data-view="decided" aria-pressed="${q.view === 'decided'}">Decided</button>
               </div>
             </div>`
@@ -121,12 +144,15 @@ export default async function (main, ctx) {
     // "Clear" shows whenever a filter is on (search, status, type, stage chip or project).
     const clear = main.querySelector('[data-filters] [data-clear]');
     if (clear) clear.hidden = !(q.q || q.status || q.type || q.stage || q.project);
-    const p = new URLSearchParams({ scope, sort: q.sort, limit: '300' });
+    // Approvals → In final review: the final reviewer's queue (the daily veto).
+    const finalView = scope === 'approvals' && q.view === 'final';
+    const p = new URLSearchParams({ scope: finalView ? 'final_review' : scope, sort: q.sort, limit: '300' });
     if (q.q) p.set('q', q.q);
     if (q.type) p.set('type', q.type);
     if (q.project) p.set('project', q.project);
     if (STAGE_STATUS[q.stage]) p.set('status', STAGE_STATUS[q.stage]);
-    if (scope === 'approvals')
+    if (finalView) p.delete('status');
+    else if (scope === 'approvals')
       p.set('status', q.view === 'decided' ? (q.status && q.status !== 'open' ? q.status : DECIDED.join(',')) : 'pending_approval');
     else if (q.status === 'open') p.set('open', '1');
     else if (q.status) p.set('status', q.status);
@@ -137,6 +163,7 @@ export default async function (main, ctx) {
       // "Waiting on you" is per person: the one next step from workflow.js.
       if (q.stage === 'waiting') items = items.filter((r) => nextAction(store.me, r) && nextAction(store.me, r).kind !== 'follow_up');
       countEl.textContent = items.length ? plural(items.length, 'request') + (items.length >= 300 ? ' (showing the first 300)' : '') : '';
+      if (finalView) return renderFinal(items, d.names);
       if (scope === 'approvals' && q.view !== 'decided') return renderApprovals(items, d.names);
       if (!items.length) {
         results.innerHTML = String(emptyFor(scope, q));
@@ -263,6 +290,95 @@ export default async function (main, ctx) {
     const details = await Promise.all(items.slice(0, 30).map((r) => api.get(`/api/requests/${r.ref}`).catch(() => null)));
     results.innerHTML = String(html`<div class="approvals">${items.map((r, i) => approvalCard(r, details[i], names, i))}</div>`);
   }
+
+  // Final review: what managers approved, waiting for the window. Veto (with a reason) or approve it now.
+  async function renderFinal(items, names) {
+    if (!items.length) {
+      results.innerHTML = String(
+        empty(
+          'Nothing in final review',
+          'Requests managers approve wait here until the window closes. You also get one email at the end of each working day that has some.',
+          { art: 'checkCircle' },
+        ),
+      );
+      return;
+    }
+    const details = await Promise.all(items.slice(0, 30).map((r) => api.get(`/api/requests/${r.ref}`).catch(() => null)));
+    results.innerHTML = String(html`<div class="approvals">${items.map((r, i) => finalCard(r, details[i], names, i))}</div>`);
+  }
+
+  function finalCard(r, d, names, i) {
+    const brief = d?.request?.brief || {};
+    const obj = typeof brief.objective === 'string' ? brief.objective : '';
+    const acts = d?.me?.actions || [];
+    return html`<article class="card approval rise" style="--i:${Math.min(i, 8)}" data-ref="${r.ref}">
+      <div class="approval-main">
+        <div class="row wrap-gap">
+          <span class="ref">${r.ref}</span><span class="small muted">${r.type_name}</span>${priorityLabel(r.priority)}
+        </div>
+        <h2 class="approval-title"><a href="/requests/${r.ref}" data-link>${r.title || 'Untitled request'}</a></h2>
+        ${obj ? html`<p class="approval-obj">${obj.length > 260 ? obj.slice(0, 260) + '…' : obj}</p>` : ''}
+        <dl class="approval-facts">
+          <div>
+            <dt>Requested by</dt>
+            <dd>${person(r.requester_email, names)}</dd>
+          </div>
+          <div>
+            <dt>Approved by</dt>
+            <dd>${person(r.final_review_by || r.approver_email, names)}</dd>
+          </div>
+          <div>
+            <dt>Needed</dt>
+            <dd>${dueLabel(r.due_date)}</dd>
+          </div>
+          <div>
+            <dt>Final review closes</dt>
+            <dd>${r.final_review_closes_label}</dd>
+          </div>
+        </dl>
+      </div>
+      <div class="approval-actions">
+        ${acts.includes('approve_now') ? html`<button type="button" class="btn primary" data-approve-now="${r.ref}">${icon('check', 18)}Approve now</button>` : ''}
+        ${acts.includes('veto') ? html`<button type="button" class="btn" data-veto="${r.ref}">Veto…</button>` : ''}
+        <a class="btn ghost" href="/requests/${r.ref}" data-link>Open brief${icon('arrowRight', 18)}</a>
+      </div>
+    </article>`;
+  }
+
+  results.addEventListener('click', async (e) => {
+    const now = e.target.closest('[data-approve-now]');
+    const veto = e.target.closest('[data-veto]');
+    if (!now && !veto) return;
+    const ref = now ? now.dataset.approveNow : veto.dataset.veto;
+    const v = now
+      ? await dialog({
+          title: `Approve ${ref} now?`,
+          text: 'It goes to the marketing team now instead of when final review closes, and the requester is told.',
+          confirm: 'Approve now',
+        })
+      : await dialog({
+          title: `Veto ${ref}?`,
+          text: 'It won’t go to the marketing team. The requester and their manager see your reason, and the requester can revise it and resubmit it for approval.',
+          confirm: 'Veto',
+          tone: 'danger',
+          body: html`<div class="field">
+            <label class="label" for="veto-note">Why <span class="req">*</span></label
+            ><textarea class="textarea" id="veto-note" name="note" rows="4" required></textarea>
+          </div>`,
+        });
+    if (!v) return;
+    const btn = now || veto;
+    btn.disabled = true;
+    try {
+      await api.post(`/api/requests/${ref}/actions/${now ? 'approve_now' : 'veto'}`, now ? {} : { note: v.note || '' });
+      toast(now ? `${ref} approved and sent to marketing.` : `${ref} vetoed. The requester and their manager have been told why.`);
+      ctx.refreshCounts();
+      load();
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message, { error: true });
+    }
+  });
 
   function approvalCard(r, d, names, i) {
     const brief = d?.request?.brief || {};
@@ -413,7 +529,7 @@ const STAGES4 = [
   ['done', 'Done'],
 ];
 const STAGE_STATUS = {
-  progress: 'pending_approval,needs_info,rejected,approved,in_progress,on_hold',
+  progress: 'pending_approval,final_review,needs_info,rejected,vetoed,approved,in_progress,on_hold',
   review: 'in_review',
   done: 'completed',
 };
