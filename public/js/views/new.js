@@ -349,9 +349,9 @@ async function wizard(main, ctx, ref) {
   }
   // "Which regions…": pre-selected once from the requester's region when we know it (nothing when we don't). The
   // `_defaults` marker (dropped at submit, like any non-question key) keeps a cleared choice cleared.
-  const myRegion = store.profile?.region?.value || '';
-  if (isDraft && !(s.brief._defaults || []).includes('region') && s.brief.region === undefined && regionsFor(myRegion).length) {
-    s.brief.region = regionsFor(myRegion);
+  const myRegions = regionsFor(store.profile?.region?.value || '', store.profile?.territory || '');
+  if (isDraft && !(s.brief._defaults || []).includes('region') && s.brief.region === undefined && myRegions.length) {
+    s.brief.region = myRegions;
     s.brief._defaults = [...(s.brief._defaults || []), 'region'];
     s.regionDefaulted = true;
     s.dirty = true;

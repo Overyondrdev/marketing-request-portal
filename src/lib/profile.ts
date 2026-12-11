@@ -8,7 +8,7 @@
 
 import { REGION_DEPARTMENTS, VERTICALS, DEPARTMENTS } from '../../public/js/shared/catalog.js';
 import { isStaging } from './staging';
-import { TEST_DIRECTORY } from './test-people.js';
+import { TEST_DIRECTORY, TEST_PEOPLE } from './test-people.js';
 import type { Me } from './users';
 
 type DirPerson = { name?: string; title?: string; team?: string; manager?: string; vertical?: string; region?: string; active?: boolean };
@@ -32,6 +32,24 @@ export async function directoryPerson(env: Env, email: string): Promise<DirPerso
   }
 }
 
+/** Everyone active in the directory, for matching names (Import reporting lines). Never throws. */
+export async function directoryPeople(env: Env): Promise<(DirPerson & { email: string })[]> {
+  if (isStaging(env)) {
+    // Staging's fictional directory, named from the fictional people.
+    const names = Object.fromEntries(Object.values(TEST_PEOPLE).map((p) => [p.email, p.name]));
+    return Object.entries(TEST_DIRECTORY).map(([email, p]) => ({ email, name: names[email], ...(p as DirPerson) }));
+  }
+  const kv = (env as any).DIRECTORY as KVNamespace | undefined;
+  if (!kv) return [];
+  try {
+    const d = await kv.get<{ people: (DirPerson & { email: string })[] }>('directory:v1', 'json');
+    return (d?.people || []).filter((p) => p && p.email && p.active !== false);
+  } catch (e) {
+    console.warn('directory read failed', String((e as Error)?.message || e));
+    return [];
+  }
+}
+
 export type ProfileField = { value: string; source: 'directory' | 'you' | 'approved' | '' };
 export type ManagerSuggestion = { id: number; suggested_manager: string; note: string | null; created_at: string };
 export type Profile = {
@@ -41,6 +59,7 @@ export type Profile = {
   vertical: ProfileField;
   department: ProfileField;
   region: ProfileField;
+  territory: string; // the states or area within the region (an admin sets it; the directory has none)
   manager_email: ProfileField;
   needs_region: boolean;
   missing: string[];
@@ -65,6 +84,7 @@ export async function profileOf(env: Env, me: Me): Promise<Profile> {
     vertical: pick(dirVertical || undefined, me.vertical),
     department: pick(dirDept || d.team || undefined, me.department),
     region: pick(d.region, me.region),
+    territory: me.territory || '',
     // A manager change a portal admin approved (manager_suggestions) wins over the directory.
     manager_email:
       me.manager_approved_at && me.manager_email ? { value: me.manager_email, source: 'approved' } : pick(d.manager, me.manager_email),
