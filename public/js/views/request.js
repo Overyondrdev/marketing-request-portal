@@ -1355,6 +1355,28 @@ ${composer.text}</textarea>
     </section>`;
   }
 
+  // Everyone in the loop at a glance (owner, Dec 2026: "when we see who is in the loop we can easily recognize them"):
+  // the requester, approver, assignee and followers, as overlapping avatars, each named for screen readers.
+  function loopStack(r, w) {
+    const seen = new Set();
+    const people = [
+      [r.requester_email, 'requester'],
+      [r.approver_email, 'approver'],
+      [r.assignee_email, 'assigned'],
+      ...w.map((x) => [x.email, 'following']),
+    ].filter(([e]) => e && !seen.has(e) && seen.add(e));
+    if (people.length < 2) return '';
+    const shown = people.slice(0, 8);
+    return html`<div class="loop">
+      <ul class="loop-stack" aria-label="In the loop">
+        ${shown.map(([e, role]) => html`<li>${avatar(e, nm(e), 'sm', { label: `${e === me().email ? 'You' : nm(e)}, ${role}` })}</li>`)}
+      </ul>
+      <span class="tiny muted"
+        >${people.length} in the loop${people.length > shown.length ? ` (${people.length - shown.length} more below)` : ''}</span
+      >
+    </div>`;
+  }
+
   function watchersCard(r) {
     const w = d.watchers;
     const rel = d.me.relation;
@@ -1366,6 +1388,7 @@ ${composer.text}</textarea>
         ${!implied ? html`<button type="button" class="btn sm ${d.me.watching ? '' : 'primary'}" data-act="${d.me.watching ? 'unwatch' : 'watch'}">${d.me.watching ? 'Unfollow' : 'Follow'}</button>` : ''}
       </div>
       <div class="card-body stack">
+        ${loopStack(r, w)}
         <p class="tiny muted">The requester, approver and creator get every update. Add others who should too.</p>
         ${
           r.project_name && !rel.requester && !rel.approver && !rel.assignee && !isMarketing()

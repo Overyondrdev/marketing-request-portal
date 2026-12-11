@@ -1149,3 +1149,23 @@
 .timeline li:has(> .tl-dot)::before {
   left: 9px;
 }
+
+/* Who's in the loop: overlapping avatars on the Following card. */
+.loop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.loop-stack {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 6px;
+}
+.loop-stack li {
+  margin-left: -6px;
+}
+.loop-stack .avatar {
+  box-shadow: 0 0 0 2px var(--white);
+}
