@@ -12,6 +12,9 @@
 //     GitHub secret STAGING_TEST_SESSION_KEY; only its SHA-256 is stored here), or (b) an owner signed in for real,
 //     who wants to try the portal as another role.
 //   - POST /__staging/reset (CI key): empties the staging database and file bucket, then recreates the test people.
+//     The database then holds the end-to-end tests' data (body { demo: true }: the demo's, as `npm run seed:staging`
+//     and "Reset the demo"). Yondr Tasks' twin is told which (tasksScope): the tests' projects go to its tests'
+//     database, and after a demo seed it gets the link ids we still have, so its demo keeps one project per request.
 //   - Email never leaves staging: notify() writes each message to the Outbox (/__staging/outbox) instead of Resend.
 //   - A "STAGING · test data" ribbon on every page.
 
@@ -20,6 +23,7 @@ import { TEST_EMAILS, TEST_PEOPLE, TEST_ROUTING } from './test-people.js';
 import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
 import { OWNER_STAND_IN_COOKIE, ROLE_PEOPLE, ROLEBAR_JS, ownerStandIn, walkthrough } from './staging-roles';
 import { seedDemo } from './demo-seed.js';
+import { syncTasksDemo } from './tasks';
 
 export const TEST_COOKIE = 'yondr_test_session';
 const TEST_SESSION_SECONDS = 2 * 3600;
@@ -120,6 +124,8 @@ export async function stagingTables(env: Env) {
       `CREATE TABLE IF NOT EXISTS staging_test_keys (hash TEXT PRIMARY KEY, label TEXT NOT NULL, created_by TEXT NOT NULL,
         created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT)`,
     ),
+    // What the database holds now: 'tasks_scope' = 'demo' or 'e2e' (tasksScope).
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS staging_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
     env.DB.prepare(
       `CREATE TABLE IF NOT EXISTS staging_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, kind TEXT,
         to_email TEXT NOT NULL, reply_to TEXT, subject TEXT NOT NULL, text TEXT NOT NULL, html TEXT NOT NULL)`,
@@ -148,8 +154,20 @@ export async function captureEmails(
 
 // ------------------------------------------------------------------ reset
 
+/**
+ * Staging: does the database hold the demo or the end-to-end tests' data? Calls to Yondr Tasks' twin say so
+ * (x-staging-scope), so the tests' projects land in its tests' database, never in the demo people review there.
+ * 'demo' until a CI reset says otherwise. Production: null (never sent).
+ */
+export async function tasksScope(env: Env): Promise<'demo' | 'e2e' | null> {
+  if (!isStaging(env)) return null;
+  await stagingTables(env);
+  const row = await env.DB.prepare("SELECT value FROM staging_state WHERE key = 'tasks_scope'").first<{ value: string }>();
+  return row?.value === 'e2e' ? 'e2e' : 'demo';
+}
+
 /** Empty every portal table (not the CI keys) and the file bucket, then recreate the test people and routing. */
-export async function resetStaging(env: Env) {
+export async function resetStaging(env: Env, { scope = 'demo' }: { scope?: 'demo' | 'e2e' } = {}) {
   if (!isStaging(env)) throw new Error('not staging');
   await stagingTables(env);
   const { results } = await env.DB.prepare(
@@ -182,8 +200,9 @@ export async function resetStaging(env: Env) {
         ts,
       ),
     ),
+    env.DB.prepare("INSERT OR REPLACE INTO staging_state (key, value) VALUES ('tasks_scope', ?)").bind(scope),
   ]);
-  return { people: TEST_EMAILS.length };
+  return { people: TEST_EMAILS.length, scope };
 }
 
 /** Move a request's history back `days` days (and set its due date), so it looks quiet or overdue. Staging only. */
@@ -239,7 +258,9 @@ export async function resetDemo(env: Env, origin: string, dispatch: (r: Request)
     if (!res.ok) throw new Error(`${method} ${path} as ${who}: ${res.status} ${JSON.stringify(data).slice(0, 200)}`);
     return data;
   };
-  return seedDemo({ call, age: (ref: string, b: any) => ageRequest(env, ref, b.days, b.due_date), parallel: true });
+  const out = await seedDemo({ call, age: (ref: string, b: any) => ageRequest(env, ref, b.days, b.due_date), parallel: true });
+  await syncTasksDemo(env);
+  return out;
 }
 
 // The owner of the role bar: a real owner signed in with their own account, or the tests' stand-in (CI key only).
@@ -349,7 +370,14 @@ export async function stagingRoute(
   }
   if (path === '/__staging/reset' && method === 'POST') {
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
-    return json({ ok: true, ...(await resetStaging(env)) });
+    // The end-to-end tests' reset (no body) vs the demo seed's ({ demo: true }, scripts/seed.mjs): see tasksScope.
+    const b: any = await request.json().catch(() => ({}));
+    return json({ ok: true, ...(await resetStaging(env, { scope: b?.demo === true ? 'demo' : 'e2e' })) });
+  }
+  // After `npm run seed:staging`: Yondr Tasks' twin keeps the projects of the requests we have, and drops the rest.
+  if (path === '/__staging/tasks-sync' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    return json({ ok: true, ...(await syncTasksDemo(env)) });
   }
   // Sample data and tests: make a request look older ("No update for 6 days", overdue) by moving its history back.
   // { ref, days, due_date? }. Staging only, CI key only, fictional data only.
