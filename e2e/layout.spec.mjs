@@ -6,10 +6,10 @@ import { expect, test } from '@playwright/test';
 import { BASE, P, pageAs } from './helpers.mjs';
 import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
 
-const WIDTHS = [375, 768, 1280];
+const WIDTHS = [375, 768, 1280, 1440];
 // This portal's cards and board columns, and the staging ribbon (staging only, never on the live portal).
 const OPTS = {
-  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card`,
+  cards: `${LAYOUT_DEFAULTS.cards}, .col, .qcard, .type-card, .stat, .meter-card, .rcard, .tcard-link, .draft2, .sg, .done-card, .pcard, .wk-proj`,
   ignore: `${LAYOUT_DEFAULTS.ignore}, [role="note"][aria-label="Staging"]`,
   // The brief's sticky Back / Continue bar on phones floats over the scrolling form on purpose (solid background).
   overlays: `${LAYOUT_DEFAULTS.overlays}, .wiz-foot`,
@@ -18,6 +18,7 @@ const OPTS = {
 /** Wait until the route has rendered (the spinner is gone) and fonts have loaded. */
 async function settle(page) {
   await expect(page.locator('main .page-loading')).toHaveCount(0);
+  await expect(page.locator('main .tcard.ph, #rail .wk-loading')).toHaveCount(0);
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.evaluate(() => document.fonts.ready);
 }
@@ -78,6 +79,8 @@ for (const width of WIDTHS) {
         ['home', '/'],
         ['new request', '/new'],
         ['my requests', '/requests'],
+        ['following', '/requests?scope=watching'],
+        ['your profile', '/profile'],
         ['help', '/help'],
       ],
       width,
@@ -85,12 +88,74 @@ for (const width of WIDTHS) {
     );
     await sam.goto(`/requests/${ref}/edit`);
     await settle(sam);
+    // The brief uses the full width: no empty column on the right, and short answers two to a row on wide screens.
+    if (width >= 1280) {
+      const gap = await sam.evaluate(() => {
+        const f = document.querySelector('.wiz-main').getBoundingClientRect();
+        return document.querySelector('main').getBoundingClientRect().right - f.right;
+      });
+      expect(gap, `space right of the brief at ${width}px`).toBeLessThan(120);
+      const row = await sam.evaluate(() =>
+        ['title', 'project'].map((id) => Math.round(document.querySelector(`[data-field="${id}"]`).getBoundingClientRect().top)),
+      );
+      expect(row[0], 'name and project side by side').toBe(row[1]);
+      await expect(sam.locator('#rail')).toBeHidden();
+    }
     const steps = await sam.locator('.step-btn').count();
     for (let i = 0; i < steps; i++) {
       if (i) await sam.locator('.step-btn').nth(i).dispatchEvent('click'); // the step list is hidden on phones
       await expect(sam.locator('.step-btn').nth(i)).toHaveAttribute('aria-current', 'step');
       try {
         await expectCleanLayout(sam, `brief step ${i + 1} at ${width}px`, OPTS);
+      } catch (e) {
+        problems.push(e.message.split('\n\n')[0]);
+      }
+    }
+    // The confirmation after submitting (a submitted request of Sam's).
+    const sub = await sam.context().request.post('/api/requests', {
+      headers: { 'x-requested-with': 'mrp' },
+      data: { type_id: 'copywriting', title: `Submitted ${width}` },
+    });
+    const sref = (await sub.json()).request.ref;
+    await sam.context().request.patch(`/api/requests/${sref}`, {
+      headers: { 'x-requested-with': 'mrp' },
+      data: {
+        due_date: new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10),
+        brief: { objective: 'Layout check of the confirmation page.', audience: ['Workplaces'], copy_for: 'email', scope: 'new' },
+      },
+    });
+    await sam.context().request.post(`/api/requests/${sref}/actions/submit`, { headers: { 'x-requested-with': 'mrp' }, data: {} });
+    // A project with that request in it, and the person's projects.
+    const proj = await (
+      await sam.context().request.post('/api/projects', {
+        headers: { 'x-requested-with': 'mrp' },
+        data: { name: `Layout project ${width}`, event_date: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) },
+      })
+    ).json();
+    await sam
+      .context()
+      .request.patch(`/api/requests/${sref}`, { headers: { 'x-requested-with': 'mrp' }, data: { project: proj.project.ref } });
+    await checkAll(
+      sam,
+      [
+        ['submitted', `/requests/${sref}/submitted`],
+        ['home with requests', '/'],
+        ['a submitted request', `/requests/${sref}`],
+        ['projects', '/projects'],
+        ['a project', `/projects/${proj.project.ref}`],
+        ['adding to a project', `/new?project=${proj.project.ref}`],
+      ],
+      width,
+      problems,
+    );
+    // Below the wide layout, "Your work" is a sheet: check it open.
+    if (width < 1200) {
+      await sam.goto('/');
+      await settle(sam);
+      await sam.locator('[data-open-work]').click();
+      await expect(sam.getByRole('dialog', { name: 'Your work' })).toBeVisible();
+      try {
+        await expectCleanLayout(sam, `Your work sheet at ${width}px`, OPTS);
       } catch (e) {
         problems.push(e.message.split('\n\n')[0]);
       }
@@ -114,6 +179,7 @@ for (const width of WIDTHS) {
         ['process', '/admin/process'],
         ['audit', '/admin/audit'],
         ['settings', '/settings'],
+        ['all projects', '/projects?scope=all'],
         ['a request', `/requests/${ref}`],
       ],
       width,

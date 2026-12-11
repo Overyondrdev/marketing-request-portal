@@ -1,25 +1,46 @@
 // The request catalog: every kind of work marketing takes on, and the questions that make a complete brief for it.
 // Shared by the browser (renders the form) and the Worker (validates and scores briefs), so it must stay plain,
 // dependency-free JavaScript. Admins can switch types off and change approval and default assignee from
-// the portal (type_settings); everything else is edited here.
+// the portal (type_settings); everything else is edited here. README "Adding or changing a request type".
 //
 // Field types: text, textarea, select, cards (big single-choice tiles), multi (chips), date, daterange, number,
-// money, url, links (several URLs), toggle, address.
+// quantity (how many to print or order: a whole number, or QTY_UNKNOWN when they don't know yet), money, url, links
+// (several URLs), toggle, address.
 // showIf: { field, equals | in | truthy } shows a question only when it applies.
+// An option whose value is 'other' or 'Other' ("Something else") gets its own required text question right after it,
+// `<id>_other`, shown only when that option is chosen (withOther; `otherLabel` words it).
+// retiredOptions: answers no longer offered but still valid in older briefs. movedTo: a retired question whose answer
+// now belongs to another one (migrateBrief moves it when a draft opens).
 // weight: how much an optional answer adds to the brief score (required answers weigh 3).
-// There is no fixed turnaround per type: whoever picks the work up estimates its delivery date (workflow.js).
+// step: which step of the brief asks it (FLOW_STEPS ids). Type questions default to 'details'.
+// examples: { good, avoid } shown under a question as a good and a weak answer (clearly generic, no facts or figures).
+// Types may carry `departments` and `verticals` tags (typesFor() filters by them; untagged = for everyone), and
+// `titleExample`. There is no fixed turnaround per type: whoever picks the work up estimates its delivery date
+// (workflow.js); Home shows how long a type usually takes only from real delivered requests.
 
 /** @typedef {{ value: string, label: string, hint?: string }} Option */
+/** @typedef {{ good?: string, avoid?: string }} Examples */
 /** @typedef {{ field: string, equals?: any, in?: any[], truthy?: boolean }} Cond */
 /**
  * @typedef {{ id: string, label: string, type: string, required?: boolean, help?: string, placeholder?: string,
  *   options?: (string|Option)[], showIf?: Cond, min?: number, max?: number, maxLength?: number, weight?: number,
- *   width?: 'half'|'full', example?: string }} Field
+ *   width?: 'half'|'full', example?: string, step?: string, examples?: Examples, assist?: boolean, retired?: boolean,
+ *   audienceByVertical?: boolean, otherLabel?: string, otherOf?: string,
+ *   retiredOptions?: string[], movedTo?: string, regionDefault?: boolean }} Field
  */
 /**
  * @typedef {{ id: string, category: string, name: string, summary: string, icon: string, keywords: string[],
- *   requiresApproval: boolean, deliverables: string, fields: Field[], adLibrary?: boolean }} RequestType
+ *   requiresApproval: boolean, deliverables: string, fields: Field[], adLibrary?: boolean, titleExample?: string,
+ *   departments?: string[], verticals?: string[] }} RequestType
  */
+
+// How many to print or order (owner, Dec 2026: "unknown should be an option, and people just put a number in"): a
+// whole number, or QTY_UNKNOWN. Older briefs may hold a number as text ("1,500") or words ("500–1000"): migrateBrief
+// tidies drafts, formatAnswer shows either.
+export const QTY_UNKNOWN = 'unknown';
+export const QTY_MAX = 1000000;
+export const QTY_HELP = 'Not sure yet? Choose Unknown: the marketing team can help you estimate.';
+const QUANTITY = { type: 'quantity', min: 1, max: QTY_MAX, help: QTY_HELP };
 
 export const CATEGORIES = [
   { id: 'content', name: 'Copy & content', blurb: 'Words: copy, articles, case studies, press, internal comms', icon: 'pen' },
@@ -53,8 +74,21 @@ export const AUDIENCES = [
   'Other',
 ];
 export const REGIONS = ['United States', 'United Kingdom & Ireland', 'Europe', 'Rest of world', 'Global'];
+// Why a file is attached to a brief (each upload says which, plus a short note), so the designer knows what to do with it.
+export const FILE_PURPOSES = [
+  { value: 'reference', label: 'Reference or inspiration', hint: 'Something to look at, not to use' },
+  { value: 'use', label: 'Use in the design', hint: 'e.g. a partner logo, a photo, data' },
+  { value: 'requirement', label: 'Brand or partner requirement', hint: 'Guidelines or rules the work must follow' },
+  { value: 'other', label: 'Other', hint: 'Please explain in the note' },
+];
+
+// Yondr's verticals (owner, Dec 2026). A requester works in one of these, or in an operational department.
+export const VERTICALS = ['Education', 'Entertainment', 'Commercial', 'Special Events'];
+// Departments where people cover a region (the profile asks for it only there).
+export const REGION_DEPARTMENTS = ['Sales', 'Account Relations'];
 export const DEPARTMENTS = [
   'Sales',
+  'Account Relations',
   'Partnerships',
   'Customer Success',
   'Operations',
@@ -73,58 +107,210 @@ export const PRIORITIES = [
   { value: 'urgent', label: 'Urgent', hint: 'Blocking a deal, launch or event' },
 ];
 
-// Questions every request answers (step 2, "The brief"). Type questions follow in step 3.
-/** @type {Field[]} */
-export const BASE_FIELDS = [
+// The steps of the brief, in order. Each base question names its step; a type's own questions are 'details'.
+// `minutes` is only a fallback: the page estimates time left from the questions actually shown (estimateSeconds).
+export const FLOW_STEPS = [
+  { id: 'goal', label: 'Goal', title: 'What is it for?', lede: 'The goal and the audience matter more than the format.' },
   {
+    id: 'details',
+    label: 'Details',
+    title: 'The specifics',
+    lede: 'Questions for this kind of work. Skip what you don’t know; marketing will ask.',
+  },
+  {
+    id: 'message',
+    label: 'Message',
+    title: 'What should it say?',
+    lede: 'The one thing people must take away, and the words, data or content it must include.',
+  },
+  // Examples come before Timing (owner, Dec 2026): show what you mean while it's fresh, then say when.
+  {
+    id: 'references',
+    label: 'Examples',
+    title: 'Show what you mean',
+    lede: 'Examples you like, drafts, logos, data or links. Anything that helps.',
+  },
+  { id: 'timing', label: 'Timing', title: 'When, and who approves it', lede: 'The date you need it, why, and who signs it off.' },
+  { id: 'summary', label: 'Summary', title: 'Check your brief', lede: 'This is what your manager and the marketing team will read.' },
+];
+
+// Questions every request answers. Type questions follow in the 'details' step.
+/** @type {Field[]} */
+export const BASE_FIELDS = withOther([
+  {
+    // One box for the request in the person's own words (owner, Dec 2026): what it is, what they need, why, and who
+    // it's for. "Suggest answers" reads it. The id stays `objective` so briefs written before keep their answer.
     id: 'objective',
-    label: 'What is this for, and what should it achieve?',
+    step: 'goal',
+    label: 'In your own words: what is this, what do you need, why, and who is it for?',
     type: 'textarea',
     required: true,
-    help: 'The business goal, not the format. What should people think, feel or do after seeing it?',
+    help: 'Write it as you’d explain it to a colleague. A few sentences is plenty: we’ll suggest answers to the other questions from it.',
     placeholder:
-      'e.g. Help our sales team win district-wide deals by showing superintendents the results other districts have seen in their first year.',
-    maxLength: 2000,
+      'e.g. Parents keep asking how the phone-free day works. I need a printed flyer for back-to-school night that explains the pouch routine and who to contact, so families feel confident supporting it at home.',
+    examples: {
+      good: 'A flyer for parents at back-to-school night that explains the phone-free day and who to contact, so they support it at home.',
+      avoid: 'Make a flyer.',
+    },
+    maxLength: 4000,
   },
   {
     id: 'audience',
+    step: 'goal',
     label: 'Who is it for?',
     type: 'multi',
     required: true,
     options: AUDIENCES,
-    help: 'Pick every audience that will see it.',
+    otherLabel: 'Which other audience?',
+    audienceByVertical: true,
+    help: 'Pick every audience that will see it. The ones for your vertical come first.',
   },
   {
     id: 'audience_detail',
+    step: 'goal',
     label: 'Anything specific about the audience?',
     type: 'text',
     weight: 1,
-    placeholder: 'e.g. Superintendents and principals in Texas districts already piloting Yondr',
+    placeholder: 'e.g. Principals in districts that already use pouches',
     maxLength: 300,
   },
-  { id: 'region', label: 'Where will it be used?', type: 'multi', options: REGIONS, weight: 1 },
   {
     id: 'key_message',
+    step: 'message',
     label: 'The one thing they must take away',
     type: 'text',
     weight: 2,
-    placeholder: 'e.g. Phone-free schools see fewer disciplinary incidents and more engaged students.',
+    help: 'One plain sentence. If they remember nothing else, they remember this.',
+    placeholder: 'e.g. Starting is simple, and we help at every step.',
     maxLength: 300,
   },
   {
+    // One place for what the work must contain (owner, Dec 2026): it absorbed graphic design's "Text, data or content
+    // to include" (that answer moves here when an old draft opens: migrateBrief). The id stays for stored briefs.
     id: 'must_include',
-    label: 'Must include or avoid',
+    step: 'message',
+    label: 'Text, data or content to include, and anything to avoid',
     type: 'textarea',
-    weight: 1,
-    help: 'Required logos, legal lines, product names, facts that must be checked, things not to say.',
-    maxLength: 2000,
+    weight: 2,
+    help: 'The words, numbers, logos, legal lines or product names it needs, and anything it must not say.',
+    placeholder: 'e.g. Partner logo next to ours. The contact line for the front office. No prices.',
+    maxLength: 4000,
   },
   {
+    // Pre-selected from the requester's region when it is known (REGION_DEFAULTS); nothing is selected otherwise.
+    id: 'region',
+    step: 'message',
+    label: 'Which regions will it be used in?',
+    type: 'multi',
+    options: [...REGIONS, { value: 'Other', label: 'Somewhere else' }],
+    otherLabel: 'Where else?',
+    weight: 1,
+    regionDefault: true,
+  },
+  {
+    id: 'due_reason',
+    step: 'timing',
+    label: 'Why that date?',
+    type: 'text',
+    weight: 1,
+    help: 'An event, a launch, a meeting? It helps marketing plan, and tells your manager what’s at stake.',
+    placeholder: 'e.g. Back-to-school night is on that evening',
+    maxLength: 300,
+  },
+  {
+    // The one place examples are asked for (graphic design's "Examples you like" moved here: migrateBrief).
     id: 'reference_links',
-    label: 'Links to examples, drafts or shared folders',
+    step: 'references',
+    label: 'Links to examples you like, drafts or shared folders',
     type: 'links',
     weight: 2,
-    help: 'Google Drive, Dropbox, Figma, examples you like: anything that shows what you mean.',
+    help: 'Google Drive, Dropbox or any page that shows what you mean.',
+  },
+  {
+    // Filled by "Describe it in your own words" (never asked as a question): kept so the designer sees how the
+    // requester put it.
+    id: 'own_words',
+    step: 'goal',
+    label: 'In your own words',
+    type: 'textarea',
+    weight: 0,
+    assist: true,
+    maxLength: 4000,
+  },
+]);
+
+/** The step a question is asked in. */
+export const stepOf = (f) => f.step || 'details';
+
+// The request types shown as cards on Home (the rest are one click away under "All request types").
+export const FEATURED = ['presentation', 'collateral', 'graphic_design', 'social_media', 'email_campaign', 'event_support', 'video'];
+
+// Audiences by the requester's vertical (their profile): these come first in the audience picker, the rest are one
+// click away ("All audiences"). Configuration, not facts: change it here.
+export const AUDIENCES_BY_VERTICAL = {
+  Education: ['Schools (K-12)', 'Universities', 'Parents & families', 'Camps & youth programs'],
+  Entertainment: ['Music & live events', 'Comedy', 'Productions (film & TV)'],
+  Commercial: ['Workplaces', 'Hospitality', 'Courts & government'],
+  'Special Events': ['Events & weddings', 'Music & live events', 'Comedy'],
+};
+/** The audience picker's options for a vertical: its own audiences first, then the rest (unknown vertical = all). */
+export function audiencesFor(vertical) {
+  const own = AUDIENCES_BY_VERTICAL[vertical] || [];
+  return { own, rest: AUDIENCES.filter((a) => !own.includes(a)) };
+}
+
+/**
+ * "Is there an existing asset we can adapt?" (optional; the designer decides when there isn't one).
+ * @param {string} noun  the asset in this type's words, e.g. "deck"
+ * @returns {Field[]}
+ */
+const adaptFields = (noun) => [
+  {
+    id: 'adapt_existing',
+    label: `Is there an existing ${noun} we can adapt?`,
+    type: 'cards',
+    weight: 1,
+    width: 'half',
+    options: [
+      { value: 'yes', label: 'Yes, start from one', hint: 'Link it below, or upload it' },
+      { value: 'no', label: 'No, or not sure', hint: 'The designer will choose' },
+    ],
+  },
+  {
+    id: 'adapt_link',
+    label: `Link to the ${noun} to adapt`,
+    type: 'url',
+    weight: 1,
+    showIf: { field: 'adapt_existing', equals: 'yes' },
+    help: 'Paste a link to it, or upload it on the Examples step as “Use in the design”.',
+  },
+];
+/**
+ * "Is there a specific number of slides?" Yes → how many. The words come from the type (slides, pages, posts…).
+ * @param {string} units  plural, e.g. "slides"
+ * @returns {Field[]}
+ */
+const countFields = (units) => [
+  {
+    id: 'has_count',
+    label: `Is there a specific number of ${units}?`,
+    type: 'cards',
+    weight: 0,
+    width: 'full',
+    options: [
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No, the designer decides' },
+    ],
+  },
+  {
+    id: 'count',
+    label: `How many ${units}?`,
+    type: 'number',
+    min: 1,
+    max: 500,
+    weight: 1,
+    width: 'half',
+    showIf: { field: 'has_count', equals: 'yes' },
   },
 ];
 
@@ -214,7 +400,7 @@ export const TYPES = [
       },
       { id: 'publication', label: 'Which publication?', type: 'text', required: true, showIf: { field: 'publish_where', equals: 'guest' } },
       { id: 'topic', label: 'Topic or working title', type: 'text', required: true, maxLength: 200 },
-      { id: 'byline', label: 'Whose name goes on it?', type: 'text', weight: 2, placeholder: 'e.g. Graham Dugoni, Founder & CEO' },
+      { id: 'byline', label: 'Whose name goes on it?', type: 'text', weight: 2, placeholder: 'e.g. Name and job title' },
       {
         id: 'sources',
         label: 'Sources, data or people to interview',
@@ -347,7 +533,7 @@ export const TYPES = [
     requiresApproval: true,
     summary: 'A new deck, or design and story help on an existing one: sales, conference, board, training.',
     keywords: ['deck', 'presentation', 'slides', 'powerpoint', 'ppt', 'keynote', 'google slides', 'pitch', 'webinar slides', 'board deck'],
-    deliverables: 'A branded deck in the format you choose, with speaker notes if asked.',
+    deliverables: 'A branded deck in the format you choose.',
     fields: [
       {
         id: 'purpose',
@@ -363,45 +549,44 @@ export const TYPES = [
           { value: 'internal', label: 'Internal meeting' },
         ],
       },
+      ...adaptFields('deck'),
+      ...countFields('slides'),
+      { id: 'talk_length', label: 'Talk length (minutes)', type: 'number', min: 1, max: 480, weight: 1, width: 'half' },
+      {
+        id: 'event_name',
+        label: 'Event or meeting',
+        type: 'text',
+        weight: 1,
+        width: 'half',
+        showIf: { field: 'purpose', in: ['conference', 'board', 'partner'] },
+      },
+      { id: 'file_format', label: 'Format', type: 'select', required: true, options: ['Google Slides', 'PowerPoint', 'Keynote', 'PDF'] },
+      // Retired (owner, Dec 2026): kept so earlier briefs still show their answers; never asked again.
       {
         id: 'starting_point',
         label: 'Starting point',
         type: 'cards',
-        required: true,
+        retired: true,
         options: [
           { value: 'new', label: 'Build it new' },
           { value: 'refresh', label: 'Redesign an existing deck' },
           { value: 'polish', label: 'Polish a few slides' },
         ],
       },
-      {
-        id: 'existing_deck',
-        label: 'Link to the current deck',
-        type: 'url',
-        required: true,
-        showIf: { field: 'starting_point', in: ['refresh', 'polish'] },
-      },
+      { id: 'existing_deck', label: 'Link to the current deck', type: 'url', retired: true },
       {
         id: 'slide_count',
         label: 'About how many slides?',
         type: 'select',
-        weight: 1,
+        retired: true,
         options: ['1-5', '6-15', '16-30', '30+', 'Not sure'],
       },
-      { id: 'presenter', label: 'Presenter', type: 'text', weight: 2, placeholder: 'Name and role' },
-      {
-        id: 'event_name',
-        label: 'Event or meeting',
-        type: 'text',
-        weight: 1,
-        showIf: { field: 'purpose', in: ['conference', 'board', 'partner'] },
-      },
-      { id: 'presentation_date', label: 'Presentation date', type: 'date', weight: 2 },
-      { id: 'talk_length', label: 'Talk length (minutes)', type: 'number', min: 1, max: 480, weight: 1 },
-      { id: 'file_format', label: 'Format', type: 'select', required: true, options: ['Google Slides', 'PowerPoint', 'Keynote', 'PDF'] },
-      { id: 'speaker_notes', label: 'Need speaker notes written?', type: 'toggle', weight: 0 },
+      { id: 'presenter', label: 'Presenter', type: 'text', retired: true },
+      { id: 'presentation_date', label: 'Presentation date', type: 'date', retired: true },
+      { id: 'speaker_notes', label: 'Need speaker notes written?', type: 'toggle', retired: true },
       {
         id: 'outline',
+        step: 'message',
         label: 'Outline, story or must-have slides',
         type: 'textarea',
         weight: 3,
@@ -455,8 +640,7 @@ export const TYPES = [
       {
         id: 'print_qty',
         label: 'How many printed copies?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         required: true,
         showIf: { field: 'usage', in: ['Printed'] },
       },
@@ -479,7 +663,9 @@ export const TYPES = [
           { value: 'none', label: 'No, please write it' },
         ],
       },
-      { id: 'sections', label: 'What should it cover?', type: 'textarea', weight: 3 },
+      ...adaptFields('piece'),
+      ...countFields('pages'),
+      { id: 'sections', step: 'message', label: 'What should it cover?', type: 'textarea', weight: 3 },
     ],
   },
   {
@@ -548,8 +734,7 @@ export const TYPES = [
       {
         id: 'print_qty',
         label: 'How many printed leave-behinds?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Printed leave-behinds'] },
       },
@@ -619,7 +804,7 @@ export const TYPES = [
     requiresApproval: true,
     summary: 'Infographics, illustrations, report layouts, certificates and other one-off graphics.',
     keywords: ['graphic', 'design', 'infographic', 'illustration', 'icon', 'layout', 'image', 'visual', 'certificate', 'chart', 'diagram'],
-    deliverables: 'Final files in the sizes and formats you list, plus editable source.',
+    deliverables: 'Final files in the sizes and formats you list.',
     fields: [
       {
         id: 'graphic_kind',
@@ -639,7 +824,8 @@ export const TYPES = [
         label: 'Where will it be used?',
         type: 'multi',
         required: true,
-        options: ['Website', 'Social', 'Email', 'Print', 'Presentation', 'Video'],
+        options: ['Website', 'Social', 'Email', 'Print', 'Presentation', 'Video', { value: 'Other', label: 'Something else' }],
+        otherLabel: 'Where else will it be used?',
       },
       { id: 'sizes', label: 'Sizes or dimensions', type: 'text', weight: 2, placeholder: 'e.g. 1080×1080, US Letter, 16:9' },
       {
@@ -647,10 +833,21 @@ export const TYPES = [
         label: 'File types',
         type: 'multi',
         weight: 1,
-        options: ['PNG', 'JPG', 'PDF', 'SVG', 'Print-ready PDF', 'Editable source (Figma, Canva…)'],
+        // Delivery formats only: Yondr doesn't hand out source files (owner, Dec 2026). Older briefs may still hold
+        // the retired option; it stays valid there and is dropped when a draft opens (migrateBrief).
+        options: ['PNG', 'JPG', 'PDF', 'SVG', 'Print-ready PDF'],
+        retiredOptions: ['Editable source (Figma, Canva…)'],
       },
-      { id: 'content', label: 'Text, data or content to include', type: 'textarea', weight: 3 },
-      { id: 'inspiration', label: 'Examples you like', type: 'links', weight: 1 },
+      // Retired (owner, Dec 2026): asked once now, by must_include (Message) and reference_links (Examples).
+      {
+        id: 'content',
+        step: 'message',
+        label: 'Text, data or content to include',
+        type: 'textarea',
+        retired: true,
+        movedTo: 'must_include',
+      },
+      { id: 'inspiration', step: 'references', label: 'Examples you like', type: 'links', retired: true, movedTo: 'reference_links' },
     ],
   },
   {
@@ -679,11 +876,14 @@ export const TYPES = [
           'Other',
         ],
       },
+      // How many is a plain number or Unknown (owner, Dec 2026); the breakdown by size stays as words. `quantities`
+      // was required before this: older briefs keep their answer.
+      { id: 'print_qty', label: 'How many in total?', ...QUANTITY, required: true },
       {
         id: 'quantities',
-        label: 'Quantities and sizes',
+        label: 'Sizes, and how many of each',
         type: 'textarea',
-        required: true,
+        weight: 2,
         placeholder: 'e.g. 20 posters 18×24", 2 banners 3×6\'',
       },
       {
@@ -984,10 +1184,11 @@ export const TYPES = [
           { value: 'personal', label: 'My or a leader’s profile' },
         ],
       },
-      { id: 'post_count', label: 'How many posts?', type: 'number', min: 1, max: 50, weight: 1 },
+      ...countFields('posts'),
+      { id: 'post_count', label: 'How many posts?', type: 'number', min: 1, max: 50, retired: true },
       { id: 'post_date', label: 'Post date', type: 'date', weight: 2 },
       { id: 'tags', label: 'Accounts to tag, hashtags', type: 'text', weight: 1 },
-      { id: 'content_idea', label: 'What should the posts say or show?', type: 'textarea', weight: 3 },
+      { id: 'content_idea', step: 'message', label: 'What should the posts say or show?', type: 'textarea', weight: 3 },
     ],
   },
 
@@ -1055,16 +1256,14 @@ export const TYPES = [
       {
         id: 'handout_qty',
         label: 'How many handouts?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Handouts or one-pagers'] },
       },
       {
         id: 'swag_qty',
         label: 'How many giveaways?',
-        type: 'number',
-        min: 1,
+        ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Swag / giveaways'] },
       },
@@ -1166,11 +1365,12 @@ export const TYPES = [
         required: true,
         options: ['T-shirts', 'Hoodies or jackets', 'Hats', 'Stickers', 'Tote bags', 'Water bottles', 'Notebooks', 'Gift boxes', 'Other'],
       },
+      { id: 'swag_qty', label: 'How many in total?', ...QUANTITY, required: true },
       {
         id: 'quantities',
-        label: 'Quantities and sizes',
+        label: 'Sizes, and how many of each',
         type: 'textarea',
-        required: true,
+        weight: 2,
         placeholder: 'e.g. 50 tees: 10 S, 20 M, 15 L, 5 XL',
       },
       { id: 'recipients', label: 'Who is it for?', type: 'text', weight: 2 },
@@ -1296,7 +1496,8 @@ export const TYPES = [
         label: 'Where will it be shown?',
         type: 'multi',
         required: true,
-        options: ['Website', 'Social', 'Paid ads', 'Sales meetings', 'Events', 'Internal'],
+        options: ['Website', 'Social', 'Paid ads', 'Sales meetings', 'Events', 'Internal', { value: 'Other', label: 'Something else' }],
+        otherLabel: 'Where else will it be shown?',
       },
       { id: 'script', label: 'Script, story or key moments', type: 'textarea', weight: 3 },
       { id: 'budget', label: 'Budget (crew, music, travel)', type: 'money', weight: 1 },
@@ -1433,6 +1634,7 @@ export const TYPES = [
   },
 ];
 
+for (const t of TYPES) t.fields = withOther(t.fields);
 export const TYPE_BY_ID = Object.fromEntries(TYPES.map((t) => [t.id, t]));
 
 // ------------------------------------------------------------------ helpers (shared by browser and Worker)
@@ -1444,6 +1646,31 @@ const isEmpty = (v) =>
   (Array.isArray(v) && v.length === 0) ||
   (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => x === '' || x == null));
 
+/**
+ * Read a quantity answer: { unknown: true } for "Unknown / not sure yet", { n } for a whole number (also written as
+ * text, "1,500" or "250 copies"), { n: null } for anything else (an older answer in words, such as "500–1000").
+ * @param {any} v
+ * @returns {{ unknown: boolean, n: number | null }}
+ */
+export function readQuantity(v) {
+  if (typeof v === 'number') return { unknown: false, n: Number.isInteger(v) ? v : null };
+  const t = String(v ?? '')
+    .trim()
+    .toLowerCase();
+  if (t === QTY_UNKNOWN || /^(not sure( yet)?|unknown|unsure|tbc|tbd|don'?t know|n\/?a|\?+)\.?$/.test(t)) return { unknown: true, n: null };
+  const m = t.replace(/(\d)[,\s](?=\d{3}\b)/g, '$1').match(/^(\d+)(\s*(copies|pieces|pcs|items|units|x))?\.?$/);
+  return { unknown: false, n: m ? Number(m[1]) : null };
+}
+/**
+ * The stored form of a quantity answer: QTY_UNKNOWN, a whole number, or (an older answer we can't read) the text as it
+ * was, so nothing anyone wrote is lost.
+ */
+export function normalizeQuantity(v) {
+  if (isEmpty(v)) return v;
+  const q = readQuantity(v);
+  return q.unknown ? QTY_UNKNOWN : q.n !== null ? q.n : typeof v === 'string' ? v.trim() : v;
+}
+
 /** Does a condition hold for these answers? */
 export function holds(cond, answers) {
   if (!cond) return true;
@@ -1454,12 +1681,19 @@ export function holds(cond, answers) {
   return true;
 }
 
-/** All questions for a type (base + type-specific) that apply to these answers. */
+/**
+ * All questions for a type (base + type-specific) that apply to these answers. A `retired` question is never asked
+ * again, but an earlier brief that answered it still shows the answer.
+ */
 export function visibleFields(type, answers) {
-  return [...BASE_FIELDS, ...type.fields].filter((f) => holds(f.showIf, answers));
+  return [...BASE_FIELDS, ...type.fields].filter((f) => holds(f.showIf, answers) && (!f.retired || !isEmpty(answers?.[f.id])));
 }
+/** The questions to ask now (not retired). */
+export const askedFields = (type, answers) => visibleFields(type, answers).filter((f) => !f.retired && !f.assist);
 
-const optValues = (f) => (f.options || []).map((o) => (typeof o === 'string' ? o : o.value));
+function optValues(f) {
+  return (f.options || []).map((o) => (typeof o === 'string' ? o : o.value));
+}
 const URL_RE = /^https?:\/\/[^\s.]+\.[^\s]+$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1474,9 +1708,11 @@ export function fieldError(f, v) {
       return '';
     case 'select':
     case 'cards':
-      return optValues(f).includes(v) ? '' : 'Choose one of the options.';
+      return [...optValues(f), ...(f.retiredOptions || [])].includes(v) ? '' : 'Choose one of the options.';
     case 'multi':
-      return Array.isArray(v) && v.every((x) => optValues(f).includes(x)) ? '' : 'Choose from the options.';
+      return Array.isArray(v) && v.every((x) => optValues(f).includes(x) || (f.retiredOptions || []).includes(x))
+        ? ''
+        : 'Choose from the options.';
     case 'date':
       return DATE_RE.test(v) ? '' : 'Enter a date.';
     case 'daterange':
@@ -1488,6 +1724,14 @@ export function fieldError(f, v) {
       if (!Number.isFinite(n)) return 'Enter a number.';
       if (f.min !== undefined && n < f.min) return `At least ${f.min}.`;
       if (f.max !== undefined && n > f.max) return `At most ${f.max}.`;
+      return '';
+    }
+    case 'quantity': {
+      const q = readQuantity(v);
+      if (q.unknown) return '';
+      if (q.n === null) return 'Enter a whole number, or choose Unknown.';
+      if (f.min !== undefined && q.n < f.min) return `At least ${f.min.toLocaleString('en-US')}, or choose Unknown.`;
+      if (f.max !== undefined && q.n > f.max) return `At most ${f.max.toLocaleString('en-US')}.`;
       return '';
     }
     case 'url':
@@ -1509,7 +1753,7 @@ export function validateBrief(type, answers) {
   /** @type {Record<string,string>} */
   const errors = {};
   for (const f of visibleFields(type, answers)) {
-    const e = fieldError(f, answers[f.id]);
+    const e = fieldError(f.retired ? { ...f, required: false } : f, answers[f.id]);
     if (e) errors[f.id] = e;
   }
   return errors;
@@ -1518,7 +1762,8 @@ export function validateBrief(type, answers) {
 /** Keep only answers to questions that apply, so hidden answers don't linger in a brief. */
 export function cleanBrief(type, answers) {
   const out = {};
-  for (const f of visibleFields(type, answers)) if (!isEmpty(answers[f.id])) out[f.id] = answers[f.id];
+  for (const f of visibleFields(type, answers))
+    if (!isEmpty(answers[f.id])) out[f.id] = f.type === 'quantity' ? normalizeQuantity(answers[f.id]) : answers[f.id];
   return out;
 }
 
@@ -1531,6 +1776,7 @@ export function briefScore(type, answers, { refs = 0, title = '', dueDate = '' }
     got = 0;
   const tips = [];
   for (const f of visibleFields(type, answers)) {
+    if (f.retired) continue;
     const w = f.required ? 3 : (f.weight ?? 1);
     if (!w) continue;
     total += w;
@@ -1612,6 +1858,125 @@ export function searchTypes(q, types = TYPES) {
     .map((x) => x.t);
 }
 
+// Everyday words that mean the same thing as a catalog keyword (the intent search on Home).
+const SYNONYMS = {
+  flier: 'flyer',
+  leaflet: 'flyer',
+  handouts: 'handout',
+  pamphlet: 'brochure',
+  slide: 'slides',
+  slidedeck: 'deck',
+  powerpoint: 'powerpoint',
+  vid: 'video',
+  clip: 'video',
+  reel: 'video',
+  photos: 'photo',
+  picture: 'photo',
+  posters: 'poster',
+  banners: 'banner',
+  signs: 'sign',
+  ads: 'ad',
+  advert: 'ad',
+  advertising: 'ad',
+  emails: 'email',
+  newsletters: 'newsletter',
+  webpage: 'page',
+  booth: 'booth',
+  conference: 'conference',
+  logo: 'logo',
+  logos: 'logo',
+  template: 'template',
+  templates: 'template',
+  shirt: 'shirts',
+  tshirt: 't-shirts',
+  posts: 'post',
+};
+const STOP = new Set(
+  'a an and the for of to in on at by with from my our we i me need needs want would like some new please about into this that it is be can help make create get do some few any'.split(
+    ' ',
+  ),
+);
+const norm = (w) => {
+  const x = w.replace(/[^a-z0-9-]/g, '');
+  if (SYNONYMS[x]) return SYNONYMS[x];
+  return x.length > 3 && x.endsWith('s') && !x.endsWith('ss') ? x.slice(0, -1) : x;
+};
+
+/**
+ * Forgiving intent search for Home: "flyer for back to school night" → the closest types, best first.
+ * Unlike searchTypes, not every word has to match: stop words are ignored, plurals and everyday synonyms count, and
+ * multi-word keywords ("trade show") match as phrases. Returns at most `limit` types with a score above zero.
+ */
+export function suggestTypes(q, types = TYPES, limit = 3) {
+  const text =
+    ' ' +
+    String(q || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9 -]/g, ' ')
+      .replace(/\s+/g, ' ') +
+    ' ';
+  const words = text
+    .trim()
+    .split(' ')
+    .filter((w) => w && !STOP.has(w))
+    .map(norm)
+    .filter((w) => w.length > 1);
+  if (!words.length) return [];
+  return types
+    .filter((t) => t.id !== 'other')
+    .map((t) => {
+      let s = 0;
+      const kws = t.keywords.map((k) => k.toLowerCase());
+      for (const k of kws) if (k.includes(' ') && text.includes(' ' + k + ' ')) s += 8;
+      const name = t.name.toLowerCase();
+      const hay = [name, t.summary.toLowerCase(), ...kws].join(' ');
+      for (const w of words) {
+        if (kws.includes(w)) s += 6;
+        else if (w.length >= 3 && kws.some((k) => k.split(/[\s-]/).includes(w))) s += 4;
+        else if (w.length >= 4 && kws.some((k) => k.startsWith(w))) s += 3;
+        else if (w.length >= 3 && new RegExp(`\\b${w.replace(/[^a-z0-9]/g, '')}`).test(name)) s += 3;
+        else if (w.length >= 4 && hay.includes(w)) s += 1;
+      }
+      return { t, s };
+    })
+    .filter((x) => x.s >= 3)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, limit)
+    .map((x) => x.t);
+}
+
+/**
+ * The types for a department or vertical, ready for per-department portals later: a type with no `departments`
+ * (or `verticals`) tag is for everyone. Today nothing is tagged, so every type shows.
+ * @param {{ department?: string, vertical?: string }} [filter]
+ */
+export function typesFor(filter = {}, types = TYPES) {
+  const ok = (tags, v) => !v || !Array.isArray(tags) || !tags.length || tags.includes(v);
+  return types.filter((t) => ok(t.departments, filter.department) && ok(t.verticals, filter.vertical));
+}
+
+// Rough seconds a person needs per kind of question (reading, choosing, typing a typical answer).
+const SECONDS = {
+  text: 20,
+  textarea: 45,
+  select: 8,
+  cards: 6,
+  multi: 10,
+  date: 10,
+  daterange: 15,
+  number: 8,
+  quantity: 8,
+  money: 8,
+  url: 15,
+  links: 15,
+  toggle: 4,
+  address: 60,
+};
+/** About how long these questions take, in seconds (for "About 3 min left"). */
+export function estimateSeconds(fields) {
+  return fields.reduce((n, f) => n + (f.assist ? 0 : (SECONDS[f.type] ?? 15)), 0);
+}
+
 /** A readable version of an answer, for summaries, emails and exports. */
 export function formatAnswer(f, v) {
   if (isEmpty(v)) return '';
@@ -1631,6 +1996,10 @@ export function formatAnswer(f, v) {
       return `${v.start} to ${v.end}`;
     case 'money':
       return '$' + Number(v).toLocaleString('en-US');
+    case 'quantity': {
+      const q = readQuantity(v);
+      return q.unknown ? 'Unknown' : q.n !== null ? q.n.toLocaleString('en-US') : String(v).trim();
+    }
     case 'links':
       return v.join('\n');
     case 'address':
@@ -1640,4 +2009,319 @@ export function formatAnswer(f, v) {
     default:
       return String(v);
   }
+}
+
+// ------------------------------------------------------------------ "Something else", old briefs, regions, tips
+
+/** The value of a question's "Something else" option, if it has one. */
+export function otherValue(f) {
+  return optValues(f).find((v) => v === 'other' || v === 'Other');
+}
+/**
+ * After every question with a "Something else" option, a required text question for what it is, shown only when
+ * that option is chosen. Its id is `<id>_other` (stable: stored in briefs).
+ * @param {Field[]} fields
+ * @returns {Field[]}
+ */
+function withOther(fields) {
+  const out = [];
+  for (const f of fields) {
+    out.push(f);
+    const o = !f.retired && ['cards', 'select', 'multi'].includes(f.type) ? otherValue(f) : undefined;
+    if (!o) continue;
+    out.push({
+      id: `${f.id}_other`,
+      ...(f.step ? { step: f.step } : {}),
+      label: f.otherLabel || (f.type === 'multi' ? 'What else? Tell us' : 'What is it? Tell us'),
+      type: 'text',
+      required: true,
+      maxLength: 200,
+      otherOf: f.id,
+      showIf: { field: f.id, in: [o] },
+    });
+  }
+  return out;
+}
+
+/**
+ * Bring an older brief up to today's questions, so drafts and requests written before a change still open and show
+ * everything: a retired question with `movedTo` hands its answer to that question (text joined, links merged),
+ * answers that are no longer offered (`retiredOptions`) are dropped from multi-choice questions, and quantities written
+ * as text become numbers or Unknown (normalizeQuantity; words we can't read stay, for the person to replace). Pure.
+ * @returns {{ brief: Record<string, any>, changed: boolean }}
+ */
+export function migrateBrief(type, brief) {
+  const b = { ...(brief || {}) };
+  let changed = false;
+  for (const f of type.fields) {
+    if (f.retired && f.movedTo && !isEmpty(b[f.id])) {
+      const to = [...BASE_FIELDS, ...type.fields].find((x) => x.id === f.movedTo);
+      const v = b[f.id];
+      if (to?.type === 'links') b[to.id] = [...new Set([...(Array.isArray(b[to.id]) ? b[to.id] : []), ...(Array.isArray(v) ? v : [v])])];
+      else b[to.id] = [b[to.id], v].filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
+      delete b[f.id];
+      changed = true;
+    }
+    if (f.type === 'quantity' && !isEmpty(b[f.id])) {
+      const q = normalizeQuantity(b[f.id]);
+      if (q !== b[f.id]) {
+        b[f.id] = q;
+        changed = true;
+      }
+    }
+    if (f.retiredOptions && Array.isArray(b[f.id])) {
+      const kept = b[f.id].filter((x) => !f.retiredOptions.includes(x));
+      if (kept.length !== b[f.id].length) {
+        if (kept.length) b[f.id] = kept;
+        else delete b[f.id];
+        changed = true;
+      }
+    }
+  }
+  return { brief: b, changed };
+}
+
+// Which "Which regions will it be used in?" options to pre-select from the requester's region (their profile, or the
+// company directory). The profile's region is free text ("Your sales region or territory"), so each row lists the
+// region names that mean that option, compared as whole words, ignoring case. A region that matches no row
+// pre-selects nothing. Approved by the owner for now (10 Dec 2026); more detail (states, cities) comes later, with
+// better directory data.
+export const REGION_DEFAULTS = [
+  {
+    regions: ['United States'],
+    names: [
+      'united states',
+      'usa',
+      'us',
+      'u.s.',
+      'america',
+      'north america',
+      'west',
+      'east',
+      'northeast',
+      'southeast',
+      'midwest',
+      'southwest',
+      'northwest',
+      'mid-atlantic',
+      'west coast',
+      'east coast',
+    ],
+    exact: ['west', 'east', 'northeast', 'southeast', 'midwest', 'southwest', 'northwest', 'mid-atlantic', 'west coast', 'east coast'],
+  },
+  {
+    regions: ['United Kingdom & Ireland'],
+    names: [
+      'uk',
+      'united kingdom',
+      'great britain',
+      'britain',
+      'england',
+      'scotland',
+      'wales',
+      'northern ireland',
+      'ireland',
+      'uk & ireland',
+      'uk and ireland',
+      'uki',
+    ],
+  },
+  { regions: ['Europe'], names: ['europe', 'eu', 'emea'] },
+  { regions: ['Global'], names: ['global', 'worldwide'] },
+];
+/**
+ * The region options to pre-select for a requester's region ('' or unknown → none).
+ * @param {string} region
+ * @returns {string[]}
+ */
+export function regionsFor(region) {
+  const r = String(region || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9.&\- ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!r) return [];
+  const words = ` ${r} `;
+  const out = new Set();
+  for (const row of REGION_DEFAULTS)
+    for (const n of row.names) {
+      // Compass names ("West") count only as the whole region, so "Western Europe" isn't read as the US.
+      const hit = row.exact?.includes(n) ? r === n : words.includes(` ${n} `);
+      if (hit) row.regions.forEach((x) => out.add(x));
+    }
+  return [...out];
+}
+
+// ------------------------------------------------------------------ tips
+// Short tips beside each step that change with the kind of work, the requester's vertical, the step and what has been
+// filled in so far. Plain advice in Yondr's voice: no statistics, no claims, nothing a requester could take as a rule
+// that isn't one. `when(answers, ctx)` decides if a tip applies now; `field` lets the tip jump to the question.
+// The most specific tips that apply come first (a type beats a vertical beats a category beats a general tip).
+const text = (v) => (typeof v === 'string' ? v.trim() : '');
+const any = (v, xs) => (Array.isArray(v) ? v.some((x) => xs.includes(x)) : xs.includes(v));
+const PRINTED = (a, c) =>
+  ['print_signage', 'swag', 'trade_show'].includes(c.type.id) || any(a.usage, ['Printed']) || any(a.where_used, ['Print']);
+/** @type {{ step: string, text: string, types?: string[], categories?: string[], verticals?: string[], field?: string, when?: (a: any, c: any) => boolean }[]} */
+export const TIPS = [
+  // Goal
+  {
+    step: 'goal',
+    field: 'objective',
+    when: (a) => !text(a.objective),
+    text: 'Start with the problem, not the format: what should change once people have seen it?',
+  },
+  {
+    step: 'goal',
+    field: 'objective',
+    when: (a) => text(a.objective).length > 0 && text(a.objective).length < 90,
+    text: 'Add a line on why it matters now. It helps your manager approve it quickly.',
+  },
+  {
+    step: 'goal',
+    field: 'audience',
+    when: (a) => isEmpty(a.audience),
+    text: 'Pick the people who will actually see it. Marketing writes differently for each.',
+  },
+  {
+    step: 'goal',
+    verticals: ['Education'],
+    text: 'For schools, say whether staff, students or families will read it. Each needs a different tone.',
+  },
+  { step: 'goal', verticals: ['Entertainment'], text: 'For venues and artists, say whether fans or the venue team will see it first.' },
+  {
+    step: 'goal',
+    verticals: ['Commercial'],
+    text: 'For workplaces and courts, say who on their side will read it. A facilities team and a judge need different words.',
+  },
+  { step: 'goal', verticals: ['Special Events'], text: 'Name the event, so marketing can match its look and timing.' },
+  { step: 'goal', types: ['presentation'], text: 'Say who will be in the room and what you want them to decide.' },
+  { step: 'goal', types: ['paid_ads'], text: 'Name the one thing you want people to do after seeing the ad.' },
+  { step: 'goal', types: ['case_study'], text: 'Say what changed for the customer. That change is the story.' },
+  {
+    step: 'goal',
+    types: ['press_release', 'media_pr'],
+    text: 'Say why a reporter would care. If it isn’t news to them yet, marketing can help find the angle.',
+  },
+  // Details
+  { step: 'details', text: 'Skip what you don’t know. Marketing will ask, and a blank is better than a guess.' },
+  {
+    step: 'details',
+    types: ['presentation', 'collateral'],
+    field: 'adapt_existing',
+    when: (a) => !a.adapt_existing,
+    text: 'Have something close already? Link it and the designer can start from it.',
+  },
+  {
+    step: 'details',
+    types: ['graphic_design'],
+    field: 'sizes',
+    when: (a) => any(a.where_used, ['Social']) && !text(a.sizes),
+    text: 'For social, say which platforms. Each has its own sizes.',
+  },
+  {
+    step: 'details',
+    types: ['graphic_design'],
+    field: 'sizes',
+    when: (a) => !text(a.sizes),
+    text: 'Not sure of the sizes? Say where it will appear and the designer will choose.',
+  },
+  {
+    step: 'details',
+    types: ['paid_ads', 'print_signage', 'swag', 'trade_show', 'event_support'],
+    field: 'cost_center',
+    when: (a) => !text(a.cost_center),
+    text: 'Know whose budget pays for it? Add them now and save a round of emails.',
+  },
+  { step: 'details', types: ['video'], field: 'footage_link', text: 'Have footage already? A link can save a shoot.' },
+  { step: 'details', types: ['social_media'], text: 'Planning to tag a partner or a school? Check they’re happy to be tagged first.' },
+  { step: 'details', when: PRINTED, text: 'Printed pieces need time at the printer. Leave room for it in your date.' },
+  // Message
+  {
+    step: 'message',
+    field: 'key_message',
+    when: (a) => !text(a.key_message),
+    text: 'Write the takeaway as one sentence someone could repeat to a friend.',
+  },
+  {
+    step: 'message',
+    field: 'must_include',
+    when: (a) => !text(a.must_include),
+    text: 'Paste the exact words, numbers or legal lines it must have. Marketing can’t guess those.',
+  },
+  {
+    step: 'message',
+    field: 'must_include',
+    when: (a) => /\d/.test(text(a.must_include) + text(a.key_message)),
+    text: 'Numbers and claims need a source. Add a link so marketing can check them.',
+  },
+  {
+    step: 'message',
+    types: ['presentation'],
+    field: 'outline',
+    text: 'A rough list of slides is enough. The order matters more than the wording.',
+  },
+  { step: 'message', verticals: ['Education'], text: 'Writing for families? Plain words and one clear next step.' },
+  // Examples
+  {
+    step: 'references',
+    when: (a, c) => !c.files && isEmpty(a.reference_links),
+    text: 'One example you like says more than a paragraph. A screenshot is fine.',
+  },
+  {
+    step: 'references',
+    when: (a, c) => c.files > 0,
+    text: 'Say why each file is here, so the designer knows what to use and what is just for reference.',
+  },
+  { step: 'references', categories: ['design', 'sales'], text: 'An example you don’t like helps too. Say so in its note.' },
+  {
+    step: 'references',
+    types: ['brand_assets'],
+    when: (a) => any(a.assets_needed, ['Co-branded logo (with a partner)']),
+    text: 'Attach the partner’s logo in the best quality you have: SVG, EPS or PDF if they can send it.',
+  },
+  // Timing
+  {
+    step: 'timing',
+    field: 'due_date',
+    when: (a, c) => !c.dueDate,
+    text: 'Pick the date you need it in hand, not the date of the event. Leave time to review it.',
+  },
+  {
+    step: 'timing',
+    field: 'due_reason',
+    when: (a, c) => !!c.dueDate && !!c.today && businessDaysBetween(c.today, c.dueDate) <= 5 && !text(a.due_reason),
+    text: 'That’s soon. Say why in “Why that date?” so your manager and marketing can plan around it.',
+  },
+  {
+    step: 'timing',
+    field: 'due_reason',
+    when: (a, c) => !!c.dueDate && !text(a.due_reason),
+    text: 'A reason for the date helps marketing plan, and tells your manager what’s at stake.',
+  },
+  { step: 'timing', when: PRINTED, text: 'Printing and shipping take extra days. Build them into your date.' },
+  // Summary
+  { step: 'summary', text: 'Read it as your manager would. If anything would raise a question, answer it now.' },
+];
+/**
+ * The tips for a step now, most specific first.
+ * @param {{ type: any, step: string, answers?: any, vertical?: string, files?: number, dueDate?: string, today?: string }} c
+ * @param {number} [limit]
+ * @returns {{ text: string, field?: string }[]}
+ */
+export function tipsFor(c, limit = 2) {
+  const a = c.answers || {};
+  const ctx = { ...c, files: c.files || 0 };
+  return TIPS.filter(
+    (t) =>
+      t.step === c.step &&
+      (!t.types || t.types.includes(c.type.id)) &&
+      (!t.categories || t.categories.includes(c.type.category)) &&
+      (!t.verticals || t.verticals.includes(c.vertical || '')) &&
+      (!t.when || t.when(a, ctx)),
+  )
+    .map((t, i) => ({ t, i, s: (t.types ? 8 : 0) + (t.verticals ? 4 : 0) + (t.categories ? 2 : 0) + (t.when ? 1 : 0) }))
+    .sort((x, y) => y.s - x.s || x.i - y.i)
+    .filter(({ t }, i, all) => !t.field || all.findIndex((x) => x.t.field === t.field) === i) // one tip per question
+    .slice(0, limit)
+    .map(({ t }) => ({ text: t.text, ...(t.field ? { field: t.field } : {}) }));
 }

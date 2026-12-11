@@ -54,13 +54,32 @@ function stats(rows: any[]) {
   };
 }
 
+/**
+ * Time to submit a brief (requests submitted since timing was recorded): the median time the brief was on screen
+ * and in use, the median clock time from starting the draft to the first submission, the share done in under
+ * 5 minutes of use, and how many used "Describe it in your own words".
+ */
+export function briefTiming(rows: any[]) {
+  const timed = rows.filter((r) => r.first_submitted_at && r.brief_started_at);
+  const active = timed.map((r) => r.brief_active_seconds).filter((x) => typeof x === 'number' && x > 0);
+  const clock = timed.map((r) => (Date.parse(r.first_submitted_at) - Date.parse(r.brief_started_at)) / 1000).filter((x) => x >= 0);
+  return {
+    briefs_timed: timed.length,
+    median_brief_active_minutes: active.length ? round(median(active)! / 60, 1) : null,
+    median_brief_clock_minutes: clock.length ? round(median(clock)! / 60, 1) : null,
+    brief_under_5_min_pct: pct(active.filter((x) => x < 300).length, active.length),
+    briefs_assisted: timed.filter((r) => r.brief_assisted).length,
+  };
+}
+
 export async function report(env: Env, me: Me, url: URL) {
   if (!isMarketing(me)) fail(403, 'Reports are for the marketing team.');
   const { from, to } = range(url);
   const { results: all } = await env.DB.prepare(
     `SELECT id, ref, type_id, category_id, title, status, priority, requester_email, approver_email, assignee_email,
             department, due_date, estimated_date, first_estimate_date, brief_score, revision_count, rating, created_at, submitted_at, decided_at, approved_at,
-            assigned_at, started_at, first_response_at, first_delivery_at, completed_at, closed_at
+            assigned_at, started_at, first_response_at, first_delivery_at, completed_at, closed_at,
+            brief_started_at, first_submitted_at, brief_active_seconds, brief_assisted
      FROM requests WHERE status <> 'draft'`,
   ).all<any>();
 
@@ -100,6 +119,7 @@ export async function report(env: Env, me: Me, url: URL) {
       completedInRange.filter((r) => metEstimate(r) !== null).length,
     ),
     estimate_slips: inRange.filter((r) => r.first_estimate_date && r.estimated_date && r.estimated_date > r.first_estimate_date).length,
+    ...briefTiming(inRange),
   };
 
   // Now: open work, regardless of range.

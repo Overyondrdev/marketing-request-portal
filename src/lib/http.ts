@@ -61,11 +61,13 @@ export function secure(res: Response, html = false): Response {
   h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
   h.set('x-frame-options', 'DENY');
   // A response that sets its own (stricter) policy keeps it, e.g. staging's sandboxed email preview.
+  // img-src: people's Google profile photos come straight from lh3.googleusercontent.com (exactly that host), always
+  // with referrerpolicy="no-referrer" (public/js/lib/photos.js; overyondr-website-v1 docs/PLATFORM.md §8).
   if (html && !h.has('content-security-policy')) {
     h.set(
       'content-security-policy',
       "default-src 'self'; script-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com; style-src 'self' 'unsafe-inline'; " +
-        "img-src 'self' data: blob: https://feedback.overyondrdev.com; font-src 'self' https://feedback.overyondrdev.com; " +
+        "img-src 'self' data: blob: https://feedback.overyondrdev.com https://lh3.googleusercontent.com; font-src 'self' https://feedback.overyondrdev.com; " +
         "connect-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
     );
   }

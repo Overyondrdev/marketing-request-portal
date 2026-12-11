@@ -79,3 +79,32 @@ export const TEST_ROUTING = {
 };
 
 export const TEST_EMAILS = Object.values(TEST_PEOPLE).map((p) => p.email);
+
+/**
+ * Staging's stand-in for the company people directory (the Team Contact List, via yondr-auth): what the directory
+ * would say about each fictional person, including the optional Vertical and Region columns. Kai has no vertical in
+ * it, so staging shows the one-time "Confirm your details" prompt.
+ * @type {Record<string, { title?: string, team?: string, manager?: string, vertical?: string, region?: string }>}
+ */
+export const TEST_DIRECTORY = {
+  'sam.requester@overyondr.com': {
+    title: 'Account Executive',
+    team: 'Sales',
+    manager: 'morgan.manager@overyondr.com',
+    vertical: 'Education',
+    region: 'West',
+  },
+  'jo.sales@overyondr.com': {
+    title: 'Sales Manager',
+    team: 'Sales',
+    manager: 'morgan.manager@overyondr.com',
+    vertical: 'Commercial',
+    region: 'Northeast',
+  },
+  'kai.partnerships@overyondr.com': { title: 'Partnerships Manager', team: 'Partnerships', manager: 'riley.director@overyondr.com' },
+  'morgan.manager@overyondr.com': { title: 'VP Sales', team: 'Sales' },
+  'riley.director@overyondr.com': { title: 'Director of Partnerships', team: 'Partnerships' },
+  'dana.designer@overyondr.com': { title: 'Senior Designer', team: 'Marketing', manager: 'lee.lead@overyondr.com' },
+  'casey.copy@overyondr.com': { title: 'Content Lead', team: 'Marketing', manager: 'lee.lead@overyondr.com' },
+  'lee.lead@overyondr.com': { title: 'Head of Marketing', team: 'Marketing' },
+};

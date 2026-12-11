@@ -198,6 +198,17 @@ function render(d) {
     },
     { l: 'Brief quality', v: fmt(k.avg_brief_score, '%'), h: 'Average completeness when submitted' },
     {
+      l: 'Time to submit a brief',
+      v:
+        k.median_brief_active_minutes === null || k.median_brief_active_minutes === undefined
+          ? '—'
+          : `${fmt(k.median_brief_active_minutes)} min`,
+      h: k.briefs_timed
+        ? `Median time in use · ${fmt(k.brief_under_5_min_pct, '%')} under 5 min · ${fmt(k.median_brief_clock_minutes)} min start to submit by the clock · ${k.briefs_assisted} used “Describe it” · ${k.briefs_timed} timed`
+        : 'Recorded for briefs started from now on',
+      bad: k.brief_under_5_min_pct !== null && k.brief_under_5_min_pct !== undefined && k.brief_under_5_min_pct < 50,
+    },
+    {
       l: 'Delivered by estimate',
       v: fmt(k.estimate_hit_pct, '%'),
       h: `Ready by the date the assignee first estimated · ${k.estimate_slips} estimate${k.estimate_slips === 1 ? '' : 's'} pushed back`,

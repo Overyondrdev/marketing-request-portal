@@ -1,6 +1,14 @@
 // Requests: list, home summary, create (draft), read, edit, and every workflow action.
 
-import { TYPE_BY_ID, validateBrief, cleanBrief, briefScore, visibleFields, formatAnswer } from '../../public/js/shared/catalog.js';
+import {
+  TYPE_BY_ID,
+  validateBrief,
+  cleanBrief,
+  briefScore,
+  visibleFields,
+  formatAnswer,
+  businessDaysBetween,
+} from '../../public/js/shared/catalog.js';
 import {
   ACTIONS,
   STATUSES,
@@ -10,6 +18,11 @@ import {
   skipsApproval,
   waitingOn,
   relation,
+  quietDays,
+  canFileRequest,
+  canViewProject,
+  DEFAULT_PROCESS,
+  FOLLOW_UP_STATUSES,
 } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, parse, str, today, ymd } from '../lib/http';
@@ -29,20 +42,50 @@ import {
   type Req,
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
+import { queueTasksProject, syncRequest, tasksPanel } from '../lib/tasks';
+import { isProjectMember, loadProject } from './projects';
+import { profileOf, snapshotOf } from '../lib/profile';
 import { approverProblem, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
-const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
+/** "Sat, Jan 23, 2027" for a YYYY-MM-DD date. */
+const longDate = (ymd: string) =>
+  new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+// The latest update from anyone but the requester (an action or a visible comment), the latest follow-up, and the project.
+export const TRACKING_COLUMNS = `project_id,
+  (SELECT ref FROM projects p WHERE p.id = requests.project_id) AS project_ref,
+  (SELECT name FROM projects p WHERE p.id = requests.project_id) AS project_name,
+  (SELECT MAX(t) FROM (
+     SELECT MAX(e.created_at) AS t FROM events e WHERE e.request_id = requests.id AND e.actor_email <> requests.requester_email
+     UNION ALL
+     SELECT MAX(c.created_at) FROM comments c WHERE c.request_id = requests.id AND c.author_email <> requests.requester_email AND c.kind <> 'internal'
+  )) AS last_update_at,
+  (SELECT MAX(c.created_at) FROM comments c WHERE c.request_id = requests.id AND c.followup = 1) AS last_followup_at`;
+export const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
   assignee_email, awaiting_email, department, due_date, estimated_date, brief_score, revision_count, rating, created_at, updated_at, submitted_at,
-  approved_at, started_at, first_delivery_at, completed_at, closed_at`;
+  approved_at, started_at, first_delivery_at, completed_at, closed_at, ${TRACKING_COLUMNS}`;
 
-function summary(r: Req | any) {
+// Open questions addressed to the person asking (bound as the first parameter): their next action on a request.
+export const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
+  AND c.resolved_at IS NULL AND c.to_email = ?1) AS my_questions`;
+
+/** A request as lists and cards need it. `staleDays`: the process setting (how quiet is too quiet). */
+export function summary(r: Req | any, staleDays = DEFAULT_PROCESS.stale_days) {
+  const followupOpen = !!r.last_followup_at && r.last_followup_at > (r.last_update_at || '') && FOLLOW_UP_STATUSES.includes(r.status);
   return {
     ...r,
     type_name: TYPE_BY_ID[r.type_id]?.name || r.type_id,
     status_label: STATUSES[r.status as keyof typeof STATUSES]?.label || r.status,
     waiting_on: waitingOn(r),
     overdue: isOverdue(r),
+    quiet_days: quietDays(r, staleDays, today(), businessDaysBetween),
+    followup_open: followupOpen,
   };
 }
 
@@ -71,7 +114,15 @@ export async function list(env: Env, me: Me, url: URL) {
       add('assignee_email = ?', me.email);
       break;
     case 'watching':
-      add('id IN (SELECT request_id FROM watchers WHERE email = ?)', me.email);
+      // Following: what they follow, plus other people's requests in projects they belong to (as owner or member).
+      add(
+        `(id IN (SELECT request_id FROM watchers WHERE email = ?) OR (requester_email <> ? AND status <> 'draft' AND project_id IN (
+          SELECT id FROM projects WHERE owner_email = ? UNION SELECT project_id FROM project_members WHERE email = ?)))`,
+        me.email,
+        me.email,
+        me.email,
+        me.email,
+      );
       break;
     case 'involved':
       if (!me.active) {
@@ -107,6 +158,9 @@ export async function list(env: Env, me: Me, url: URL) {
   else if (assignee) add('assignee_email = ?', assignee.toLowerCase());
   if (p.get('requester')) add('requester_email = ?', p.get('requester')!.toLowerCase());
   if (p.get('department')) add('department = ?', p.get('department'));
+  const proj = p.get('project');
+  if (proj === 'none') add('project_id IS NULL');
+  else if (proj) add('project_id = (SELECT id FROM projects WHERE ref = ?)', proj.toUpperCase());
   if (p.get('overdue') === '1')
     add("due_date < ? AND status IN ('pending_approval','needs_info','approved','in_progress','on_hold')", today());
   const from = ymd(p.get('from')),
@@ -130,12 +184,15 @@ export async function list(env: Env, me: Me, url: URL) {
   const { results } = await env.DB.prepare(
     `SELECT ${LIST_COLUMNS},
        (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind IN ('comment','question')) AS comment_count,
-       (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question' AND c.resolved_at IS NULL) AS open_questions
+       (SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question' AND c.resolved_at IS NULL) AS open_questions,
+       ${MY_QUESTIONS},
+       (SELECT COUNT(*) FROM watchers w WHERE w.request_id = requests.id AND w.email = ?1) AS i_follow
      FROM requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order} LIMIT ${limit}`,
   )
-    .bind(...args)
+    .bind(me.email, ...args)
     .all<any>();
-  const items = results.map(summary);
+  const stale = (await processConfig(env)).stale_days;
+  const items = results.map((r) => summary(r, stale));
   const names = await namesFor(
     env,
     items.flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
@@ -149,7 +206,7 @@ export async function home(env: Env, me: Me) {
   const stmts = [
     // Waiting on me (as requester, approver, assignee, or a question addressed to me).
     env.DB.prepare(
-      `SELECT ${LIST_COLUMNS} FROM requests WHERE
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE
         (requester_email = ?1 AND status IN ('in_review','rejected'))
         OR (approver_email = ?1 AND status = 'pending_approval')
         OR (status = 'needs_info' AND COALESCE(awaiting_email, requester_email) = ?1)
@@ -158,13 +215,18 @@ export async function home(env: Env, me: Me) {
        ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date LIMIT 100`,
     ).bind(me.email),
     env.DB.prepare(
-      `SELECT ${LIST_COLUMNS} FROM requests WHERE requester_email = ? AND (status NOT IN ('completed','cancelled') OR closed_at > ?)
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE requester_email = ?1 AND (status NOT IN ('completed','cancelled') OR closed_at > ?2)
        ORDER BY updated_at DESC LIMIT 100`,
     ).bind(me.email, new Date(Date.now() - 14 * 864e5).toISOString()),
     env.DB.prepare(
-      `SELECT ${LIST_COLUMNS} FROM requests WHERE status NOT IN ('draft','completed','cancelled')
-        AND id IN (SELECT request_id FROM watchers WHERE email = ?) ORDER BY updated_at DESC LIMIT 50`,
+      `SELECT ${LIST_COLUMNS}, ${MY_QUESTIONS} FROM requests WHERE status NOT IN ('draft','completed','cancelled')
+        AND id IN (SELECT request_id FROM watchers WHERE email = ?1) ORDER BY updated_at DESC LIMIT 50`,
     ).bind(me.email),
+    // How long each type usually takes, from real delivered requests (submitted → delivered, last 12 months).
+    env.DB.prepare(
+      `SELECT type_id, submitted_at, completed_at FROM requests WHERE status = 'completed' AND submitted_at IS NOT NULL
+        AND completed_at > ? ORDER BY completed_at DESC LIMIT 1000`,
+    ).bind(new Date(Date.now() - 365 * 864e5).toISOString()),
   ];
   if (isMarketing(me)) {
     stmts.push(
@@ -182,14 +244,43 @@ export async function home(env: Env, me: Me) {
     );
   }
   const res = await env.DB.batch(stmts);
-  const waiting = res[0].results.filter((r: any) => me.active || r.requester_email === me.email).map(summary);
-  const mine = res[1].results.map(summary);
-  const watching = res[2].results.map(summary);
+  const stale = (await processConfig(env)).stale_days;
+  const sum = (r: any) => summary(r, stale);
+  const waiting = res[0].results.filter((r: any) => me.active || r.requester_email === me.email).map(sum);
+  const mine = res[1].results.map(sum);
+  const watching = res[2].results.map(sum);
   const names = await namesFor(
     env,
     [...waiting, ...mine, ...watching].flatMap((r) => [r.requester_email, r.approver_email, r.assignee_email]),
   );
-  return json({ waiting, mine, watching, names, team: isMarketing(me) ? res[3].results[0] : null });
+  return json({
+    waiting,
+    mine,
+    watching,
+    names,
+    usual: usualDays(res[3].results as any[]),
+    team: isMarketing(me) ? res[4].results[0] : null,
+  });
+}
+
+/**
+ * Typical working days from submission to delivery per type: the median, only for types with at least 3 delivered
+ * requests (there is no fixed turnaround per type; the assignee estimates each request).
+ */
+export function usualDays(rows: { type_id: string; submitted_at: string; completed_at: string }[]) {
+  const by: Record<string, number[]> = {};
+  for (const r of rows) {
+    const d = businessDaysBetween(r.submitted_at.slice(0, 10), r.completed_at.slice(0, 10));
+    if (d >= 0) (by[r.type_id] ||= []).push(d);
+  }
+  const out: Record<string, { days: number; n: number }> = {};
+  for (const [t, xs] of Object.entries(by)) {
+    if (xs.length < 3) continue;
+    xs.sort((a, b) => a - b);
+    const m = xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2;
+    out[t] = { days: Math.max(1, Math.round(m)), n: xs.length };
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ create a draft
@@ -207,16 +298,45 @@ export async function create(env: Env, me: Me, request: Request) {
   }
   const type = TYPE_BY_ID[typeId];
   if (!type) fail(400, 'Choose what you need first.');
+  // Part of a project: one the requester owns or was invited to (or any, for marketing). A new draft from a project starts with its shared
+  // context (goal, audience, why the date), all editable.
+  let project: any = null;
+  if (b.project) {
+    project = await loadProject(env, str(b.project, 20));
+    const member = await isProjectMember(env, project, me.email);
+    if (!canViewProject(me, project, member)) fail(404, 'We couldn’t find that project.');
+    if (!canFileRequest(me, { status: 'draft', requester_email: me.email }, project, member))
+      fail(403, 'You can add requests only to projects you belong to.');
+    if (!from) {
+      const aud = parse<string[]>(project.audience, []);
+      if (aud.length) brief.audience = aud;
+      if (project.description) brief.objective = project.description;
+      if (project.event_date) brief.due_reason = `${project.name}, ${longDate(project.event_date)}`;
+    }
+  }
   const settings = effective(typeId, (await typeSettings(env))[typeId]);
   if (!settings.enabled) fail(400, 'That kind of request isn’t available right now. Choose another or “Something else”.');
   const ts = now();
-  // The requester's manager is the default approver, if they may approve.
-  const approver = me.manager_email && !(await approverProblem(env, me.manager_email)) ? me.manager_email : null;
+  // The requester's manager (the directory's, or their profile's) is the approver, if they may approve.
+  const manager = (await profileOf(env, me)).manager_email.value;
+  const approver = manager && manager !== me.email && !(await approverProblem(env, manager)) ? manager : null;
   const row = await env.DB.prepare(
-    `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at,
+       brief_started_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(typeId, type.category, title, me.email, approver, me.department, JSON.stringify(brief), ts, ts)
+    .bind(
+      typeId,
+      type.category,
+      title,
+      me.email,
+      approver,
+      me.department,
+      JSON.stringify(brief),
+      ts,
+      ts,
+      ts,
+      project?.id ?? from?.project_id ?? null,
+    )
     .first<{ id: number }>();
   const id = row!.id;
   await env.DB.prepare('UPDATE requests SET ref = ? WHERE id = ?').bind(refOf(id), id).run();
@@ -231,13 +351,14 @@ export const readBack = (env: Env, me: Me, ref: string, status = 200) => retry((
 export async function get(env: Env, me: Me, ref: string, status = 200) {
   const r = await loadVisible(env, me, ref);
   const mk = isMarketing(me);
-  const [comments, files, events, watchers] = await env.DB.batch([
+  const [comments, files, events, watchers, tracking] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM comments WHERE request_id = ? ${mk ? '' : "AND kind <> 'internal'"} ORDER BY id`).bind(r.id),
     env.DB.prepare(
-      'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
+      'SELECT id, kind, name, content_type, size, version, uploaded_by, created_at, purpose, purpose_note, library_asset_id, library_url, library_restricted FROM files WHERE request_id = ? AND deleted_at IS NULL ORDER BY created_at',
     ).bind(r.id),
     env.DB.prepare('SELECT * FROM events WHERE request_id = ? ORDER BY id').bind(r.id),
     env.DB.prepare('SELECT email, added_by, created_at FROM watchers WHERE request_id = ? ORDER BY created_at').bind(r.id),
+    env.DB.prepare(`SELECT ${TRACKING_COLUMNS} FROM requests WHERE id = ?`).bind(r.id),
   ]);
   const settings = effective(r.type_id, (await typeSettings(env))[r.type_id]);
   const process = await processConfig(env);
@@ -258,7 +379,12 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
   const watching = (watchers.results as any[]).some((w) => w.email === me.email);
   return json(
     {
-      request: { ...summary(r), brief: parse(r.brief, {}), links: parse(r.links, []), approver_ok: approverOk },
+      request: {
+        ...summary({ ...r, ...((tracking.results as any[])[0] || {}) }, process.stale_days),
+        brief: parse(r.brief, {}),
+        links: parse(r.links, []),
+        approver_ok: approverOk,
+      },
       comments: comments.results,
       files: files.results,
       events: (events.results as any[]).map((e) => ({ ...e, detail: parse(e.detail, {}) })),
@@ -284,7 +410,9 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
   const rel = relation(me, r);
   const mk = isMarketing(me) && r.status !== 'draft';
   const editBrief = canEditBrief(me, r);
-  if (!editBrief && !mk) fail(403, 'This request can’t be edited now. Add a comment instead.');
+  // Filing a request into a project (or out of one) is allowed whenever canFileRequest says so, brief or not.
+  const onlyProject = Object.keys(b).length > 0 && Object.keys(b).every((k) => k === 'project');
+  if (!editBrief && !mk && !onlyProject) fail(403, 'This request can’t be edited now. Add a comment instead.');
   const type = TYPE_BY_ID[r.type_id];
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -295,7 +423,30 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
     changed.push(col);
   };
 
+  // Brief timing (Reports → time to submit): the requester's own draft only; never logged as an edit.
+  if (r.status === 'draft' && rel.requester) {
+    const secs = Math.round(Number(b.active_seconds));
+    if (Number.isFinite(secs) && secs > 0) {
+      sets.push('brief_active_seconds = MIN(COALESCE(brief_active_seconds, 0) + ?, 86400)');
+      args.push(Math.min(secs, 600));
+    }
+    if (b.assisted === 'ai' || b.assisted === 'local') {
+      sets.push('brief_assisted = ?');
+      args.push(b.assisted === 'ai' ? 1 : 2);
+    }
+  }
   if ('title' in b) set('title', str(b.title, 160));
+  if ('project' in b) {
+    const project = b.project ? await loadProject(env, str(b.project, 20)) : null;
+    const member = project ? await isProjectMember(env, project, me.email) : false;
+    if (project && !canViewProject(me, project, member)) fail(404, 'We couldn’t find that project.');
+    if (!canFileRequest(me, r, project, member)) fail(403, 'You can put your own open requests in projects you belong to.');
+    if ((project?.id ?? null) !== (r as any).project_id) {
+      sets.push('project_id = ?');
+      args.push(project?.id ?? null);
+      changed.push('project');
+    }
+  }
   if ('brief' in b && editBrief) {
     if (!b.brief || typeof b.brief !== 'object') fail(400, 'The brief should be an object.');
     const brief = r.status === 'draft' ? b.brief : cleanBrief(type, b.brief);
@@ -335,7 +486,7 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
   }
   if (!sets.length) return readBack(env, me, r.ref);
   // Requesters edit the brief; marketing can also change title, due date, priority and links on open requests.
-  if (!editBrief && changed.some((c) => !['title', 'due_date', 'priority', 'links'].includes(c)))
+  if (!editBrief && changed.some((c) => !['title', 'due_date', 'priority', 'links', 'project'].includes(c)))
     fail(403, 'You can change the title, due date, priority and links of this request.');
   sets.push('updated_at = ?');
   args.push(now());
@@ -369,12 +520,18 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
 }
 
 // ------------------------------------------------------------------ delete a draft
-export async function removeDraft(env: Env, me: Me, ref: string) {
+export async function removeDraft(env: Env, me: Me, ref: string, request: Request) {
   const r = await loadVisible(env, me, ref);
+  // Deleting a draft is a double opt-in from the Drafts list: the page sends ?confirm=delete only after the person
+  // confirmed twice. Nothing else deletes a draft.
+  if (new URL(request.url).searchParams.get('confirm') !== 'delete')
+    fail(400, 'Delete drafts from My requests → Drafts, and confirm there.');
   if (r.status !== 'draft' || r.requester_email !== me.email)
     fail(400, 'Only your own drafts can be deleted. Cancel a submitted request instead.');
-  const { results } = await env.DB.prepare('SELECT r2_key FROM files WHERE request_id = ?').bind(r.id).all<{ r2_key: string }>();
-  if (results.length) await env.FILES.delete(results.map((f) => f.r2_key));
+  const { results } = await env.DB.prepare("SELECT r2_key FROM files WHERE request_id = ? AND r2_key <> ''")
+    .bind(r.id)
+    .all<{ r2_key: string }>();
+  if (results.length) await env.FILES.delete(results.map((f) => f.r2_key)); // library references have no copy here
   await env.DB.prepare('DELETE FROM requests WHERE id = ?').bind(r.id).run();
   return json({ ok: true });
 }
@@ -418,7 +575,18 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (!r.due_date) errors.due_date = 'When do you need it?';
       else if (r.due_date < today()) errors.due_date = 'The due date is in the past.';
       const needsApproval = settings.requiresApproval && !skipsApproval(me, process);
-      if (needsApproval && !r.approver_email) errors.approver_email = 'Choose who approves this (usually your manager).';
+      // Who asked, and from where, as it is now (src/lib/profile.ts); and their manager approves unless someone else
+      // was chosen.
+      const profile = await profileOf(env, me);
+      Object.assign(updates, snapshotOf(profile));
+      const mgr = profile.manager_email.value;
+      if (needsApproval && !r.approver_email && mgr && mgr !== me.email && !(await approverProblem(env, mgr))) {
+        r.approver_email = mgr;
+        updates.approver_email = mgr;
+      }
+      if (needsApproval && !r.approver_email)
+        errors.approver_email =
+          'We don’t know who approves your requests yet. Add your manager to your profile, or choose who approves this.';
       else if (needsApproval && r.approver_email === me.email) errors.approver_email = 'Someone else needs to approve your request.';
       else if (needsApproval) {
         const problem = await approverProblem(env, r.approver_email!);
@@ -439,12 +607,15 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         submitted_at: r.submitted_at && action === 'submit' ? r.submitted_at : ts,
         decided_at: null,
       });
+      if (!(r as any).first_submitted_at) updates.first_submitted_at = ts;
       detail.brief_score = score;
       if (!needsApproval) {
         to = 'approved';
         Object.assign(updates, { approved_at: ts, decided_at: ts });
         detail.auto_approved = settings.requiresApproval ? 'lead' : 'type';
         after.push(() => routeApproved(env, ctx, me, { ...r, ...updates } as Req, settings.defaultAssignee, rq));
+        // Approved: it becomes a Yondr Tasks project (src/lib/tasks.ts), queued and retried if Tasks can't be reached.
+        after.push(() => queueTasksProject(env, ctx, { ...r, ...updates }, me.email));
       } else {
         const lines = briefLines(type, brief);
         after.push(() =>
@@ -476,6 +647,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         }),
       );
       after.push(() => routeApproved(env, ctx, me, { ...r, ...updates } as Req, settings.defaultAssignee, rq));
+      // Approved: it becomes a Yondr Tasks project (src/lib/tasks.ts), queued and retried if Tasks can't be reached.
+      after.push(() => queueTasksProject(env, ctx, { ...r, ...updates }, me.email));
       break;
     }
 
@@ -510,6 +683,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (a === r.assignee_email) return readBack(env, me, r.ref);
       Object.assign(updates, { assignee_email: a, assigned_at: ts });
       detail.assignee = a;
+      // The Yondr Tasks project (if any) gets the new assignee too.
+      after.push(() => syncRequest(env, ctx, r.id));
       if (r.assignee_email) detail.previous = r.assignee_email;
       if (a !== me.email)
         after.push(() =>
@@ -557,7 +732,10 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (r.estimated_date) detail.previous = r.estimated_date;
       if (action === 'start') {
         Object.assign(updates, { started_at: r.started_at || ts });
-        if (!r.assignee_email) Object.assign(updates, { assignee_email: me.email, assigned_at: ts });
+        if (!r.assignee_email) {
+          Object.assign(updates, { assignee_email: me.email, assigned_at: ts });
+          after.push(() => syncRequest(env, ctx, r.id));
+        }
       }
       const late = !!r.due_date && est > r.due_date;
       after.push(async () =>
@@ -715,6 +893,36 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       );
       break;
 
+    case 'follow_up': {
+      // Gentle: once a day per request (a follow-up within the last 20 hours blocks another).
+      const recent = await env.DB.prepare(
+        'SELECT created_at FROM comments WHERE request_id = ? AND followup = 1 AND created_at > ? ORDER BY id DESC LIMIT 1',
+      )
+        .bind(r.id, new Date(Date.now() - 20 * 3600e3).toISOString())
+        .first<{ created_at: string }>();
+      if (recent) fail(429, 'You asked for an update today. They’ve been told; you’ll hear back here.');
+      const text = note || 'Could you share an update on where this is?';
+      await env.DB.prepare(
+        "INSERT INTO comments (request_id, author_email, kind, body, followup, created_at) VALUES (?, ?, 'comment', ?, 1, ?)",
+      )
+        .bind(r.id, me.email, text, ts)
+        .run();
+      const to = r.status === 'pending_approval' ? [r.approver_email] : r.assignee_email ? [r.assignee_email] : await leads(env);
+      after.push(() =>
+        notify(env, ctx, to, {
+          kind: 'follow_up',
+          actor: me.email,
+          request: rq,
+          actionNeeded: true,
+          subject: `${myName} asked for an update: ${r.title} (${r.ref})`,
+          text: `${myName} asked for an update on this request.`,
+          quote: text,
+          cta: 'Reply with an update',
+        }),
+      );
+      break;
+    }
+
     case 'rate': {
       const rating = Number(b.rating);
       if (!(rating >= 1 && rating <= 5)) fail(400, 'Choose 1 to 5 stars.');
@@ -742,7 +950,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
     .run();
   if (!res.meta.changes) fail(409, 'Someone else just updated this request. Refresh to see the latest.');
   await logEvent(env, r, me.email, action, r.status, to, detail);
-  if (note && !['submit', 'resubmit'].includes(action))
+  if (note && !['submit', 'resubmit', 'follow_up'].includes(action))
     await env.DB.prepare("INSERT INTO comments (request_id, author_email, kind, body, created_at) VALUES (?, ?, 'system', ?, ?)")
       .bind(r.id, me.email, `${def.label}: ${note}`, ts)
       .run();
@@ -767,6 +975,7 @@ async function routeApproved(env: Env, ctx: ExecutionContext, me: Me, r: Req, de
       .bind(defaultAssignee, now(), r.id)
       .run();
     await logEvent(env, r, 'system', 'assign', 'approved', 'approved', { assignee: defaultAssignee, auto: true });
+    await syncRequest(env, ctx, r.id);
     await notify(env, ctx, [defaultAssignee], {
       kind: 'assigned',
       actor: me.email,
@@ -838,6 +1047,13 @@ export async function watch(env: Env, me: Me, ref: string, request: Request) {
       });
   }
   return readBack(env, me, r.ref);
+}
+
+// ------------------------------------------------------------------ Yondr Tasks
+/** GET /api/requests/:ref/tasks: the request's Tasks project, with progress as THIS viewer sees it there. */
+export async function tasks(env: Env, ctx: ExecutionContext, me: Me, ref: string, request: Request) {
+  const r = await loadVisible(env, me, ref);
+  return json(await tasksPanel(env, ctx, request, r));
 }
 
 export { isWatcher, load };

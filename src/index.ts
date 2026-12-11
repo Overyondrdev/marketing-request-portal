@@ -1,13 +1,17 @@
 // yondr-marketing-requests: the Worker. Every request is checked for a Yondr sign-in (src/lib/access.ts) before
 // anything is served, including the app's static files. /api/* is the JSON API; everything else is the app.
 
-import { act, create, get, home, list, patch, removeDraft, watch } from './api/requests';
+import { act, create, get, home, list, patch, removeDraft, tasks, watch } from './api/requests';
 import { changeComment, postComment } from './api/conversation';
-import { download, removeFile, upload } from './api/files';
+import { addLibraryRef, checkDuplicate, download, fileDetails, removeFile, upload } from './api/files';
+import { libraryThumb } from './lib/library';
+import { decideSuggestion, listSuggestions, suggestManager, withdrawSuggestion } from './api/managers';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
+import { assistBrief, assistStatus } from './api/assist';
+import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
@@ -24,9 +28,22 @@ type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL,
 const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/me$/, (env, _c, me) => whoami(env, me)],
   ['PATCH', /^\/api\/me$/, (env, _c, me, req) => saveProfile(env, me, req)],
+  ['POST', /^\/api\/me\/manager-suggestion$/, (env, ctx, me, req) => suggestManager(env, ctx, me, req)],
+  ['DELETE', /^\/api\/me\/manager-suggestion$/, (env, _c, me) => withdrawSuggestion(env, me)],
+  ['GET', /^\/api\/admin\/manager-suggestions$/, (env, _c, me) => listSuggestions(env, me)],
+  ['POST', /^\/api\/admin\/manager-suggestions\/(\d+)$/, (env, ctx, me, req, _u, [id]) => decideSuggestion(env, ctx, me, Number(id), req)],
   ['GET', /^\/api\/people$/, (env) => directory(env)],
   ['GET', /^\/api\/catalog$/, (env) => catalogSettings(env)],
   ['GET', /^\/api\/home$/, (env, _c, me) => home(env, me)],
+  ['GET', /^\/api\/assist$/, (env) => assistStatus(env)],
+  ['GET', /^\/api\/work$/, (env, _c, me) => work(env, me)],
+  ['GET', /^\/api\/projects$/, (env, _c, me, _r, url) => listProjects(env, me, url)],
+  ['POST', /^\/api\/projects$/, (env, _c, me, req) => createProject(env, me, req)],
+  ['GET', /^\/api\/projects\/(PJ-\d+)$/i, (env, _c, me, _r, _u, [ref]) => getProject(env, me, ref)],
+  ['PATCH', /^\/api\/projects\/(PJ-\d+)$/i, (env, _c, me, req, _u, [ref]) => patchProject(env, me, ref, req)],
+  ['POST', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, ctx, me, req, _u, [ref]) => addMember(env, ctx, me, ref, req)],
+  ['DELETE', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, _c, me, _r, url, [ref]) => removeMember(env, me, ref, url)],
+  ['POST', /^\/api\/assist\/brief$/, (env, _c, me, req) => assistBrief(env, me, req)],
   ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email))],
   [
     'POST',
@@ -38,17 +55,24 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/requests$/, (env, _c, me, req) => create(env, me, req)],
   ['GET', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, _r, _u, [ref]) => get(env, me, ref)],
   ['PATCH', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, req, _u, [ref]) => patch(env, me, ref, req)],
-  ['DELETE', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, _r, _u, [ref]) => removeDraft(env, me, ref)],
+  ['DELETE', /^\/api\/requests\/([\w-]+)$/, (env, _c, me, req, _u, [ref]) => removeDraft(env, me, ref, req)],
+  // The request's Yondr Tasks project and its progress, as the viewer sees it there (src/lib/tasks.ts).
+  ['GET', /^\/api\/requests\/([\w-]+)\/tasks$/, (env, ctx, me, req, _u, [ref]) => tasks(env, ctx, me, ref, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/actions\/(\w+)$/, (env, ctx, me, req, _u, [ref, a]) => act(env, ctx, me, ref, a, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/comments$/, (env, ctx, me, req, _u, [ref]) => postComment(env, ctx, me, ref, req)],
   ['POST', /^\/api\/requests\/([\w-]+)\/watchers$/, (env, _c, me, req, _u, [ref]) => watch(env, me, ref, req)],
   ['DELETE', /^\/api\/requests\/([\w-]+)\/watchers$/, (env, _c, me, req, _u, [ref]) => watch(env, me, ref, req)],
   ['PUT', /^\/api\/requests\/([\w-]+)\/files$/, (env, _c, me, req, url, [ref]) => upload(env, me, ref, req, url)],
+  // "Use the library asset": a reference to an Asset Library asset instead of a copy (src/api/files.ts addLibraryRef).
+  ['POST', /^\/api\/requests\/([\w-]+)\/library$/, (env, _c, me, req, _u, [ref]) => addLibraryRef(env, me, ref, req)],
+  ['GET', /^\/api\/library\/thumb\/([a-z0-9]{4,40})$/, (env, _c, _me, req, _u, [id]) => libraryThumb(env, req, id)],
   ['PATCH', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['POST', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['DELETE', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
+  ['POST', /^\/api\/files\/check$/, (env, _c, me, req) => checkDuplicate(env, me, req)],
   ['GET', /^\/api\/files\/([\w-]+)$/, (env, _c, me, _r, url, [id]) => download(env, me, id, url)],
   ['DELETE', /^\/api\/files\/([\w-]+)$/, (env, _c, me, _r, _u, [id]) => removeFile(env, me, id)],
+  ['PATCH', /^\/api\/files\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => fileDetails(env, me, id, req)],
 
   ['GET', /^\/api\/reports$/, (env, _c, me, _r, url) => report(env, me, url)],
   ['GET', /^\/api\/reports\/export\.csv$/, (env, _c, me, _r, url) => exportCsv(env, me, url)],
@@ -95,7 +119,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   const who = await identify(request, env);
   // The staging twin's tools (test sign-in, reset, Outbox). A plain 404 in production: see src/lib/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
-    return stagingRoute(request, env, url, 'error' in who ? null : who.email);
+    return stagingRoute(request, env, url, 'error' in who ? null : who.email, (r) => handle(r, env, ctx));
   // Not signed in: pages go to Google sign-in and come back here; the API answers 401 (the app then reloads).
   if ('error' in who && who.error === 'unauthenticated' && !api && ['GET', 'HEAD'].includes(request.method))
     return new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } });

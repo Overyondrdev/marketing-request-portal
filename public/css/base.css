@@ -963,6 +963,28 @@ main {
   font: 700 13px/1 var(--font-text);
   letter-spacing: 0.02em;
 }
+/* A Google profile photo laid over the initials (js/lib/ui.js avatar(), js/lib/photos.js): the initials show while
+   it loads, when there is none and if it fails. */
+.avatar {
+  position: relative;
+  overflow: hidden;
+}
+.avatar .av-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--a);
+}
+.avatar.has-photo {
+  box-shadow: 0 0 0 1px rgba(28, 48, 11, 0.12);
+}
+/* Under a photo the initials are hidden (not just covered); they come back if the image fails (photos.js). */
+.avatar.has-photo .av-ini {
+  visibility: hidden;
+}
 .avatar.sm {
   width: 26px;
   height: 26px;
@@ -1695,6 +1717,13 @@ details.faq p {
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-start;
+    min-width: 0;
+  }
+  /* "Waiting on …" and the due date wrap onto two lines on a phone instead of widening the row (Milling is wider). */
+  .req-row .side-meta > .row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    min-width: 0;
   }
   .card.pad {
     padding: 18px;

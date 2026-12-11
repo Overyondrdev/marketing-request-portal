@@ -7,6 +7,7 @@
 // Never build markup by string concatenation with user data, and never put style="" in markup (use classes).
 
 import { STATUSES } from '../shared/workflow.js';
+import { photoOf } from './photos.js';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 export const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ESC[c]);
@@ -23,7 +24,9 @@ export const raw = (s) => new Safe(String(s ?? ''));
 const part = (v) => (v instanceof Safe ? v.s : Array.isArray(v) ? v.map(part).join('') : v === false || v == null ? '' : esc(v));
 export function html(strings, ...values) {
   let out = strings[0];
-  for (let i = 0; i < values.length; i++) out += part(values[i]) + strings[i + 1];
+  // A boolean as a whole attribute value (aria-pressed="${on}") is written "true"/"false"; elsewhere false renders nothing.
+  for (let i = 0; i < values.length; i++)
+    out += (typeof values[i] === 'boolean' && strings[i].endsWith('="') ? String(values[i]) : part(values[i])) + strings[i + 1];
   return new Safe(out);
 }
 
@@ -165,6 +168,13 @@ export function dueLabel(ymd, open = true) {
   if (n <= 3) return html`<span class="due soon">Due in ${n} days</span>`;
   return html`<span class="due" title="${fmtDate(ymd, { weekday: true })}">Due ${fmtDate(ymd)}</span>`;
 }
+/** Plain-text due date: "Due in 3 days", "Due today", "2 days late", "Due Dec 30". */
+export function formatDue(ymd, open = true) {
+  const n = daysUntil(ymd);
+  if (!open || n > 3) return `Due ${fmtDate(ymd)}`;
+  if (n < 0) return `${-n} day${n === -1 ? '' : 's'} late`;
+  return n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : `Due in ${n} days`;
+}
 export const money = (n) => (n == null || n === '' ? '' : '$' + Number(n).toLocaleString('en-US'));
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export function bytes(n) {
@@ -182,10 +192,33 @@ export function initials(name, email) {
     .filter(Boolean);
   return ((n[0]?.[0] || '?') + (n.length > 1 ? n[n.length - 1][0] : '')).toUpperCase();
 }
-export function avatar(email, name, size = '') {
+/**
+ * A person's avatar: their Google profile photo (lib/photos.js), or their initials in a coloured circle when there is
+ * none or it fails to load (the initials stay in the markup, hidden under the photo, and come back on an error). Beside the written name it is hidden from screen
+ * readers; on its own, pass `label` (their name) and it is announced as an image with that name.
+ */
+export function avatar(email, name, size = '', { label = '' } = {}) {
   let h = 0;
   for (const c of email || '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return html`<span class="avatar ${size} tint-${h % TINTS.length}" aria-hidden="true">${initials(name, email)}</span>`;
+  const src = photoOf(email);
+  return html`<span
+    class="avatar ${size} tint-${h % TINTS.length}${src ? ' has-photo' : ''}"
+    data-av="${String(email || '').toLowerCase()}"
+    ${label ? html`role="img" aria-label="${label}"` : html`aria-hidden="true"`}
+    ><span class="av-ini">${initials(name, email)}</span>${
+      src
+        ? html`<img
+            class="av-img"
+            src="${src}"
+            alt=""
+            referrerpolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
+            data-for="${String(email).toLowerCase()}"
+          />`
+        : ''
+    }</span
+  >`;
 }
 /** Name for an email from a names map (API responses include `names`). */
 export const nameOf = (email, names = {}) =>
@@ -244,6 +277,9 @@ export function requestRow(r, { me, names = {}, showRequester = false, i = 0 } =
         ><span class="ref">${r.ref}</span><span>${r.type_name}</span>
         ${showRequester ? html`<span>${nameOf(r.requester_email, names)}</span>` : ''} ${estimateLabel(r)}${priorityLabel(r.priority)}
         ${r.open_questions ? html`<span class="prio p-high">${icon('question', 14)}${plural(r.open_questions, 'open question')}</span>` : ''}
+        ${r.followup_open ? html`<span class="prio p-high">${icon('bell', 14)}Update asked for</span>` : ''}
+        ${r.quiet_days ? html`<span class="quiet">${icon('clock', 14)}No update for ${r.quiet_days} days</span>` : ''}
+        ${r.project_name ? html`<span class="proj-tag">${icon('board', 14)}${r.project_name}</span>` : ''}
       </span>
     </div>
     <div class="side-meta">
@@ -280,7 +316,18 @@ export function toast(message, { error = false, timeout = 5000, action } = {}) {
  *   await dialog({ title, text, body: html`...form fields...`, confirm: 'Approve', tone: 'primary'|'danger'|'lime' })
  * Fields inside `body` with a name are collected; `required` is enforced by the browser.
  */
-export function dialog({ title, text = '', body = '', confirm = 'OK', cancel = 'Cancel', tone = 'primary', wide = false, onOpen } = {}) {
+// `alt`: an optional second action (a plain button between Cancel and the main one); choosing it resolves 'alt'.
+export function dialog({
+  title,
+  text = '',
+  body = '',
+  confirm = 'OK',
+  cancel = 'Cancel',
+  alt = '',
+  tone = 'primary',
+  wide = false,
+  onOpen,
+} = {}) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'modal';
@@ -294,6 +341,7 @@ export function dialog({ title, text = '', body = '', confirm = 'OK', cancel = '
         ${body ? html`<div class="modal-body">${body}</div>` : ''}
         <div class="modal-foot">
           ${cancel ? html`<button type="button" class="btn ghost" value="cancel" data-cancel>${cancel}</button>` : ''}
+          ${alt ? html`<button type="button" class="btn" value="alt" data-alt>${alt}</button>` : ''}
           <button type="submit" class="btn ${tone}" value="ok">${confirm}</button>
         </div>
       </form>`,
@@ -309,6 +357,7 @@ export function dialog({ title, text = '', body = '', confirm = 'OK', cancel = '
       resolve(v);
     };
     d.querySelector('[data-cancel]')?.addEventListener('click', () => finish(null));
+    d.querySelector('[data-alt]')?.addEventListener('click', () => finish('alt'));
     d.addEventListener('cancel', (e) => {
       e.preventDefault();
       finish(null);

@@ -10,6 +10,8 @@ export const store = {
   emailEnabled: false,
   people: null,
   settings: null,
+  usual: {},
+  profile: null,
   // Process settings (PROCESS_SETTINGS in shared/workflow.js), from /api/me.
   process: null,
 };
@@ -20,6 +22,7 @@ export async function loadMe() {
   store.counts = d.counts;
   store.emailEnabled = d.email_enabled;
   store.process = d.process || null;
+  store.profile = d.profile || null; // src/lib/profile.ts: the directory's values, or the person's own
   return d.me;
 }
 export async function loadPeople(force = false) {
@@ -27,7 +30,11 @@ export async function loadPeople(force = false) {
   return store.people;
 }
 export async function loadSettings(force = false) {
-  if (!store.settings || force) store.settings = (await api.get('/api/catalog')).settings;
+  if (!store.settings || force) {
+    const d = await api.get('/api/catalog');
+    store.settings = d.settings;
+    store.usual = d.usual || {}; // typical working days per type, from delivered requests (only with 3+)
+  }
   return store.settings;
 }
 export const isMarketing = () => atLeast(store.me?.role, 'marketing');

@@ -18,6 +18,8 @@
 import { owners } from './users';
 import { TEST_EMAILS, TEST_PEOPLE, TEST_ROUTING } from './test-people.js';
 import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
+import { OWNER_STAND_IN_COOKIE, ROLE_PEOPLE, ROLEBAR_JS, ownerStandIn, walkthrough } from './staging-roles';
+import { seedDemo } from './demo-seed.js';
 
 export const TEST_COOKIE = 'yondr_test_session';
 const TEST_SESSION_SECONDS = 2 * 3600;
@@ -31,7 +33,11 @@ export const isStaging = (env: Pick<Env, 'STAGING'>) => env.STAGING === '1';
 export async function stagingTestUser(request: Request, env: Env): Promise<{ email: string } | null> {
   if (!isStaging(env) || !env.STAGING_TEST_JWK) return null;
   const token = readCookie(request, TEST_COOKIE);
-  if (!token) return null;
+  // No one being acted as: the end-to-end tests' stand-in for a real owner (CI key only), if any.
+  if (!token) {
+    const owner = await ownerStandIn(request, env);
+    return owner ? { email: owner } : null;
+  }
   // The same verification as a real session, against the staging test key instead of the Yondr sign-in's key.
   const user = await verifySession(token, {
     YONDR_AUTH_PUBLIC_JWK: env.STAGING_TEST_JWK,
@@ -180,6 +186,67 @@ export async function resetStaging(env: Env) {
   return { people: TEST_EMAILS.length };
 }
 
+/** Move a request's history back `days` days (and set its due date), so it looks quiet or overdue. Staging only. */
+export async function ageRequest(env: Env, ref: string, daysIn: number, dueDate?: string) {
+  if (!isStaging(env)) return false;
+  const days = Math.max(0, Math.min(60, Math.round(daysIn)));
+  const r = await env.DB.prepare('SELECT id FROM requests WHERE ref = ?').bind(ref.toUpperCase()).first<{ id: number }>();
+  if (!r) return false;
+  const shift = (col: string) =>
+    `${col} = CASE WHEN ${col} IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ${col}, '-${days} days') END`;
+  const cols = [
+    'created_at',
+    'updated_at',
+    'submitted_at',
+    'first_submitted_at',
+    'brief_started_at',
+    'approved_at',
+    'decided_at',
+    'started_at',
+    'assigned_at',
+  ];
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE events SET ${shift('created_at')} WHERE request_id = ?`).bind(r.id),
+    env.DB.prepare(`UPDATE comments SET ${shift('created_at')} WHERE request_id = ?`).bind(r.id),
+    env.DB.prepare(`UPDATE requests SET ${cols.map(shift).join(', ')} WHERE id = ?`).bind(r.id),
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(dueDate || '')
+      ? [env.DB.prepare('UPDATE requests SET due_date = ? WHERE id = ?').bind(dueDate, r.id)]
+      : []),
+  ]);
+  return true;
+}
+
+/** Empty staging and fill it with the demo data, through the portal's own API (as each fictional person). */
+export async function resetDemo(env: Env, origin: string, dispatch: (r: Request) => Promise<Response>) {
+  await resetStaging(env);
+  const sessions = new Map<string, string>();
+  const call = async (who: string, method: string, path: string, body?: unknown, file?: { type: string; data: Uint8Array }) => {
+    if (!sessions.has(who)) sessions.set(who, await mintTestSession(env, who));
+    const res = await dispatch(
+      new Request(origin + path, {
+        method,
+        headers: {
+          cookie: `${TEST_COOKIE}=${sessions.get(who)}`,
+          'x-requested-with': 'mrp',
+          origin,
+          'content-type': file ? file.type : 'application/json',
+          ...(file ? { 'content-length': String(file.data.byteLength) } : {}),
+        },
+        body: file ? file.data : body ? JSON.stringify(body) : undefined,
+      }),
+    );
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`${method} ${path} as ${who}: ${res.status} ${JSON.stringify(data).slice(0, 200)}`);
+    return data;
+  };
+  return seedDemo({ call, age: (ref: string, b: any) => ageRequest(env, ref, b.days, b.due_date), parallel: true });
+}
+
+// The owner of the role bar: a real owner signed in with their own account, or the tests' stand-in (CI key only).
+async function barOwner(request: Request, env: Env): Promise<string | null> {
+  return (await realOwner(request, env)) || (await ownerStandIn(request, env));
+}
+
 // ------------------------------------------------------------------ pages and endpoints
 
 const esc = (s: unknown) =>
@@ -225,7 +292,11 @@ export async function withRibbon(res: Response): Promise<Response> {
   if (!(res.headers.get('content-type') || '').includes('text/html') || !res.body) return res;
   const html = await res.text();
   if (html.includes('aria-label="Staging"')) return new Response(html, res);
-  const out = html.replace(/<title>/i, '<title>[STAGING] ').replace(/<body([^>]*)>/i, (m) => m + RIBBON);
+  // The owner's role bar (src/lib/staging-roles.ts) loads on every staging page; it shows itself only to owners.
+  const out = html
+    .replace(/<title>/i, '<title>[STAGING] ')
+    .replace(/<body([^>]*)>/i, (m) => m + RIBBON)
+    .replace(/<\/head>/i, '<script type="module" src="/__staging/rolebar.js"></script></head>');
   const headers = new Headers(res.headers);
   headers.delete('etag');
   headers.delete('content-length');
@@ -238,7 +309,13 @@ const testCookie = (value: string, maxAge: number) => `${TEST_COOKIE}=${value}; 
  * Every /__staging/ path. `signedIn` is who identify() found (test or real person), or null.
  * Returns 404 in production.
  */
-export async function stagingRoute(request: Request, env: Env, url: URL, signedIn: string | null): Promise<Response> {
+export async function stagingRoute(
+  request: Request,
+  env: Env,
+  url: URL,
+  signedIn: string | null,
+  dispatch?: (r: Request) => Promise<Response>,
+): Promise<Response> {
   if (!isStaging(env)) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   await stagingTables(env);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -253,6 +330,11 @@ export async function stagingRoute(request: Request, env: Env, url: URL, signedI
       .toLowerCase();
     const allowed = (await hasCiKey(request, env)) || (sameOrigin(request, url) && !!(await realOwner(request, env)));
     if (!allowed) return json({ error: 'A CI key (X-Staging-Key) or an owner signed in with their own account is required.' }, 403);
+    // End-to-end tests only (CI key): stand in for a real owner signed in with their own account, for the role bar.
+    if (b.as_owner && (await hasCiKey(request, env))) {
+      const c = `${OWNER_STAND_IN_COOKIE}=${await mintTestSession(env, TEST_PEOPLE.owner.email)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${TEST_SESSION_SECONDS}`;
+      return json({ ok: true, owner: TEST_PEOPLE.owner.email }, 200, { 'set-cookie': c });
+    }
     if (!TEST_EMAILS.includes(as)) return json({ error: 'Not a staging test person.', people: TEST_EMAILS }, 400);
     const cookie = testCookie(await mintTestSession(env, as), TEST_SESSION_SECONDS);
     if (form) return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': cookie, 'cache-control': 'no-store' } });
@@ -269,12 +351,86 @@ export async function stagingRoute(request: Request, env: Env, url: URL, signedI
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
     return json({ ok: true, ...(await resetStaging(env)) });
   }
+  // Sample data and tests: make a request look older ("No update for 6 days", overdue) by moving its history back.
+  // { ref, days, due_date? }. Staging only, CI key only, fictional data only.
+  if (path === '/__staging/age' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b: any = await request.json().catch(() => ({}));
+    const ok = await ageRequest(env, String(b.ref || ''), Number(b.days) || 0, b.due_date);
+    return ok ? json({ ok: true }) : json({ error: 'No such request.' }, 404);
+  }
 
   // ---- Everything else needs a sign-in (real or test), like the rest of the portal.
   if (!signedIn)
     return method === 'GET' && !path.endsWith('.json')
       ? new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } })
       : json({ error: 'Please sign in.' }, 401);
+
+  // ---- The owner's role bar and walkthrough (src/lib/staging-roles.ts).
+  if (path === '/__staging/rolebar.js' && method === 'GET')
+    return new Response(ROLEBAR_JS, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
+  if (path === '/__staging/roles.json' && method === 'GET') {
+    const owner = await barOwner(request, env);
+    if (!owner) return json({ owner: false });
+    const acting = readCookie(request, TEST_COOKIE) ? signedIn : null;
+    return json({
+      owner: true,
+      me: owner,
+      acting: acting && acting !== owner ? acting : null,
+      roles: Object.entries(ROLE_PEOPLE).map(([id, r]) => ({ id, ...r })),
+    });
+  }
+  if ((path === '/__staging/act' || path === '/__staging/go') && method === 'POST') {
+    const owner = await barOwner(request, env);
+    const form = path === '/__staging/go';
+    if (!owner || !sameOrigin(request, url) || (!form && request.headers.get('x-requested-with') !== 'mrp'))
+      return json({ error: 'Only an owner, signed in with their own account, can switch roles.' }, 403);
+    const b: any = form ? Object.fromEntries(await request.formData()) : await request.json().catch(() => ({}));
+    const role = String(b.role || '');
+    if (role !== 'me' && !ROLE_PEOPLE[role]) return json({ error: 'Unknown role.' }, 400);
+    const cookie =
+      role === 'me' ? testCookie('', 0) : testCookie(await mintTestSession(env, ROLE_PEOPLE[role].email), TEST_SESSION_SECONDS);
+    if (!form) return json({ ok: true, email: role === 'me' ? owner : ROLE_PEOPLE[role].email }, 200, { 'set-cookie': cookie });
+    const to = String(b.to || '/');
+    const safe = to.startsWith('/') && !to.startsWith('//') ? to : '/';
+    return new Response(null, { status: 303, headers: { location: safe, 'set-cookie': cookie, 'cache-control': 'no-store' } });
+  }
+  if (path === '/__staging/reset-demo' && method === 'POST') {
+    if (!(await barOwner(request, env)) || !sameOrigin(request, url) || !dispatch)
+      return json({ error: 'Only an owner, signed in with their own account, can reset the demo.' }, 403);
+    const d = await resetDemo(env, url.origin, dispatch);
+    return new Response(null, {
+      status: 303,
+      headers: { location: `/__staging/flows?reset=${d.count}`, 'set-cookie': testCookie('', 0), 'cache-control': 'no-store' },
+    });
+  }
+  if (path === '/__staging/flows' && method === 'GET') {
+    const owner = await barOwner(request, env);
+    if (!owner)
+      return page('Walkthrough', '<h1>Walkthrough</h1><p>Only owners, signed in with their own account, can use the walkthrough.</p>', 403);
+    const flows = await walkthrough(env);
+    const reset = url.searchParams.get('reset');
+    const go = (role: string, label: string, to: string, n: number) =>
+      `<li><form method="post" action="/__staging/go"><input type="hidden" name="role" value="${esc(role)}"><input type="hidden" name="to" value="${esc(to)}"><button type="submit" class="step"><span class="n">${n}</span>${esc(label)}</button></form></li>`;
+    return page(
+      'Walkthrough',
+      `<style>.flows{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.flows ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+button.step{width:100%;display:flex;gap:10px;align-items:center;text-align:left;background:#fff;color:#1C300B;border:1.5px solid #D3D6C8;border-radius:12px;padding:10px 12px;line-height:1.35}
+button.step:hover{border-color:#1C300B}.n{flex:none;width:24px;height:24px;border-radius:50%;background:#DAFF6B;display:grid;place-items:center;font-size:13px}</style>
+<h1>Walkthrough: each role’s flow</h1>
+<p>Each step switches you to that role (a fictional person, for 2 hours) and opens the right screen with the demo data. Use the bar at the top to switch at any time, or <strong>Back to me</strong>.</p>
+${reset ? `<p class="card">The demo was reset: ${esc(reset)} fresh sample requests.</p>` : ''}
+<div class="flows">${Object.entries(ROLE_PEOPLE)
+        .map(
+          ([id, r]) =>
+            `<section class="card" aria-labelledby="flow-${id}"><h2 id="flow-${id}">${esc(r.label)}</h2><p class="muted">${esc(r.name)}, who ${esc(r.what)}</p><ol>${flows[id].map(([label, to], i) => go(id, label, to, i + 1)).join('')}</ol></section>`,
+        )
+        .join('')}</div>
+<h2>Start again</h2>
+<p>Put every request back where the walkthrough expects it. This empties staging and creates the sample data again (it takes under a minute).</p>
+<form method="post" action="/__staging/reset-demo"><button type="submit" class="alt">Reset the demo</button></form>`,
+    );
+  }
 
   if (path === '/__staging/outbox.json' && method === 'GET') {
     const to = url.searchParams.get('to');

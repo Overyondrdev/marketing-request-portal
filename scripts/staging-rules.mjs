@@ -52,5 +52,36 @@ export function stagingProblems(cfg) {
     if (b.bucket_name === SHARED_FONTS.bucket_name && !shared(b))
       p.push(`${SHARED_FONTS.bucket_name} may only be bound as ${SHARED_FONTS.binding}`);
   }
+  // Service bindings (the Asset Library): staging talks to staging twins only, production never to a staging Worker.
+  const services = (c) => (c.services || []).map((x) => x.service);
+  for (const s of services(st)) {
+    if (services(cfg).includes(s)) p.push(`env.staging must not bind the production Worker ${s}`);
+    if (!/-staging$/.test(s)) p.push(`env.staging service ${s} must be a staging twin (name ending in -staging)`);
+  }
+  for (const s of services(cfg)) if (/-staging$/.test(s)) p.push(`production must not bind the staging Worker ${s}`);
+  return p;
+}
+
+// The owner's role bar (src/lib/staging-roles.ts) must never reach production: its script is served only by the
+// staging Worker at /__staging/rolebar.js and injected only by withRibbon() on staging. These rules check the code.
+const BAR_MARKERS = ['rolebar', '__staging/act', '__staging/go', '__staging/flows', 'stg-rolebar', 'yondr_test_owner'];
+
+/**
+ * Problems with how the role bar is wired: string[] (empty = fine).
+ * @param {{ publicFiles: Record<string, string>, indexTs: string, stagingTs: string }} src
+ */
+export function roleBarProblems({ publicFiles, indexTs, stagingTs }) {
+  const p = [];
+  for (const [file, text] of Object.entries(publicFiles))
+    for (const m of BAR_MARKERS) if (text.includes(m)) p.push(`${file} mentions "${m}": the role bar must stay out of the app bundle`);
+  if (!/isStaging\(env\)\s*\?\s*await withRibbon\(/.test(indexTs)) p.push('src/index.ts must apply withRibbon() only when isStaging(env)');
+  if (
+    !/export async function stagingRoute[\s\S]{0,300}?if \(!isStaging\(env\)\) return new Response\('Not found', \{ status: 404/.test(
+      stagingTs,
+    )
+  )
+    p.push('stagingRoute() must start with a 404 unless isStaging(env)');
+  if (!/export async function ageRequest[\s\S]{0,120}?if \(!isStaging\(env\)\) return false/.test(stagingTs))
+    p.push('ageRequest() must do nothing unless isStaging(env)');
   return p;
 }

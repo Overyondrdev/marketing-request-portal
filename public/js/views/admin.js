@@ -19,6 +19,7 @@ import {
   setTitle,
   ago,
   nameOf,
+  person,
   fmtDateTime,
 } from '../lib/ui.js';
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
@@ -70,6 +71,120 @@ export default async function (main, ctx) {
 }
 
 // ------------------------------------------------------------------ people
+// Manager changes requesters suggested (src/api/managers.ts): admins approve or decline each one.
+async function managerChanges(panel) {
+  let d;
+  try {
+    d = await api.get('/api/admin/manager-suggestions');
+  } catch {
+    panel.innerHTML = '';
+    return;
+  }
+  const n = (e) => nameOf(e, d.names);
+  const draw = () => {
+    if (!d.pending.length && !d.decided.length) return (panel.innerHTML = '');
+    panel.innerHTML = String(
+      html`<section class="card pad mgr-changes" id="managers" aria-labelledby="mgr-changes-h">
+        <div class="card-head">
+          <h2 id="mgr-changes-h">Manager changes</h2>
+          <span class="small muted">${d.pending.length ? `${d.pending.length} waiting for you` : 'Nothing waiting'}</span>
+        </div>
+        <p class="small muted">
+          People suggest a different manager when the one we have is wrong. Their manager approves their requests, so the change waits for
+          an admin. Approving it also moves their drafts to the new manager.
+        </p>
+        ${
+          d.pending.length
+            ? html`<ul class="mgr-list">
+                ${d.pending.map(
+                  (x) =>
+                    html`<li class="mgr-item" data-mgr-id="${x.id}">
+                      <div>
+                        <strong>${person(x.email, d.names)}</strong>
+                        <span class="small mgr-move"
+                          >${x.current_manager ? html`${person(x.current_manager, d.names, { size: 'xs' })} → ` : ''}<strong
+                            >${person(x.suggested_manager, d.names, { size: 'xs' })}</strong
+                          ></span
+                        >
+                        <span class="tiny muted">${ago(x.created_at)}${x.note ? html` · “${x.note}”` : ''}</span>
+                      </div>
+                      <div class="btn-row">
+                        <button
+                          type="button"
+                          class="btn sm primary"
+                          data-mgr-decide="approve"
+                          aria-label="Approve ${n(x.suggested_manager)} as ${n(x.email)}’s manager"
+                        >
+                          ${icon('check', 16)}Approve
+                        </button>
+                        <button
+                          type="button"
+                          class="btn sm ghost"
+                          data-mgr-decide="decline"
+                          aria-label="Decline ${n(x.suggested_manager)} as ${n(x.email)}’s manager"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </li>`,
+                )}
+              </ul>`
+            : ''
+        }
+        ${
+          d.decided.length
+            ? html`<details class="mgr-done">
+                <summary class="small">Recently decided (${d.decided.length})</summary>
+                <ul class="small">
+                  ${d.decided.map(
+                    (x) =>
+                      html`<li>
+                        ${n(x.email)} → ${n(x.suggested_manager)}: <strong>${x.status === 'approved' ? 'approved' : 'declined'}</strong> by
+                        ${n(x.decided_by)} ${ago(x.decided_at)}
+                      </li>`,
+                  )}
+                </ul>
+              </details>`
+            : ''
+        }
+      </section>`,
+    );
+  };
+  draw();
+  if (location.hash === '#managers') panel.querySelector('#managers')?.scrollIntoView();
+  panel.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mgr-decide]');
+    if (!b) return;
+    const id = b.closest('[data-mgr-id]').dataset.mgrId;
+    let note = '';
+    if (b.dataset.mgrDecide === 'decline') {
+      const v = await dialog({
+        title: 'Decline this manager change?',
+        text: 'They keep the manager they have. Tell them why, so they know what to do next.',
+        body: html`<label class="label" for="mgr-why">Note <span class="opt">Optional</span></label
+          ><textarea class="textarea" id="mgr-why" name="note" rows="3" maxlength="300"></textarea>`,
+        confirm: 'Decline',
+        tone: 'danger',
+      });
+      if (v === null) return;
+      note = v.note || '';
+    }
+    b.disabled = true;
+    try {
+      const r = await api.post(`/api/admin/manager-suggestions/${id}`, { decision: b.dataset.mgrDecide, note });
+      d.pending = r.pending;
+      d.decided = r.decided;
+      Object.assign(d.names, r.names);
+      toast(b.dataset.mgrDecide === 'approve' ? 'Approved. Their requests now go to the new manager.' : 'Declined. They’ve been told.');
+      draw();
+      panel.querySelector('[data-mgr-decide]')?.focus();
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, { error: true });
+    }
+  });
+}
+
 async function peopleTab(out, auditOnly) {
   let d;
   try {
@@ -84,7 +199,8 @@ async function peopleTab(out, auditOnly) {
   const names = Object.fromEntries(d.people.map((p) => [p.email, p.name]));
 
   out.innerHTML = String(
-    html`<div class="filters">
+    html`${d.can_edit_roles ? html`<div data-mgr-panel></div>` : ''}
+      <div class="filters">
         <div class="filter-search">
           <label class="visually-hidden" for="pq">Search people</label>${icon('search', 18)}<input
             class="input"
@@ -129,6 +245,8 @@ async function peopleTab(out, auditOnly) {
       </div>`,
   );
 
+  const mgrPanel = out.querySelector('[data-mgr-panel]');
+  if (mgrPanel) managerChanges(mgrPanel);
   const tbody = out.querySelector('[data-rows]');
   function rows() {
     const ql = q.toLowerCase();
@@ -155,7 +273,9 @@ async function peopleTab(out, auditOnly) {
                   >
                 </th>
                 <td class="nowrap">${p.department || html`<span class="muted">—</span>`}</td>
-                <td class="nowrap">${p.manager_email ? nameOf(p.manager_email, names) : html`<span class="muted">—</span>`}</td>
+                <td class="nowrap">
+                  ${p.manager_email ? person(p.manager_email, names, { size: 'xs' }) : html`<span class="muted">—</span>`}
+                </td>
                 <td>
                   ${
                     lockRole
@@ -389,7 +509,9 @@ function auditTab(out, audit, people) {
         ${det.default_assignee ? `goes to ${nameOf(det.default_assignee, names)}` : 'lead triages'}${det.requires_approval === null || det.requires_approval === undefined ? '' : det.requires_approval ? ', approval required' : ', no approval'}`;
     }
     if (a.action === 'process_updated') {
-      const parts = Object.entries(det).map(([k, v]) => `“${PROCESS_SETTINGS[k]?.label || k}” ${v ? 'on' : 'off'}`);
+      const parts = Object.entries(det).map(
+        ([k, v]) => `“${PROCESS_SETTINGS[k]?.label || k}” ${typeof v === 'number' ? `to ${v}` : v ? 'on' : 'off'}`,
+      );
       return html`changed the process: ${parts.join(', ')}`;
     }
     return html`${a.action} ${a.target || ''}`;
@@ -465,11 +587,15 @@ async function routing(out) {
                         ></label>
                       </td>
                       <td>
-                        <label class="visually-hidden" for="as-${t.id}">Default owner for ${t.name}</label
-                        ><select class="select sm" id="as-${t.id}" data-f="default_assignee">
-                          <option value="">Lead triages</option>
-                          ${makers.map((m) => html`<option value="${m.email}" ${s.default_assignee === m.email ? 'selected' : ''}>${m.name}</option>`)}
-                        </select>
+                        <span class="as-cell"
+                          ><span data-as-av
+                            >${s.default_assignee ? avatar(s.default_assignee, nameOf(s.default_assignee, Object.fromEntries(makers.map((m) => [m.email, m.name]))), 'sm') : ''}</span
+                          ><label class="visually-hidden" for="as-${t.id}">Default owner for ${t.name}</label
+                          ><select class="select sm" id="as-${t.id}" data-f="default_assignee">
+                            <option value="">Lead triages</option>
+                            ${makers.map((m) => html`<option value="${m.email}" ${s.default_assignee === m.email ? 'selected' : ''}>${m.name}</option>`)}
+                          </select></span
+                        >
                       </td>
                       <td>
                         <label class="visually-hidden" for="ap-${t.id}">Approval for ${t.name}</label
@@ -510,6 +636,10 @@ async function routing(out) {
       );
       const row = out.querySelector(`tr[data-type="${id}"]`);
       if (f === 'enabled') row.classList.toggle('inactive', !v);
+      if (f === 'default_assignee') {
+        const av = row.querySelector('[data-as-av]');
+        if (av) av.innerHTML = v ? String(avatar(v, nameOf(v, Object.fromEntries(makers.map((m) => [m.email, m.name]))), 'sm')) : '';
+      }
     } catch (err) {
       toast(err.message, { error: true });
       draw();
@@ -542,20 +672,37 @@ async function processTab(out) {
                     <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
                     <p class="small muted" id="ph-${x.key}">${x.help}</p>
                     <p class="tiny muted">
-                      ${x.value === x.default ? 'As the portal has always worked (the default).' : `Changed from the default (${x.default ? 'on' : 'off'}).`}
+                      ${x.value === x.default ? 'As the portal has always worked (the default).' : `Changed from the default (${x.type === 'number' ? x.default : x.default ? 'on' : 'off'}).`}
                       ${x.updated_by ? ` Last changed by ${nameOf(x.updated_by, names)} ${ago(x.updated_at)}.` : ''}
                     </p>
                   </div>
-                  <label class="switch"
-                    ><input
-                      type="checkbox"
-                      role="switch"
-                      data-key="${x.key}"
-                      aria-labelledby="pl-${x.key}"
-                      aria-describedby="ph-${x.key}"
-                      ${x.value ? 'checked' : ''}
-                      ${d.can_edit ? '' : 'disabled'} /><span></span
-                  ></label>
+                  ${
+                    x.type === 'number'
+                      ? html`<input
+                          class="input num process-num"
+                          type="number"
+                          inputmode="numeric"
+                          min="${x.min}"
+                          max="${x.max}"
+                          step="1"
+                          data-key="${x.key}"
+                          data-num
+                          value="${x.value}"
+                          aria-labelledby="pl-${x.key}"
+                          aria-describedby="ph-${x.key}"
+                          ${d.can_edit ? '' : 'disabled'}
+                        />`
+                      : html`<label class="switch"
+                          ><input
+                            type="checkbox"
+                            role="switch"
+                            data-key="${x.key}"
+                            aria-labelledby="pl-${x.key}"
+                            aria-describedby="ph-${x.key}"
+                            ${x.value ? 'checked' : ''}
+                            ${d.can_edit ? '' : 'disabled'} /><span></span
+                        ></label>`
+                  }
                 </li>`,
             )}
           </ul>
@@ -566,11 +713,11 @@ async function processTab(out) {
   out.addEventListener('change', async (e) => {
     const key = e.target.dataset.key;
     if (!key) return;
-    const v = e.target.checked;
+    const v = 'num' in e.target.dataset ? Number(e.target.value) : e.target.checked;
     try {
       d = await api.put('/api/admin/process', { [key]: v });
       draw();
-      toast(`${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${v ? 'on' : 'off'}.`);
+      toast(`${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${typeof v === 'number' ? v : v ? 'on' : 'off'}.`);
       loadMe().catch(() => {});
       out.querySelector(`[data-key="${key}"]`)?.focus();
     } catch (err) {

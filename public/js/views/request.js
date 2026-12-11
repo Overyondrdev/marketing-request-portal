@@ -1,7 +1,8 @@
 // One request: where it is, whose move it is, the brief, the work, the conversation and the history.
 // Every change re-renders from the payload the API returns (GET /api/requests/:ref shape).
 
-import { api, upload, ApiError, MAX_UPLOAD } from '../lib/api.js';
+import { api, upload, ApiError, MAX_UPLOAD, sha256Of } from '../lib/api.js';
+import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
 import { store, loadPeople, isMarketing, isLead, canApprove } from '../lib/store.js';
 import {
   html,
@@ -28,7 +29,9 @@ import {
   todayYmd,
   estimateLabel,
 } from '../lib/ui.js';
-import { STAGES, stageOf, STATUSES, ACTIONS } from '../shared/workflow.js';
+import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
+import { trackerHtml, briefDoc, purposeText } from '../lib/brief-ui.js';
+import { tasksCard } from '../lib/tasks-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
@@ -50,6 +53,7 @@ const ORDER = [
   'resume',
   'hold',
   'rate',
+  'follow_up',
   'reopen',
   'cancel',
 ];
@@ -75,6 +79,20 @@ export default async function view(main, ctx) {
   async function load() {
     d = await api.get(`/api/requests/${ref}`);
     loadedAt = Date.now();
+    loadTasks();
+  }
+  // Yondr Tasks: the project's progress, as this viewer sees it there (after the page, so it never slows it down).
+  let tasks = null;
+  function loadTasks() {
+    if (!d || ['draft', 'pending_approval', 'needs_info', 'rejected'].includes(d.request.status)) return;
+    api
+      .get(`/api/requests/${ref}/tasks`)
+      .then((t) => {
+        const changed = JSON.stringify(t) !== JSON.stringify(tasks);
+        tasks = t;
+        if (changed && main.isConnected && main.querySelector('.rq-side')) render();
+      })
+      .catch(() => {});
   }
 
   try {
@@ -105,13 +123,15 @@ export default async function view(main, ctx) {
     const focusId = document.activeElement?.id;
     main.innerHTML = String(
       html`<div class="page rq">
-        ${header(r, type)} ${banner(r)} ${stepper(r)}
+        ${header(r, type)} ${stepper(r)} ${banner(r)}
         <div class="rq-grid">
           <div class="rq-main">
             ${actionBar(r)} ${briefCard(r, type)} ${deliverablesCard(r, type)} ${referencesCard(r)} ${conversationCard(r)}
             ${activityCard(r)}
           </div>
-          <aside class="rq-side" aria-label="Request details">${detailsCard(r)} ${watchersCard(r)} ${toolsCard(r)}</aside>
+          <aside class="rq-side" aria-label="Request details">
+            ${detailsCard(r)} ${tasksCard(tasks, r, me())} ${watchersCard(r)} ${toolsCard(r)}
+          </aside>
         </div>
       </div>`,
     );
@@ -128,7 +148,7 @@ export default async function view(main, ctx) {
       <p class="rq-eyebrow">
         <span class="ref">${r.ref}</span
         ><span class="rq-type">${icon(type?.icon || 'dot', 16)}${r.type_name}</span
-        >${cat ? html`<span class="muted">${cat.name}</span>` : ''}
+        >${cat ? html`<span class="muted">${cat.name}</span>` : ''}${r.project_ref ? html`<a class="rq-proj" href="/projects/${r.project_ref}" data-link>${icon('board', 14)}${r.project_name}</a>` : ''}
       </p>
       <div class="rq-title-row">
         <h1 class="rq-title" id="rq-title">${r.title || 'Untitled request'}</h1>
@@ -175,12 +195,38 @@ export default async function view(main, ctx) {
           ${icon('question', 18)}Ask a question
         </button>`;
     } else if (myQs.length) {
-      title = r.status === 'needs_info' ? 'Marketing needs an answer from you' : `${first(nm(myQs[0].author_email))} asked you a question`;
-      text =
-        r.status === 'needs_info' ? 'Work is paused until you answer. It picks up again as soon as you reply.' : myQs[0].body.slice(0, 160);
-      buttons = html`<button type="button" class="btn lime" data-act="goto-question" data-id="${myQs[0].id}">
-        ${icon('message', 18)}Answer the question
-      </button>`;
+      // "Waiting on you": the question itself and an answer box, right at the top.
+      const q = myQs[0];
+      title = myQs.length > 1 ? `${myQs.length} questions are waiting on you` : `${first(nm(q.author_email))} asked you a question`;
+      text = r.status === 'needs_info' ? 'Work is paused until you answer. It picks up again as soon as you reply.' : '';
+      return html`<section class="rq-banner tone-you rise" id="your-move" aria-labelledby="ym-h">
+        <div class="rq-banner-text">
+          <p class="eyebrow">Waiting on you</p>
+          <h2 id="ym-h">${title}</h2>
+          ${text ? html`<p>${text}</p>` : ''}
+          <blockquote class="ym-q">
+            <span class="small">${nm(q.author_email)} asked:</span>
+            <span class="rq-pre">${q.body}</span>
+          </blockquote>
+          <form class="ym-answer" data-reply="${q.id}">
+            <label class="label" for="ym-reply-${q.id}">Your answer</label>
+            <textarea
+              class="textarea"
+              id="ym-reply-${q.id}"
+              rows="3"
+              maxlength="10000"
+              data-reply-text="${q.id}"
+              placeholder="Write your answer…"
+            >
+${replies[q.id] || ''}</textarea>
+            <div class="btn-row">
+              <button type="submit" class="btn lime">${icon('message', 18)}Send answer</button>
+              ${myQs.length > 1 ? html`<button type="button" class="btn ghost-light" data-act="goto-question" data-id="${myQs[1].id}">Next question</button>` : ''}
+              <span class="tiny">Ctrl + Enter to send</span>
+            </div>
+          </form>
+        </div>
+      </section>`;
     } else if (r.status === 'in_review' && rel.requester) {
       title = 'The work is ready for your review';
       text = d.request.links.some((l) => l.url.startsWith(AD_LIBRARY))
@@ -195,6 +241,10 @@ export default async function view(main, ctx) {
         ? `${first(nm(note.actor_email))}: “${note.detail.note}”`
         : 'Revise the brief and resubmit, or cancel the request.';
       buttons = html`${d.me.can_edit ? html`<a class="btn lime" href="/requests/${r.ref}/edit" data-link>${icon('edit', 18)}Revise the brief</a>` : ''}${btn('resubmit', 'Resubmit as is', 'ghost-light')}`;
+    } else if (r.followup_open && (rel.assignee || (r.status === 'pending_approval' && rel.approver) || (!r.assignee_email && rel.lead))) {
+      title = `${first(nm(r.requester_email))} asked for an update`;
+      text = 'A short note in the conversation is enough. It answers the follow-up.';
+      buttons = html`<button type="button" class="btn lime" data-act="goto-composer">${icon('message', 18)}Post an update</button>`;
     } else if (r.status === 'approved' && !r.assignee_email && rel.marketing) {
       title = 'This approved request needs an owner';
       text = `${r.type_name}${r.due_date ? `, due ${fmtDate(r.due_date)}` : ''}. Take it, or assign it to someone on the team.`;
@@ -215,6 +265,11 @@ export default async function view(main, ctx) {
       title = 'In production';
       text = `Upload the work to round ${r.revision_count + 1} below, then send it for review.`;
       buttons = html`${btn('deliver', html`${icon('arrowRight', 18)}Send for review`, 'lime')}`;
+    } else if (r.quiet_days && rel.requester && acts.includes('follow_up') && !r.followup_open) {
+      tone = 'warn';
+      title = `No update for ${r.quiet_days} working days`;
+      text = 'Ask for an update and whoever has it is told straight away. Your note shows in the conversation.';
+      buttons = btn('follow_up', html`${icon('bell', 18)}Ask for an update`, 'lime');
     } else if (r.status === 'completed' && rel.requester && !r.rating && acts.includes('rate')) {
       tone = 'calm';
       title = 'Delivered. How did it go?';
@@ -238,55 +293,16 @@ export default async function view(main, ctx) {
     const ev = d.events;
     const last = (...acts) => [...ev].reverse().find((e) => acts.includes(e.action));
     const firstEv = (...acts) => ev.find((e) => acts.includes(e.action));
-    let status = r.status;
-    let current = stageOf(r);
-    if (status === 'cancelled') {
-      const c = last('cancel');
-      current = stageOf({ status: c?.from_status || 'draft', prior_status: r.prior_status });
-    }
-    const idx = STAGES.findIndex((s) => s.id === current);
     const submit = last('submit', 'resubmit');
-    const autoApproved = submit?.to_status === 'approved';
-    const approvedAt = last('approve')?.created_at || (autoApproved ? submit.created_at : null);
+    const auto = submit?.to_status === 'approved' ? submit.created_at : null;
     const dates = {
-      brief: submit?.created_at || firstEv('created')?.created_at,
-      approval: approvedAt || (status === 'rejected' ? last('reject')?.created_at : null),
-      queue: last('assign')?.created_at || approvedAt,
-      production: firstEv('start')?.created_at,
-      review: last('deliver')?.created_at,
-      done: last('accept', 'complete')?.created_at,
+      submitted: submit?.created_at || null,
+      approved: last('approve')?.created_at || auto,
+      in_progress: firstEv('start')?.created_at || null,
+      review: last('deliver')?.created_at || null,
+      done: last('accept', 'complete')?.created_at || null,
     };
-    const special = {
-      needs_info: { label: 'Waiting on an answer', tone: 'warn' },
-      on_hold: { label: 'On hold', tone: 'muted' },
-      rejected: { label: 'Not approved', tone: 'bad' },
-      cancelled: { label: 'Cancelled', tone: 'bad' },
-    }[status];
-    const label = (s) =>
-      s.id === 'approval' && autoApproved && !last('approve')
-        ? 'Approval not needed'
-        : s.id === 'review' && !d.me.relation.requester
-          ? 'Requester review'
-          : s.label;
-    return html`<nav class="rq-steps" aria-label="Progress">
-      <ol>
-        ${STAGES.map((s, i) => {
-          const state = status === 'completed' || i < idx ? 'done' : i === idx ? 'current' : 'todo';
-          const when = state !== 'todo' ? dates[s.id] : null;
-          return html`<li
-            class="st-${state} ${state === 'current' && special ? `st-${special.tone}` : ''}"
-            ${state === 'current' && status !== 'completed' ? html`aria-current="step"` : ''}
-          >
-            <span class="dotc" aria-hidden="true">${state === 'done' ? icon('check', 14) : i + 1}</span>
-            <span class="st-text"
-              ><span class="st-label">${label(s)}</span>
-              ${state === 'current' && special ? html`<span class="st-note">${special.label}</span>` : when ? html`<span class="st-date">${fmtDate(when)}</span>` : ''}
-            </span>
-            ${state === 'done' ? html`<span class="visually-hidden">(done)</span>` : ''}
-          </li>`;
-        })}
-      </ol>
-    </nav>`;
+    return trackerHtml(r, { names: names(), dates, me: me() });
   }
 
   // ---------------------------------------------------------------- actions
@@ -311,6 +327,7 @@ export default async function view(main, ctx) {
     main.querySelectorAll('[data-act]').forEach((b) => (b.disabled = true));
     try {
       d = await api.post(`/api/requests/${ref}/actions/${action}`, body);
+      loadTasks();
       render();
       if (okText) toast(okText);
       ctx.refreshCounts();
@@ -562,6 +579,18 @@ export default async function view(main, ctx) {
         if (v) run('accept', { rating: Number(v.rating) || undefined, rating_comment: v.rating_comment }, 'Accepted. Thanks!');
         return;
       }
+      case 'follow_up': {
+        const to =
+          r.status === 'pending_approval' ? who(r.approver_email) : r.assignee_email ? who(r.assignee_email) : 'the marketing leads';
+        const v = await dialog({
+          title: 'Ask for an update?',
+          text: `${to} gets a notification and an email, and your note shows in the conversation, marked as a follow-up. You can ask once a day.`,
+          body: noteField('Your note', { placeholder: 'Could you share an update on where this is?' }),
+          confirm: 'Ask for an update',
+        });
+        if (v) run('follow_up', { note: v.note }, `Asked ${to} for an update. You’ll see their reply here.`);
+        return;
+      }
       case 'rate': {
         const v = await dialog({
           title: 'Rate this request',
@@ -649,26 +678,6 @@ export default async function view(main, ctx) {
 
   function briefCard(r, type) {
     if (!type) return '';
-    const brief = r.brief || {};
-    const fields = visibleFields(type, brief).filter(
-      (f) => brief[f.id] !== undefined && brief[f.id] !== '' && !(Array.isArray(brief[f.id]) && !brief[f.id].length),
-    );
-    const baseIds = new Set(BASE_FIELDS.map((f) => f.id));
-    const section = (title, list) =>
-      list.length
-        ? html`<section class="rq-brief-sec">
-            <h3>${title}</h3>
-            <dl class="rq-answers">
-              ${list.map(
-                (f) =>
-                  html`<div class="rq-ans ${f.type === 'textarea' ? 'wide' : ''}">
-                    <dt>${f.label}</dt>
-                    <dd>${answerHtml(f, brief[f.id])}</dd>
-                  </div>`,
-              )}
-            </dl>
-          </section>`
-        : '';
     const canEdit = d.me.can_edit && EDIT_STATUSES.includes(r.status);
     return html`<section class="card rq-card" aria-labelledby="h-brief">
       <div class="card-head">
@@ -679,18 +688,31 @@ export default async function view(main, ctx) {
         </div>
       </div>
       <div class="card-body">
-        ${section(
-          'Goal and audience',
-          fields.filter((f) => baseIds.has(f.id)),
-        )}
-        ${section(
-          type.name,
-          fields.filter((f) => !baseIds.has(f.id)),
-        )}
-        ${!fields.length ? html`<p class="muted">No answers yet.</p>` : ''}
-        <p class="rq-deliv-note">
-          ${icon('target', 16)}<span><strong>What you’ll get:</strong> ${type.deliverables}</span>
-        </p>
+        ${briefDoc(type, {
+          title: r.title,
+          showTitle: false,
+          brief: r.brief || {},
+          due_date: r.due_date,
+          priority: r.priority,
+          approver: r.approver_email,
+          needsApproval: !!r.approver_email,
+          watchers: d.watchers,
+          files: d.files.filter((f) => f.kind === 'reference'),
+          names: names(),
+          answer: answerHtml,
+          // Who asked and from where, as it was when they submitted (migration 0006; older requests: department only).
+          requester:
+            r.status === 'draft'
+              ? null
+              : {
+                  name: r.requester_name || nm(r.requester_email),
+                  title: r.requester_title || '',
+                  vertical: r.requester_vertical || '',
+                  department: r.requester_department || r.department || '',
+                  region: r.requester_region || '',
+                  manager: r.requester_manager || '',
+                },
+        })}
       </div>
     </section>`;
   }
@@ -699,13 +721,42 @@ export default async function view(main, ctx) {
   function fileItem(f) {
     const mine = f.uploaded_by === me().email;
     const canDel = (mine || isLead()) && STATUSES[d.request.status]?.open;
+    // Referenced from the Asset Library (no copy here): a link to the asset, opened with your own library access.
+    if (f.library_asset_id)
+      return html`<li class="rq-file lib-file">
+        ${
+          f.library_restricted
+            ? html`<span class="rq-thumb icon">${icon('file', 22)}</span>`
+            : html`<a class="rq-thumb lib" href="${f.library_url}" target="_blank" rel="noopener"
+                ><img src="/api/library/thumb/${f.library_asset_id}" alt="" loading="lazy"
+              /></a>`
+        }
+        <span class="rq-file-meta"
+          ><span class="rq-file-name"><a href="${f.library_url}" target="_blank" rel="noopener">${f.name}</a></span
+          ><span class="tiny muted"><span class="lib-tag">In the Asset Library</span> · ${nm(f.uploaded_by)} · ${ago(f.created_at)}</span
+          >${purposeText(f) ? html`<span class="small rq-file-why">${purposeText(f)}</span>` : ''}</span
+        >
+        <span class="rq-file-acts">
+          <a
+            class="icon-btn"
+            href="${f.library_url}"
+            target="_blank"
+            rel="noopener"
+            aria-label="Open ${f.name} in the Asset Library"
+            title="Open in the Asset Library"
+            >${icon('eye', 18)}</a
+          >
+          ${canDel ? html`<button type="button" class="icon-btn" data-act="del-file" data-id="${f.id}" aria-label="Remove ${f.name}" title="Remove">${icon('trash', 18)}</button>` : ''}
+        </span>
+      </li>`;
     const isImg = IMG.test(f.content_type || '');
     const isPdf = f.content_type === 'application/pdf';
     return html`<li class="rq-file">
       ${isImg ? html`<a class="rq-thumb" href="/api/files/${f.id}?inline=1" target="_blank" rel="noopener"><img src="/api/files/${f.id}?inline=1" alt="" loading="lazy" /></a>` : html`<span class="rq-thumb icon">${icon(isPdf ? 'doc' : 'file', 22)}</span>`}
       <span class="rq-file-meta"
         ><span class="rq-file-name">${f.name}</span
-        ><span class="tiny muted">${bytes(f.size)} · ${nm(f.uploaded_by)} · ${ago(f.created_at)}</span></span
+        ><span class="tiny muted">${bytes(f.size)} · ${nm(f.uploaded_by)} · ${ago(f.created_at)}</span
+        >${purposeText(f) ? html`<span class="small rq-file-why">${purposeText(f)}</span>` : ''}</span
       >
       <span class="rq-file-acts">
         ${isImg || isPdf ? html`<a class="icon-btn" href="/api/files/${f.id}?inline=1" target="_blank" rel="noopener" aria-label="Open ${f.name}" title="Open">${icon('eye', 18)}</a>` : ''}
@@ -823,12 +874,32 @@ export default async function view(main, ctx) {
         toast(`${file.name} is empty.`, { error: true });
         continue;
       }
+      // Reference files: is this exact file (by its contents) already in the Asset Library? Then the default is to
+      // link to it instead of uploading a copy. If the library can't be reached, the upload simply goes ahead.
+      let sha = '';
+      if (kind === 'reference') {
+        sha = await sha256Of(file);
+        const { library } = await checkFile(sha);
+        if (hasLibraryMatch(library)) {
+          const choice = await libraryChoice(file, library);
+          if (choice === null) continue;
+          if (choice === 'library') {
+            try {
+              d = await useLibraryAsset(ref, sha, library);
+              continue;
+            } catch (e) {
+              toast(`${e.message} Uploading your file instead.`, { error: true });
+            }
+          }
+        }
+      }
       if (bar) {
         bar.hidden = false;
         bar.innerHTML = String(html`<span class="small">Uploading ${file.name}…</span><span class="rq-bar"><span data-fill></span></span>`);
       }
       try {
         d = await upload(ref, file, {
+          ...(sha ? { sha256: sha } : {}),
           kind,
           onProgress: (p) => {
             const fill = bar?.querySelector('[data-fill]');
@@ -874,7 +945,7 @@ export default async function view(main, ctx) {
     const canResolve =
       open && (c.author_email === me().email || c.to_email === me().email || isMarketing()) && !(c.blocking && r.status === 'needs_info');
     return html`<li
-      class="msg ${q ? 'q' : ''} ${open ? 'open' : ''} ${internal ? 'internal' : ''} ${c.author_email === me().email ? 'mine' : ''}"
+      class="msg ${q ? 'q' : ''} ${open ? 'open' : ''} ${internal ? 'internal' : ''} ${c.followup ? 'followup' : ''} ${c.author_email === me().email ? 'mine' : ''}"
       id="c-${c.id}"
     >
       ${avatar(c.author_email, nm(c.author_email), 'sm')}
@@ -883,6 +954,7 @@ export default async function view(main, ctx) {
           <strong>${nm(c.author_email)}</strong>
           ${q ? html`<span class="muted">asked ${c.to_email === me().email ? 'you' : first(nm(c.to_email))}</span>` : ''}
           ${internal ? html`<span class="msg-tag internal">${icon('lock', 13)}Internal note</span>` : ''}
+          ${c.followup ? html`<span class="msg-tag followup">${icon('bell', 13)}Asked for an update</span>` : ''}
           ${q ? (open ? html`<span class="msg-tag open">${icon('clock', 13)}Waiting for ${c.to_email === me().email ? 'your' : `${first(nm(c.to_email))}’s`} answer${c.blocking ? ' · work paused' : ''}</span>` : html`<span class="msg-tag done">${icon('check', 13)}Answered</span>`) : ''}
           <time class="tiny muted" datetime="${c.created_at}" title="${fmtDateTime(c.created_at)}"
             >${ago(c.created_at)}${c.edited_at ? ' · edited' : ''}</time
@@ -1001,6 +1073,7 @@ ${composer.text}</textarea>
       composer.text = '';
       composer.blocking = false;
       render();
+      ctx.refreshCounts();
       toast(
         composer.mode === 'question'
           ? paused
@@ -1085,6 +1158,12 @@ ${composer.text}</textarea>
         return 'answered a question';
       case 'rate':
         return `rated the work ${t.rating}/5`;
+      case 'follow_up':
+        return 'asked for an update';
+      case 'tasks_project':
+        return 'set it up as a project in Yondr Tasks';
+      case 'tasks_complete':
+        return 'saw every task done in Yondr Tasks: ready to deliver';
       case 'file_added':
         return `added ${t.kind === 'deliverable' ? `a deliverable to round ${t.version}` : 'a reference file'}: ${t.name}`;
       case 'file_removed':
@@ -1100,6 +1179,7 @@ ${composer.text}</textarea>
           links: 'the links',
           approver_email: 'the approver',
           department: 'the department',
+          project: 'the project',
         };
         if (rest.length) bits.push(`updated ${rest.map((f) => words[f] || f).join(', ')}`);
         return bits.join(', ') || 'edited the request';
@@ -1121,7 +1201,7 @@ ${composer.text}</textarea>
           ${ev.map(
             (e) =>
               html`<li>
-                <span class="tl-dot" aria-hidden="true"></span>
+                ${e.actor_email && e.actor_email !== 'system' ? avatar(e.actor_email, nm(e.actor_email), 'xs tl-av') : html`<span class="tl-dot" aria-hidden="true"></span>`}
                 <div>
                   <span><strong>${e.actor_email === me().email ? 'You' : nm(e.actor_email)}</strong> ${describe(e)}</span>
                   ${e.detail?.note ? html`<q class="tl-note">${e.detail.note}</q>` : ''}
@@ -1165,6 +1245,13 @@ ${composer.text}</textarea>
                   >`
                 : ''
             }
+          </dd>
+        </div>
+        <div>
+          <dt>Project</dt>
+          <dd>
+            ${r.project_ref ? html`<a href="/projects/${r.project_ref}" data-link>${r.project_name}</a>` : html`<span class="muted">None</span>`}
+            ${canFileRequest(me(), r, null) ? html`<button type="button" class="link-btn small" data-act="change-project">${r.project_ref ? 'Change' : 'Add to a project'}</button>` : ''}
           </dd>
         </div>
         <div>
@@ -1268,6 +1355,28 @@ ${composer.text}</textarea>
     </section>`;
   }
 
+  // Everyone in the loop at a glance (owner, Dec 2026: "when we see who is in the loop we can easily recognize them"):
+  // the requester, approver, assignee and followers, as overlapping avatars, each named for screen readers.
+  function loopStack(r, w) {
+    const seen = new Set();
+    const people = [
+      [r.requester_email, 'requester'],
+      [r.approver_email, 'approver'],
+      [r.assignee_email, 'assigned'],
+      ...w.map((x) => [x.email, 'following']),
+    ].filter(([e]) => e && !seen.has(e) && seen.add(e));
+    if (people.length < 2) return '';
+    const shown = people.slice(0, 8);
+    return html`<div class="loop">
+      <ul class="loop-stack" aria-label="In the loop">
+        ${shown.map(([e, role]) => html`<li>${avatar(e, nm(e), 'sm', { label: `${e === me().email ? 'You' : nm(e)}, ${role}` })}</li>`)}
+      </ul>
+      <span class="tiny muted"
+        >${people.length} in the loop${people.length > shown.length ? ` (${people.length - shown.length} more below)` : ''}</span
+      >
+    </div>`;
+  }
+
   function watchersCard(r) {
     const w = d.watchers;
     const rel = d.me.relation;
@@ -1279,7 +1388,17 @@ ${composer.text}</textarea>
         ${!implied ? html`<button type="button" class="btn sm ${d.me.watching ? '' : 'primary'}" data-act="${d.me.watching ? 'unwatch' : 'watch'}">${d.me.watching ? 'Unfollow' : 'Follow'}</button>` : ''}
       </div>
       <div class="card-body stack">
+        ${loopStack(r, w)}
         <p class="tiny muted">The requester, approver and creator get every update. Add others who should too.</p>
+        ${
+          r.project_name && !rel.requester && !rel.approver && !rel.assignee && !isMarketing()
+            ? html`<p class="small collab-note" data-collab-note>
+                ${icon('board', 14)}You can see this because you’re in the project
+                <a href="/projects/${r.project_ref}" data-link>${r.project_name}</a>. You can comment; only ${nm(r.requester_email)} accepts
+                the work or answers for it.
+              </p>`
+            : ''
+        }
         ${
           w.length
             ? html`<ul class="rq-watchers">
@@ -1313,6 +1432,7 @@ ${composer.text}</textarea>
     try {
       d = await api.patch(`/api/requests/${ref}`, body);
       render();
+      ctx.refreshCounts();
       if (okText) toast(okText);
     } catch (e) {
       handleError(e);
@@ -1325,6 +1445,29 @@ ${composer.text}</textarea>
   function canChangeApprover(r) {
     return isLead() && !r.approved_at && ['pending_approval', 'needs_info', 'rejected'].includes(r.status);
   }
+  async function changeProject() {
+    const r = d.request;
+    const list = await api
+      .get(`/api/projects?scope=${isMarketing() ? 'all' : 'mine'}`)
+      .then((x) => x.items)
+      .catch(() => []);
+    const v = await dialog({
+      title: 'Which project is this part of?',
+      text: 'Projects group related requests, like everything for one event. Everyone involved sees the project’s name.',
+      body: html`<div class="field">
+        <label class="label" for="dlg-project">Project</label>
+        <select class="select" id="dlg-project" name="project">
+          <option value="">No project</option>
+          ${list.map((p) => html`<option value="${p.ref}" ${p.ref === r.project_ref ? 'selected' : ''}>${p.name}</option>`)}
+        </select>
+        ${list.length ? '' : html`<p class="hint">No projects yet. <a href="/projects?new=1" data-link>Start one</a>.</p>`}
+      </div>`,
+      confirm: 'Save',
+    });
+    if (v === null) return;
+    patch({ project: v.project || null }, v.project ? 'Added to the project.' : 'Taken out of the project.');
+  }
+
   async function changeApprover() {
     const r = d.request;
     const people = (await loadPeople().catch(() => [])).filter((p) => canApprove(p) && p.email !== r.requester_email);
@@ -1352,6 +1495,8 @@ ${composer.text}</textarea>
     switch (a) {
       case 'change-approver':
         return changeApprover();
+      case 'change-project':
+        return changeProject();
       case 'ask':
         composer.mode = 'question';
         composer.to = d.request.requester_email !== me().email ? d.request.requester_email : '';
@@ -1359,6 +1504,13 @@ ${composer.text}</textarea>
         document.getElementById('conversation')?.scrollIntoView({ behavior: smooth(), block: 'start' });
         document.getElementById('composer-text')?.focus({ preventScroll: true });
         return;
+      case 'goto-composer': {
+        composer.mode = 'comment';
+        const el = document.getElementById('composer-text');
+        el?.scrollIntoView({ behavior: smooth(), block: 'center' });
+        el?.focus({ preventScroll: true });
+        return;
+      }
       case 'goto-question': {
         const el = document.getElementById(`c-${b.dataset.id}`);
         el?.scrollIntoView({ behavior: smooth(), block: 'center' });
@@ -1622,7 +1774,7 @@ ${composer.text}</textarea>
 
 function aOrAn(name) {
   const n = String(name || 'request').toLowerCase();
-  return (/^[aeiou]/.test(n) ? 'an ' : 'a ') + n;
+  return (/^[aeiou]/.test(n) && !/^(one|uni|use|eu)/.test(n) ? 'an ' : 'a ') + n;
 }
 function hostOf(u) {
   try {

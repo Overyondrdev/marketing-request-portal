@@ -22,8 +22,9 @@ import {
   ago,
   plural,
 } from '../lib/ui.js';
-import { STATUSES } from '../shared/workflow.js';
+import { STATUSES, nextAction } from '../shared/workflow.js';
 import { CATEGORIES, TYPES, TYPE_BY_ID } from '../shared/catalog.js';
+import { GROUPS, groupOf, stageTagHtml } from '../lib/brief-ui.js';
 
 const DECIDED = ['approved', 'in_progress', 'in_review', 'on_hold', 'needs_info', 'completed', 'cancelled', 'rejected'];
 
@@ -40,9 +41,12 @@ function tabsFor() {
 }
 
 const TITLES = {
-  mine: ['My requests', 'Everything you’ve asked marketing for, including drafts you haven’t sent yet.'],
+  mine: ['My requests', 'Everything you’ve asked marketing for: drafts you haven’t sent yet, work in progress, and what’s been delivered.'],
   approvals: ['Approvals', 'Requests from your team waiting for your go-ahead. Approved work goes straight to marketing.'],
-  watching: ['Following', 'Requests you’ve been added to or chose to follow.'],
+  watching: [
+    'Following',
+    'Other people’s requests you follow, were added to, or that are in a project you belong to. Only the requester accepts or approves them.',
+  ],
   assigned: ['Assigned to me', 'Work the marketing team has given you.'],
   all: ['All requests', 'Every submitted request across Yondr.'],
   involved: ['Search results', 'Requests you’re part of.'],
@@ -58,7 +62,14 @@ export default async function (main, ctx) {
     type: ctx.query.type || '',
     sort: ctx.query.sort || (scope === 'approvals' ? 'due' : 'updated'),
     view: ctx.query.view || 'waiting',
+    stage: ctx.query.stage || '',
+    project: ctx.query.project || '',
   };
+  // Projects for the project filter (yours; everyone's for marketing).
+  const projects = await api
+    .get(`/api/projects?scope=${isMarketing() ? 'all' : 'mine'}&status=all`)
+    .then((d) => d.items)
+    .catch(() => []);
   const [title, lede] = TITLES[scope];
   setTitle(title);
   const tabs = tabsFor();
@@ -85,7 +96,7 @@ export default async function (main, ctx) {
             </div>`
           : ''
       }
-      ${scope !== 'approvals' || q.view === 'decided' ? filterBar(q, scope) : ''}
+      ${scope !== 'approvals' || q.view === 'decided' ? filterBar(q, scope, projects) : ''}
       <p class="result-count small muted" data-count aria-live="polite"></p>
       <div data-results>${spinner()}</div>
     </div>`,
@@ -98,7 +109,7 @@ export default async function (main, ctx) {
   function syncUrl() {
     const p = new URLSearchParams();
     if (scope !== 'approvals' && scope !== 'mine') p.set('scope', scope);
-    for (const k of ['q', 'status', 'type', 'sort', 'view'])
+    for (const k of ['q', 'status', 'type', 'sort', 'view', 'stage', 'project'])
       if (q[k] && !(k === 'view' && q[k] === 'waiting') && !(k === 'sort' && q[k] === 'updated')) p.set(k, q[k]);
     const base = scope === 'approvals' ? '/approvals' : '/requests';
     const url = base + (p.toString() ? '?' + p : '');
@@ -107,9 +118,14 @@ export default async function (main, ctx) {
 
   async function load() {
     const id = ++seq;
+    // "Clear" shows whenever a filter is on (search, status, type, stage chip or project).
+    const clear = main.querySelector('[data-filters] [data-clear]');
+    if (clear) clear.hidden = !(q.q || q.status || q.type || q.stage || q.project);
     const p = new URLSearchParams({ scope, sort: q.sort, limit: '300' });
     if (q.q) p.set('q', q.q);
     if (q.type) p.set('type', q.type);
+    if (q.project) p.set('project', q.project);
+    if (STAGE_STATUS[q.stage]) p.set('status', STAGE_STATUS[q.stage]);
     if (scope === 'approvals')
       p.set('status', q.view === 'decided' ? (q.status && q.status !== 'open' ? q.status : DECIDED.join(',')) : 'pending_approval');
     else if (q.status === 'open') p.set('open', '1');
@@ -118,10 +134,17 @@ export default async function (main, ctx) {
       const d = await api.get('/api/requests?' + p);
       if (id !== seq) return;
       let items = d.items;
+      // "Waiting on you" is per person: the one next step from workflow.js.
+      if (q.stage === 'waiting') items = items.filter((r) => nextAction(store.me, r) && nextAction(store.me, r).kind !== 'follow_up');
       countEl.textContent = items.length ? plural(items.length, 'request') + (items.length >= 300 ? ' (showing the first 300)' : '') : '';
       if (scope === 'approvals' && q.view !== 'decided') return renderApprovals(items, d.names);
       if (!items.length) {
         results.innerHTML = String(emptyFor(scope, q));
+        return;
+      }
+      if (scope === 'mine' || scope === 'watching') {
+        results.innerHTML = String(groupedHtml(items, d.names));
+        if (location.hash === '#drafts') main.querySelector('#grp-drafts')?.scrollIntoView();
         return;
       }
       results.innerHTML = String(
@@ -134,6 +157,96 @@ export default async function (main, ctx) {
       results.innerHTML = String(empty('We couldn’t load this list', e.message, { art: 'alert' }));
     }
   }
+
+  // My requests and Following: Drafts · In progress · Delivered, each request tagged with where it is.
+  function groupedHtml(items, names) {
+    const groups = GROUPS.filter((g) => scope === 'mine' || g.id !== 'drafts');
+    return html`${groups.map((g) => {
+      const list = items.filter((r) => groupOf(r) === g.id);
+      return html`<section class="grp" id="grp-${g.id}" aria-labelledby="grp-${g.id}-h" data-group="${g.id}">
+        <div class="grp-head">
+          <h2 id="grp-${g.id}-h" tabindex="-1">${g.label} <span class="n">${list.length}</span></h2>
+          <p class="small muted">${g.hint}</p>
+        </div>
+        ${
+          list.length
+            ? html`<ul class="card g-list" role="list">
+                ${list.map((r) => groupRow(r, names))}
+              </ul>`
+            : html`<p class="grp-empty small muted">
+                ${g.id === 'drafts' ? 'No drafts.' : g.id === 'progress' ? 'Nothing in progress.' : 'Nothing delivered yet.'}
+              </p>`
+        }
+      </section>`;
+    })}`;
+  }
+  function groupRow(r, names) {
+    const draft = r.status === 'draft';
+    const why =
+      scope === 'watching'
+        ? r.i_follow
+          ? 'You follow it'
+          : r.project_name
+            ? `In your project ${r.project_name}`
+            : ''
+        : r.project_name
+          ? r.project_name
+          : '';
+    return html`<li class="g-row" data-ref="${r.ref}">
+      <span class="type-ico sm">${icon(TYPE_BY_ID[r.type_id]?.icon || 'doc', 18)}</span>
+      <div class="g-main">
+        <a class="g-title" href="${draft ? `/requests/${r.ref}/edit` : `/requests/${r.ref}`}" data-link>${r.title || 'Untitled request'}</a>
+        <span class="g-meta small muted"
+          ><span class="ref">${r.ref}</span> ·
+          ${r.type_name}${scope === 'watching' ? html` · ${nameOf(r.requester_email, names)}` : ''}${why ? html` · ${icon('board', 12)}${why}` : ''}</span
+        >
+      </div>
+      <div class="g-tags">
+        ${draft ? html`<span class="due">Saved ${ago(r.updated_at)}</span>` : html`${stageTagHtml(store.me, r)}${dueLabel(r.due_date, !['completed', 'cancelled', 'in_review'].includes(r.status))}`}
+      </div>
+      ${
+        draft
+          ? html`<div class="g-acts">
+              <a class="btn sm primary" href="/requests/${r.ref}/edit" data-link aria-label="Resume ${r.title || r.ref}">Resume</a>
+              <button
+                type="button"
+                class="btn sm ghost danger-text"
+                data-del-draft="${r.ref}"
+                aria-label="Delete draft ${r.title || r.ref}"
+              >
+                ${icon('trash', 16)}Delete
+              </button>
+            </div>`
+          : ''
+      }
+    </li>`;
+  }
+  // Deleting a draft is a double opt-in: the button, then a dialog that needs a ticked "I understand".
+  results.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-del-draft]');
+    if (!b) return;
+    const ref = b.dataset.delDraft;
+    const title = b.closest('.g-row')?.querySelector('.g-title')?.textContent || ref;
+    const v = await dialog({
+      title: 'Delete this draft?',
+      text: `“${title}” and everything in it, answers and files, will be deleted for good. It can’t be undone.`,
+      body: html`<label class="checkbox"
+        ><input type="checkbox" name="sure" required /> I understand: delete this draft and its files permanently</label
+      >`,
+      confirm: 'Delete draft',
+      tone: 'danger',
+    });
+    if (!v?.sure) return b.focus();
+    try {
+      await api.del(`/api/requests/${encodeURIComponent(ref)}?confirm=delete`);
+      toast('Draft deleted.');
+      ctx.refreshCounts?.();
+      await load();
+      main.querySelector('#grp-drafts-h')?.focus?.();
+    } catch (err) {
+      toast(err.message, { error: true });
+    }
+  });
 
   async function renderApprovals(items, names) {
     if (!items.length) {
@@ -262,14 +375,27 @@ export default async function (main, ctx) {
       }
     });
     form.addEventListener('change', (e) => {
-      if (!['status', 'type', 'sort'].includes(e.target.name)) return;
+      if (!['status', 'type', 'sort', 'project'].includes(e.target.name)) return;
       q[e.target.name] = e.target.value;
       syncUrl();
       load();
     });
     form.addEventListener('submit', (e) => e.preventDefault());
+    form.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-stage]');
+      if (!b) return;
+      q.stage = q.stage === b.dataset.stage ? '' : b.dataset.stage;
+      form.querySelectorAll('[data-stage]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.stage === q.stage)));
+      if (q.stage) {
+        q.status = '';
+        form.status.value = '';
+      }
+      syncUrl();
+      load();
+    });
     form.querySelector('[data-clear]')?.addEventListener('click', () => {
-      Object.assign(q, { q: '', status: '', type: '', sort: 'updated' });
+      Object.assign(q, { q: '', status: '', type: '', sort: 'updated', stage: '', project: '' });
+      form.querySelectorAll('[data-stage]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
       form.reset();
       for (const el of form.elements) if (el.name && el.name in q) el.value = q[el.name];
       syncUrl();
@@ -279,9 +405,25 @@ export default async function (main, ctx) {
   load();
 }
 
-function filterBar(q, scope) {
+// The four stages people think in (chips), mapped to statuses; "Waiting on you" is worked out per person.
+const STAGES4 = [
+  ['waiting', 'Waiting on you'],
+  ['progress', 'In progress'],
+  ['review', 'Ready for review'],
+  ['done', 'Done'],
+];
+const STAGE_STATUS = {
+  progress: 'pending_approval,needs_info,rejected,approved,in_progress,on_hold',
+  review: 'in_review',
+  done: 'completed',
+};
+
+function filterBar(q, scope, projects = []) {
   const statuses = Object.entries(STATUSES).filter(([s]) => scope === 'mine' || s !== 'draft');
   return html`<form class="filters" data-filters role="search">
+    <div class="chips stage-chips" role="group" aria-label="Stage">
+      ${STAGES4.map(([id, l]) => html`<button type="button" class="chip" data-stage="${id}" aria-pressed="${q.stage === id}">${l}</button>`)}
+    </div>
     <div class="filter-search">
       <label class="visually-hidden" for="f-q">Search these requests</label>${icon('search', 18)}
       <input
@@ -305,6 +447,16 @@ function filterBar(q, scope) {
       <option value="">Any type</option>
       ${CATEGORIES.map((c) => html`<optgroup label="${c.name}">${TYPES.filter((t) => t.category === c.id).map((t) => html`<option value="${t.id}" ${q.type === t.id ? 'selected' : ''}>${t.name}</option>`)}</optgroup>`)}
     </select>
+    ${
+      projects.length
+        ? html`<label class="visually-hidden" for="f-project">Project</label>
+            <select class="select" id="f-project" name="project">
+              <option value="">Any project</option>
+              <option value="none" ${q.project === 'none' ? 'selected' : ''}>No project</option>
+              ${projects.map((p) => html`<option value="${p.ref}" ${q.project === p.ref ? 'selected' : ''}>${p.name}</option>`)}
+            </select>`
+        : ''
+    }
     <label class="visually-hidden" for="f-sort">Sort</label>
     <select class="select" id="f-sort" name="sort">
       ${[
@@ -314,12 +466,12 @@ function filterBar(q, scope) {
         ['priority', 'Priority'],
       ].map(([v, l]) => html`<option value="${v}" ${q.sort === v ? 'selected' : ''}>${l}</option>`)}
     </select>
-    ${q.q || q.status || q.type ? html`<button type="button" class="btn ghost sm" data-clear>Clear</button>` : html`<button type="button" class="btn ghost sm" data-clear hidden>Clear</button>`}
+    ${q.q || q.status || q.type || q.stage || q.project ? html`<button type="button" class="btn ghost sm" data-clear>Clear</button>` : html`<button type="button" class="btn ghost sm" data-clear hidden>Clear</button>`}
   </form>`;
 }
 
 function emptyFor(scope, q) {
-  const filtered = q.q || q.status || q.type;
+  const filtered = q.q || q.status || q.type || q.stage || q.project;
   if (filtered) return empty('No requests match', 'Try a different search or clear the filters.', { art: 'search' });
   const cta = html`<a class="btn lime" href="/new" data-link>${icon('plus')}Start a request</a>`;
   if (scope === 'mine')

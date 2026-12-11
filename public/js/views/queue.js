@@ -235,12 +235,17 @@ export default async function (main, ctx) {
         ><span class="ref">${r.ref}</span> ${priorityLabel(r.priority)}
       </div>
       <h3 class="qcard-title"><a href="/requests/${r.ref}" data-link>${r.title || 'Untitled request'}</a></h3>
-      <p class="qcard-sub">${r.type_name} · ${nameOf(r.requester_email, state.names)}</p>
+      <p class="qcard-sub">
+        ${r.type_name} ·
+        <span class="qcard-from"
+          >${avatar(r.requester_email, nameOf(r.requester_email, state.names), 'xs')}${nameOf(r.requester_email, state.names)}</span
+        >
+      </p>
       <div class="qcard-foot">
         ${dueLabel(r.due_date, r.status !== 'in_review')} ${estimateLabel(r)}
         ${r.open_questions ? html`<span class="prio p-high" title="Open questions">${icon('question', 14)}${r.open_questions}</span>` : ''}
         <span class="qcard-who"
-          >${r.assignee_email ? html`<span title="${nameOf(r.assignee_email, state.names)}">${avatar(r.assignee_email, nameOf(r.assignee_email, state.names), 'sm')}</span>` : ''}</span
+          >${r.assignee_email ? html`<span title="${nameOf(r.assignee_email, state.names)}">${avatar(r.assignee_email, nameOf(r.assignee_email, state.names), 'sm', { label: `Assigned to ${nameOf(r.assignee_email, state.names)}` })}</span>` : ''}</span
         >
       </div>
       ${
@@ -318,7 +323,7 @@ export default async function (main, ctx) {
                 <td>
                   ${r.assignee_email ? person(r.assignee_email, state.names) : html`<button type="button" class="btn sm" data-take="${r.ref}">Take it</button>`}
                 </td>
-                <td class="nowrap">${nameOf(r.requester_email, state.names)}</td>
+                <td class="nowrap">${person(r.requester_email, state.names)}</td>
                 <td class="nowrap">${dueLabel(r.due_date, r.status !== 'in_review')}</td>
                 <td>${priorityLabel(r.priority) || html`<span class="muted small">Normal</span>`}</td>
               </tr>`,

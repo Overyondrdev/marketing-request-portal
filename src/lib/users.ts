@@ -22,7 +22,11 @@ export interface Me {
   active: boolean;
   department: string | null;
   manager_email: string | null;
+  manager_approved_at?: string | null;
   title: string | null;
+  vertical: string | null;
+  region: string | null;
+  profile_confirmed_at: string | null;
   email_updates: boolean;
   tour_done_at: string | null;
   first_visit: boolean;
@@ -92,7 +96,11 @@ function toMe(env: Env, row: any): Me {
     active,
     department: row.department,
     manager_email: row.manager_email,
+    manager_approved_at: row.manager_approved_at ?? null,
     title: row.title,
+    vertical: row.vertical ?? null,
+    region: row.region ?? null,
+    profile_confirmed_at: row.profile_confirmed_at ?? null,
     email_updates: !!row.email_updates,
     tour_done_at: row.tour_done_at,
     first_visit: !!row.first_visit,

@@ -8,6 +8,9 @@ import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { emailEnabled } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
 import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
+import { usualDays } from './requests';
+import { profileOf } from '../lib/profile';
+import { VERTICALS } from '../../public/js/shared/catalog.js';
 
 export async function whoami(env: Env, me: Me) {
   const counts = await env.DB.prepare(
@@ -27,6 +30,7 @@ export async function whoami(env: Env, me: Me) {
     },
     email_enabled: emailEnabled(env),
     process: await processConfig(env),
+    profile: await profileOf(env, me),
   });
 }
 
@@ -41,10 +45,22 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if ('name' in b) set('name', str(b.name, 80) || nameFromEmail(me.email));
   if ('title' in b) set('title', str(b.title, 80) || null);
   if ('department' in b) set('department', str(b.department, 80) || null);
+  // Profile details the directory doesn't have yet (src/lib/profile.ts); the directory still wins where it has a value.
+  if ('vertical' in b) {
+    const v = str(b.vertical, 40);
+    if (v && !VERTICALS.includes(v)) fail(400, `Choose one of: ${VERTICALS.join(', ')}.`);
+    set('vertical', v || null);
+  }
+  if ('region' in b) set('region', str(b.region, 60) || null);
+  if (b.profile_confirmed === true) set('profile_confirmed_at', now());
   if ('email_updates' in b) set('email_updates', b.email_updates ? 1 : 0);
   if ('tour_done' in b) set('tour_done_at', b.tour_done ? now() : null);
   if ('manager_email' in b) {
     const m = b.manager_email ? String(b.manager_email).trim().toLowerCase() : null;
+    // The manager approves this person's requests: once one is known, a change is a suggestion an admin approves
+    // (POST /api/me/manager-suggestion, src/api/managers.ts). Adding one while none is known stays instant.
+    const known = (await profileOf(env, me)).manager_email.value;
+    if (known && m !== known) fail(409, 'Suggest a different manager instead: a marketing admin approves the change.');
     if (m && (!isEmail(m) || !allowedDomain(env, m))) fail(400, 'Choose a manager with a Yondr email address.');
     if (m === me.email) fail(400, 'Choose someone other than yourself.');
     if (m) await ensureUser(env, m, me.email);
@@ -55,7 +71,8 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
       .bind(...args, now(), me.email)
       .run();
   const row = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(me.email).first<any>();
-  return json({ me: { ...me, ...row, role: me.role, owner: me.owner, is_approver: me.is_approver, email_updates: !!row.email_updates } });
+  const fresh = { ...me, ...row, role: me.role, owner: me.owner, is_approver: me.is_approver, email_updates: !!row.email_updates };
+  return json({ me: fresh, profile: await profileOf(env, fresh) });
 }
 
 /** Everyone who has used the portal or was added, for pickers. Approvers and marketing are flagged. */
@@ -77,7 +94,16 @@ export async function directory(env: Env) {
 /** Admin overrides for each request type (enabled, approval). Assignees stay internal. */
 export async function catalogSettings(env: Env) {
   const s = await typeSettings(env);
+  const { results } = await env.DB.prepare(
+    `SELECT type_id, submitted_at, completed_at FROM requests WHERE status = 'completed' AND submitted_at IS NOT NULL
+      AND completed_at > ? ORDER BY completed_at DESC LIMIT 1000`,
+  )
+    .bind(new Date(Date.now() - 365 * 864e5).toISOString())
+    .all<any>();
   return json({
+    // The request types (id, name, category), e.g. for Yondr Tasks' Settings → Integrations (template per type).
+    types: TYPES.map((t: any) => ({ id: t.id, name: t.name, category: t.category_id || t.category || null })),
+    usual: usualDays(results),
     settings: Object.fromEntries(
       TYPES.map((t) => {
         const e = effective(t.id, s[t.id]);

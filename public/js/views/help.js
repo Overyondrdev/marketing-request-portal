@@ -8,7 +8,23 @@ import { STATUSES } from '../shared/workflow.js';
 const FAQ = [
   [
     'Who approves my request?',
-    'Your manager, by default (set them in Settings). You can choose another approver on any request: type their name and pick them from the Yondr directory. Approvers have to be set up in the portal (usually managers); if the person you pick isn’t, ask a marketing lead to mark them as an approver. Some quick requests, like brand files and internal communications, don’t need approval.',
+    'Your direct manager, shown under “Your details” on the first step of a brief and on My account. If they’re wrong, choose “Suggest a change”: a marketing admin approves it, and until then your requests go to the manager you have. Some quick requests, like brand files and internal communications, don’t need approval.',
+  ],
+  [
+    'What if an option doesn’t fit?',
+    'Choose “Something else” and say what it is in the box that appears. Marketing reads it with the rest of your brief.',
+  ],
+  [
+    'Why does the portal ask before I upload some files?',
+    'If the same file is already on a request you can open, we show it and ask whether to upload it again, so the designer doesn’t get two copies. You can always upload it anyway. Files are matched by their contents, not their names: a renamed copy is still the same file, and a different file with the same name isn’t.',
+  ],
+  [
+    'What does “We already have this in the Asset Library” mean?',
+    'The file you added is exactly a file in the Yondr Asset Library (matched by its contents, not its name). Choose “Use the library asset” and your request links to it instead of carrying a copy; the team opens it in the library. If you changed the file, choose “Upload anyway” so they get your version. If the library has it somewhere you can’t see, we say so and use our copy.',
+  ],
+  [
+    'What is the “Yondr Tasks” box on my request?',
+    'Once your request is approved, the marketing team plans the work as a project in Yondr Tasks, with your brief and files. The box shows how far along it is: the status, how much is done, the next due date and a link to open it in Tasks. If you can’t see the project in Tasks, the box shows your request’s own status instead. When everything in Tasks is done, the person working on it sends you the work here for review, as usual.',
   ],
   [
     'How do I know when my request will be ready?',
@@ -20,7 +36,23 @@ const FAQ = [
   ],
   [
     'How do I see where my request is?',
-    'Open it. The progress bar shows each stage with dates, and “Waiting on” shows exactly who has the next move. You also get a notification at every step.',
+    'Home lists your requests with a five-step tracker (Submitted, Approved, In progress, Ready for your review, Done), who is working on it, the due date, and anything you need to do, such as “Answer 1 question”. Open a request for the dates of each step and the whole conversation. You also get a notification at every step.',
+  ],
+  [
+    'What are projects?',
+    'A project groups related requests, like everything for one event: a flyer, a parent email and social posts. Choose “Part of a project?” on the first step of a brief, or start one under Projects. A project page shows every request in it, how many are done, and one timeline of updates. “Add a request to this project” starts a brief with the project’s goal and audience filled in.',
+  ],
+  [
+    'Nothing has happened on my request for a while. What can I do?',
+    'Open it and choose “Ask for an update”. Whoever has it (your approver, the person working on it, or the marketing leads) is told straight away, and your note shows in the conversation. Requests that have gone quiet say “No update for n days” in Your work and on Home.',
+  ],
+  [
+    'What is “Describe it in your own words”?',
+    'An optional shortcut on the first step of a brief: write or paste a paragraph about what you need, and the portal suggests answers to the questions from your words. You use, edit or skip each one; nothing is added until you choose it, and nothing is invented. The paragraph is kept with your brief for the designer.',
+  ],
+  [
+    'How long does a brief take?',
+    'A few minutes. The brief asks only the questions that matter for the kind of work, one short step at a time (the steps stay at the top as you scroll, so you can jump between them), and shows about how long is left. Tips on each step change with what you’ve filled in. Drafts save as you type, so you can stop and pick it up later from Home.',
   ],
   [
     'Where are ads reviewed?',

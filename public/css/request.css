@@ -1071,3 +1071,101 @@
     display: block;
   }
 }
+
+/* Yondr Tasks: the request's project and its progress (public/js/lib/tasks-ui.js). */
+.rq-tasks-body {
+  display: grid;
+  gap: 10px;
+}
+.rq-tasks-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+}
+.rq-tasks-bar {
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--pill);
+  background: var(--mist);
+  overflow: hidden;
+}
+.rq-tasks-bar::-webkit-progress-bar {
+  background: var(--mist);
+  border-radius: var(--pill);
+}
+.rq-tasks-bar::-webkit-progress-value {
+  background: var(--forest);
+  border-radius: var(--pill);
+}
+.rq-tasks-bar::-moz-progress-bar {
+  background: var(--forest);
+  border-radius: var(--pill);
+}
+.rq-tasks-body .btn {
+  justify-self: start;
+}
+.rq-tasks-ready {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--lichen-soft);
+  color: var(--forest);
+  font-weight: 600;
+}
+.rq-tasks-ready .i,
+.rq-tasks-ready svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Who did it: their avatar on the activity line (the line runs through the avatars' centres). */
+.timeline li:has(> .tl-av)::before {
+  left: 9px;
+  top: 22px;
+}
+.timeline li:has(> .tl-av) {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.timeline .tl-av {
+  position: relative;
+  z-index: 1;
+  margin-top: 0;
+  box-shadow: 0 0 0 2px var(--white);
+}
+.timeline li:has(> .tl-dot) {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.timeline li:has(> .tl-dot) .tl-dot {
+  margin-left: 4px;
+}
+.timeline li:has(> .tl-dot)::before {
+  left: 9px;
+}
+
+/* Who's in the loop: overlapping avatars on the Following card. */
+.loop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.loop-stack {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 6px;
+}
+.loop-stack li {
+  margin-left: -6px;
+}
+.loop-stack .avatar {
+  box-shadow: 0 0 0 2px var(--white);
+}

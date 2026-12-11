@@ -85,15 +85,29 @@ export const PROCESS_SETTINGS = {
       'Off: only the requester closes it by accepting the work (a lead can still cancel it).',
     default: true,
   },
+  stale_days: {
+    label: 'Working days without an update before a request counts as quiet',
+    help:
+      'After this many working days with no update from marketing or the approver, the requester sees “No update for n days” with “Ask for an update”, ' +
+      'and the assignee (or the approver, or the leads if nobody is assigned) gets one gentle reminder.',
+    type: 'number',
+    min: 2,
+    max: 30,
+    default: 5,
+  },
 };
 
-/** Stored process settings (key → boolean or '1'/'0') merged over the defaults. */
+/** Stored process settings (key → boolean or '1'/'0'; numbers as text) merged over the defaults. */
 export function processSettings(stored = {}) {
-  /** @type {Record<string, boolean>} */
+  /** @type {Record<string, any>} */
   const out = {};
-  for (const [k, def] of Object.entries(PROCESS_SETTINGS)) {
+  for (const [k, d] of Object.entries(PROCESS_SETTINGS)) {
+    const def = /** @type {any} */ (d);
     const v = /** @type {any} */ (stored)[k];
-    out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
+    if (def.type === 'number') {
+      const n = Math.round(Number(v));
+      out[k] = v === undefined || v === null || !Number.isFinite(n) ? def.default : Math.min(def.max, Math.max(def.min, n));
+    } else out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
   }
   return out;
 }
@@ -103,6 +117,11 @@ export const DEFAULT_PROCESS = processSettings();
 export function skipsApproval(me, process = DEFAULT_PROCESS) {
   return me.active !== false && atLeast(me.role, 'lead') && !!process.leads_skip_approval;
 }
+
+// Statuses where the request is with someone else (the approver or marketing), so the requester can ask for an update.
+export const FOLLOW_UP_STATUSES = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
+// Statuses where a long silence counts as "quiet" (no update for stale_days working days).
+export const STALE_STATUSES = ['pending_approval', 'approved', 'in_progress'];
 
 // Actions on a request. `from`: statuses it applies to; `who`: which relations may take it; `to`: the new status
 // (null = unchanged; 'prior' = return to prior_status). `needs`: inputs the action requires.
@@ -144,6 +163,8 @@ export const ACTIONS = {
   },
   reopen: { label: 'Reopen', from: ['completed'], who: ['requester', 'assignee', 'lead'], to: 'in_progress', needs: ['note'] },
   rate: { label: 'Rate this request', from: ['completed'], who: ['requester'], to: null },
+  // "Ask for an update": a flagged follow-up in the conversation for whoever has the request (once a day per request).
+  follow_up: { label: 'Ask for an update', from: FOLLOW_UP_STATUSES, who: ['requester'], to: null },
 };
 
 /**
@@ -206,8 +227,170 @@ export function canEditBrief(me, req) {
 }
 
 /** Can this person see the request at all? */
-export function canView(me, req, isWatcher = false) {
+/**
+ * Can this person see the request at all? `isWatcher`: they follow it. `isCollaborator`: it is in a project they
+ * belong to (invited by its owner): collaborators see, follow and comment on submitted requests, but only the
+ * requester accepts or approves the work (no actions come from being a collaborator).
+ */
+export function canView(me, req, isWatcher = false, isCollaborator = false) {
   const rel = relation(me, req);
   if (req.status === 'draft') return rel.requester;
-  return rel.requester || rel.approver || rel.assignee || rel.marketing || isWatcher;
+  return rel.requester || rel.approver || rel.assignee || rel.marketing || isWatcher || (isCollaborator && me.active !== false);
 }
+
+// ------------------------------------------------------------------ what requesters see
+// The simple tracker on Home and on the request page: five plain steps, whatever the internal status.
+export const TRACKER = [
+  { id: 'submitted', label: 'Submitted' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'review', label: 'Ready for your review' },
+  { id: 'done', label: 'Done' },
+];
+const TRACK_OF = {
+  draft: -1,
+  pending_approval: 0,
+  rejected: 0,
+  approved: 1,
+  in_progress: 2,
+  on_hold: 2,
+  in_review: 3,
+  completed: 4,
+};
+
+/**
+ * Where a request is on the tracker: `index` is the current step (-1 = not submitted yet), `note` a plain
+ * sentence about what is happening now, `tone` 'warn' | 'bad' | 'muted' when something is off the happy path.
+ * @param {any} req  needs status, prior_status; approver/assignee emails make the note specific
+ * @param {(email: string) => string} [name]
+ * @param {string} [meEmail]  the viewer: notes about them say "you"
+ */
+export function trackerOf(req, name = (e) => e, meEmail = '') {
+  const isMe = (e) => !!e && e === meEmail;
+  const base = req.status === 'needs_info' ? req.prior_status || 'pending_approval' : req.status;
+  const index = req.status === 'cancelled' ? -1 : (TRACK_OF[base] ?? -1);
+  const who = (e, fallback) => (e ? name(e) : fallback);
+  /** @type {Record<string, [string, string?]>} */
+  const notes = {
+    draft: ['Draft: not sent yet'],
+    pending_approval: [
+      isMe(req.approver_email) ? 'Waiting for you to approve' : `Waiting for ${who(req.approver_email, 'approval')} to approve`,
+    ],
+    rejected: ['Not approved: revise the brief and resubmit', 'bad'],
+    needs_info: ['Marketing asked a question: work continues once it’s answered', 'warn'],
+    approved: [
+      isMe(req.assignee_email)
+        ? 'Yours to start'
+        : req.assignee_email
+          ? `${name(req.assignee_email)} will start soon`
+          : 'Approved: waiting for marketing to pick it up',
+    ],
+    in_progress: [isMe(req.assignee_email) ? 'You’re working on it' : `${who(req.assignee_email, 'Marketing')} is working on it`],
+    on_hold: ['On hold for now', 'muted'],
+    in_review: ['Have a look, then accept it or ask for changes'],
+    completed: ['Delivered'],
+    cancelled: ['Cancelled', 'muted'],
+  };
+  const [note, tone = ''] = notes[req.status] || [STATUSES[req.status]?.label || req.status];
+  return { index, note, tone };
+}
+
+/**
+ * The one thing this person needs to do on this request now, or null.
+ * `my_questions`: open questions addressed to them (the list API and Home send it).
+ * @returns {{ label: string, kind: 'answer'|'review'|'revise'|'approve'|'finish'|'start'|'rate'|'reply'|'follow_up' } | null}
+ */
+export function nextAction(me, req) {
+  const rel = relation(me, req);
+  const quiet = Number(req.quiet_days || 0) > 0 && rel.requester && FOLLOW_UP_STATUSES.includes(req.status);
+  const q = Number(req.my_questions || 0);
+  if (req.status === 'draft' && rel.requester) return { label: 'Finish and submit', kind: 'finish' };
+  if (q > 0 || (req.status === 'needs_info' && (req.awaiting_email || req.requester_email) === me.email))
+    return { label: `Answer ${q > 1 ? q + ' questions' : '1 question'}`, kind: 'answer' };
+  if (req.status === 'in_review' && rel.requester) return { label: 'Review the work', kind: 'review' };
+  if (req.status === 'rejected' && rel.requester) return { label: 'Revise and resubmit', kind: 'revise' };
+  if (req.status === 'pending_approval' && rel.approver && !rel.requester) return { label: 'Approve or decline', kind: 'approve' };
+  // Someone asked for an update: a reply comes before starting (the approver approves first, above).
+  if (req.followup_open && (rel.assignee || (!req.assignee_email && rel.lead) || (req.status === 'pending_approval' && rel.approver)))
+    return { label: 'Reply to follow-up', kind: 'reply' };
+  if (req.status === 'approved' && rel.assignee) return { label: 'Start work', kind: 'start' };
+  if (quiet && !req.followup_open) return { label: 'Ask for an update', kind: 'follow_up' };
+  return null;
+}
+
+/**
+ * Working days since the last update from someone other than the requester, when that is at least `staleDays` and
+ * the request is with the approver or marketing; otherwise 0. `last_update_at`: the latest event or visible comment by
+ * anyone but the requester (the API sends it), falling back to when it was submitted.
+ * @param {any} req
+ * @param {number} staleDays
+ * @param {string} todayYmd
+ * @param {(a: string, b: string) => number} businessDaysBetween
+ */
+export function quietDays(req, staleDays, todayYmd, businessDaysBetween) {
+  if (!STALE_STATUSES.includes(req.status)) return 0;
+  const since = (req.last_update_at || req.submitted_at || '').slice(0, 10);
+  if (!since) return 0;
+  const n = businessDaysBetween(since, todayYmd);
+  return n >= staleDays ? n : 0;
+}
+
+// ------------------------------------------------------------------ projects
+// A project belongs to its creator (owner) and the people they invite (members). Members see every submitted request
+// in it, add requests to it and comment; they can't act on someone else's request. The marketing team, leads and
+// admins see every project. Everyone else gets a 404.
+/** Who sees a project: its owner, its members, and the marketing team (leads and admins included). */
+export function canViewProject(me, project, isMember = false) {
+  if (!project) return false;
+  if (project.owner_email === me.email) return true;
+  return me.active !== false && (isMember || atLeast(me.role, 'marketing'));
+}
+/** Who changes a project (name, date, description, archive): its owner while active, and leads. */
+export function canEditProject(me, project) {
+  if (!project || me.active === false) return false;
+  return project.owner_email === me.email || atLeast(me.role, 'lead');
+}
+/** Who invites and removes members: the owner and leads. A member may remove themselves (leave). */
+export function canManageMembers(me, project) {
+  return canEditProject(me, project);
+}
+/**
+ * Who puts a request in a project (or takes it out): the request's requester, into their own projects, while they
+ * can edit the brief; marketing, into any project, while the request is open.
+ */
+export function canFileRequest(me, req, project, isMember = false) {
+  if (me.active === false) return false;
+  const rel = relation(me, req);
+  if (rel.marketing) return !!STATUSES[req.status]?.open;
+  return rel.requester && !!STATUSES[req.status]?.open && (!project || project.owner_email === me.email || isMember);
+}
+
+/**
+ * Where a request stands, as one short tag for lists (My requests, Following, Your work), and an optional flag.
+ * @returns {{ tag: string, tone: string, flag?: string }}
+ */
+export function stageTag(me, req) {
+  const rel = relation(me, req);
+  const mine =
+    Number(req.my_questions || 0) > 0 || (req.status === 'needs_info' && (req.awaiting_email || req.requester_email) === me.email);
+  const flag = req.overdue ? 'Overdue' : req.quiet_days ? `No update for ${req.quiet_days} days` : undefined;
+  if (mine) return { tag: 'Question for you', tone: 'warn', flag };
+  /** @type {Record<string, [string, string]>} */
+  const by = {
+    draft: ['Draft', 'muted'],
+    pending_approval: ['Awaiting approval', 'wait'],
+    rejected: ['Not approved', 'bad'],
+    needs_info: ['Question for the requester', 'warn'],
+    approved: ['Queued', 'info'],
+    in_progress: ['In progress', 'go'],
+    on_hold: ['On hold', 'muted'],
+    in_review: [rel.requester ? 'Ready for your review' : 'In review', 'review'],
+    completed: ['Delivered', 'done'],
+    cancelled: ['Cancelled', 'muted'],
+  };
+  const [tag, tone] = by[req.status] || [req.status, 'muted'];
+  return { tag, tone, flag };
+}
+/** Which of the three groups a request belongs in: 'drafts' | 'progress' | 'delivered'. */
+export const groupOf = (req) =>
+  req.status === 'draft' ? 'drafts' : ['completed', 'cancelled'].includes(req.status) ? 'delivered' : 'progress';

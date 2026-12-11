@@ -3,11 +3,133 @@
 **https://requests.overyondrdev.com** — one place for anyone at Yondr to ask marketing for work, get it approved,
 and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade show kits and everything between.
 
-- **A brief that asks the right questions.** 25 request types in 8 categories (including sales kits), each with its own questions; answers
-  reveal follow-up questions only when they apply. A live _brief strength_ meter and tips show what would save a round
-  of questions. Requesters say when they need it; whoever picks the work up gives an estimated delivery date.
-- **Approval.** Requests go to the requester's manager (set once in Settings, changeable per request) by email and
-  in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
+- **"What do you need from Marketing?"** Home starts with one search field: type a few words ("a flyer for
+  back-to-school night") and it suggests the closest request types as you type (`suggestTypes()` in `catalog.js`:
+  stop words, plurals and everyday synonyms), with _Something else_ always offered; the words become the draft's title.
+  Below it: popular types as cards (`FEATURED`), drafts to pick up, and **your requests** as cards with a five-step
+  tracker (Submitted → Approved → In progress → Ready for your review → Done; `TRACKER`/`trackerOf()` in
+  `workflow.js`), who's on it, the due date, and the one thing you need to do (`nextAction()`: "Answer 1 question",
+  "Review the work", "Revise and resubmit", "Approve or decline"). A card shows how long a type usually takes only from
+  real delivered requests (median, at least 3); there is no fixed turnaround per type.
+- **A brief that takes a few minutes and gives a designer what they need.** 25 request types in 8 categories, each with
+  its own questions; answers reveal follow-up questions only when they apply. The brief is six focused steps (Goal,
+  Details, Message, Examples, Timing, Summary; `FLOW_STEPS`; Examples come before Timing), with a **sticky step bar**
+  (it stays under the app bar while you scroll; numbered dots on phones; arrow keys, Home and End move between steps,
+  Enter opens one), a progress bar and "About n min left" estimated
+  from the questions still shown (`estimateSeconds()`). Good and vague example answers sit under key questions
+  (`examples`). Step 1 asks, in order: the request's name, one **In your own words** box (what it is, what you need,
+  why, and who it's for; field id `objective`, so older briefs keep their answer) and the audiences, with the
+  requester's vertical's audiences first and the rest behind _Show all audiences_ (`AUDIENCES_BY_VERTICAL`,
+  `audiencesFor()`; an unknown vertical shows them all). Optional questions like _Is there an existing deck we can
+  adapt?_ (yes → a link, or upload it; no → the designer decides) and _Is there a specific
+  number of slides/pages/posts?_ (yes → a number) come from `adaptFields()`/`countFields()` with each type's own words.
+  Questions the owner removed (presenter, speaker notes, presentation date, "Team", "Who approves this") are `retired`:
+  never asked again, but an old brief's answer still shows. **Nothing is asked twice:** what the work must contain is one
+  question on Message (_Text, data or content to include, and anything to avoid_, id `must_include`), and examples are
+  asked once, on Examples (`reference_links`). Graphic design's old _Text, data or content to include_ and _Examples
+  you like_ are retired with `movedTo`; `migrateBrief()` moves their answers when an older draft opens (requests already
+  submitted still show them). **Something else:** every question with an _Other_/_Something else_ option gets a
+  required text question right after it (`<id>_other`, e.g. `graphic_kind_other`, `where_used_other`, `region_other`;
+  `withOther()` in the catalog, worded by `otherLabel`), shown only when that option is picked. **Regions:** _Which
+  regions will it be used in?_ is pre-selected once from the requester's region (profile or directory) through the
+  editable `REGION_DEFAULTS` table (`regionsFor()`); an unknown region selects nothing, and _Clear all_ or unticking
+  changes it. **How many to print or order** (owner, Dec 2026: "unknown should be an option, and people just put a
+  number in"): every print or order amount (one-pager copies, leave-behinds, handouts, giveaways, and _How many in
+  total?_ on Print, signage or packaging and on Swag; field type `quantity` in the catalog) is a whole-number box
+  (1 to 1,000,000, a numeric keypad on phones) plus **Unknown / not sure yet**, which clears and disables the box. Where
+  it was required, a number or Unknown is required. The value is a number or `"unknown"` (`QTY_UNKNOWN`); summaries,
+  the request page, emails, exports and Tasks show _1,500_ or _Unknown_ (`formatAnswer()`). Older answers written as
+  text are tidied when a draft opens (`migrateBrief()`: "1,500" → 1500, "not sure" → Unknown); words it can't read
+  ("500–1000") stay as written, with a note asking for one number. The size breakdown on those two types (_Sizes, and
+  how many of each_, id `quantities`) is now optional words. **No source files:** Yondr delivers final formats only; graphic design's _Editable source_ file type is in
+  `retiredOptions` (still valid in old briefs, dropped from drafts). Quick dates for _When do you need this by?_ (in 1 week /
+  2 weeks / a month, plus the usual time when there is data) and "why that date". Nobody is asked who approves: the
+  requester's direct manager does (their profile), shown as information; only when we don't know the manager yet does
+  the brief ask who it is (and keeps it on their profile). **Tips** sit at the top of each step and change with the
+  kind of work, the requester's vertical, the step and what is filled in so far (`TIPS` and `tipsFor()` in the catalog:
+  plain advice, no statistics or claims; a tip about a question jumps to it). _What would make it stronger_ on the
+  strength line lists 1–3 nudges that jump to the question. Each uploaded file says why it's there (_Reference or inspiration_, _Use in the design_,
+  _Brand or partner requirement_, _Other_ with a note; `FILE_PURPOSES`, `PATCH /api/files/:id`), shown on the summary
+  and the request page. **Duplicate uploads:** before a file uploads, the browser works out its SHA-256 and asks
+  `POST /api/files/check` whether the same file is already on a request the person can open; if so it shows a small
+  preview (file name, thumbnail for images, the request) and asks _Upload anyway_ or _Don't upload_. Requests they can't
+  open are never mentioned. The hash goes with the upload and R2 verifies it (`files.sha256`, migration `0007`), so a
+  client can't claim a false match. Files are **matched by the file's contents, not its name** (never by name, type or
+  size). **Already in the Asset Library** (see "Files already in the Asset Library" below): the same check asks the
+  library too, and when it has the file the default is to link to the library asset instead of uploading a copy. Drafts save as you type, files and their purposes included; a draft is deleted only from
+  **My requests → Drafts**, after a dialog that needs _I understand_ ticked (`DELETE /api/requests/:ref?confirm=delete`;
+  the API refuses it otherwise), never from inside the brief or Home. On wide screens the brief uses the full width:
+  short answers sit two to a row, the _In your own words_ examples beside the box, and _Your work_ is a drawer (the
+  **Your work** button) instead of a column. The summary is the brief as a manager and designer read it (goal, audience,
+  deliverables, key message and must-haves, examples and files, deadline and why, approvals), and each section is edited in
+  place. After submitting: what happens next, who acts, and a link to track it (`/requests/:ref/submitted`).
+  Keyboard: Enter continues from a text field, Ctrl/Cmd+Enter from anywhere, Alt+← goes back, Esc closes panels.
+- **Requester profile** (`src/lib/profile.ts`, `/profile`, migration `0006_profiles_members_files.sql`): name, email,
+  role or title, vertical (Education, Entertainment, Commercial, Special Events) or operational department, region
+  (only in Sales and Account Relations) and direct manager. The company people directory (yondr-auth's read-only KV
+  `DIRECTORY`, handbook 05) wins wherever it has a value and is shown read-only, marked _From the company directory_;
+  the person fills in the rest on **Your profile** (menu), and confirms their details once, on their first request
+  (_Confirm your details_; `users.profile_confirmed_at`). After that the box on the brief's first step is one line
+  (_Your details_: name, role, vertical, region, manager) that opens on demand. Nothing is guessed. **Manager changes
+  need an admin:** the manager approves the person's requests, so once one is known (directory, an approved change, or
+  the one they added while none was known) the person can only _suggest_ a different one (`POST /api/me/manager-suggestion`,
+  withdraw with `DELETE`; `PATCH /api/me` answers 409). Portal admins see **Manager changes** at the top of People &
+  routing and get a bell/email; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
+  directory) and moves the person's drafts to the new manager, _Decline_ keeps the old one (with an optional note).
+  `GET/POST /api/admin/manager-suggestions[/:id]`, `src/api/managers.ts`, table `manager_suggestions` (migration
+  `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way. At submit each request keeps a snapshot
+  (`requester_name`, `_title`, `_vertical`, `_department`, `_region`, `_manager`), shown as _Requested by_ on the brief.
+  Staging uses the fictional `TEST_DIRECTORY` (`src/lib/test-people.js`), never the real directory.
+- **Suggest answers from this** (under the _In your own words_ box). The person gets suggested answers to the other
+  questions to Use, Edit or Skip (or Use all). `src/api/assist.ts`: Workers AI (binding `AI`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
+  the same as yondr-ops and yondr-feedback) restructures only what they wrote; the Worker then drops any answer that
+  isn't a valid option or isn't grounded in the text (most of its words must come from the paragraph; numbers and links
+  must appear in it; no dates). Without AI (no binding, an error, the per-person limit of 20 per 10 minutes) a local
+  pass suggests the options and audiences the text names, and its links. The box itself is never suggested back.
+  Briefs from before December 2026 may still carry the old separate paragraph (`own_words`), shown to the designer. `GET /api/assist` says whether AI is on; `POST /api/assist/brief` `{ type_id, text }`.
+- **"Your work"** (`public/js/lib/work.js`, `GET /api/work`): a persistent right-hand column on Home, request pages and
+  projects (at 1200 px and wider; a drawer on the brief), and a **Your work** button with a sheet below that (bottom sheet on phones).
+  _Waiting on you_ is pinned at the top across everything; then each **project** with its requests (status chip, due
+  date, "No update for n days"), how many wait on you and the next due date; then **In progress** and **Delivered**
+  (no project). Status chips use the same words as My requests (`stageTag()`).
+  Marketing also sees _Updates asked for_ and their _Overdue_ work. On wide screens Home leaves your requests to the
+  column and shows **Your projects** as cards instead. The brief's strength is one compact line with _What would make it stronger_;
+  timing and what happens next are on the summary and the confirmation.
+- **Projects** (`src/api/projects.ts`, `public/js/views/projects.js`, migration `0005_projects.sql`): several requests
+  that belong together, e.g. _Back-to-school 2027_ with a flyer, a parent email and social posts. A project has a name,
+  owner, optional event date, a shared goal and audiences. On the brief's first step, _Part of a project?_ (one
+  optional select) picks one of yours, creates one inline (name and optional date), or leaves it out. A project page
+  (`/projects/PJ-101`) shows progress ("2 of 5 done"), every request with the tracker, assignee, due date and next
+  action, and one timeline across them; **Add a request to this project** starts a brief in it with the goal,
+  audiences and "why that date" prefilled (all editable). Requests can be moved in or out from the request page
+  (_Project_ in Details). Who sees what (`workflow.js`, enforced by the Worker): a requester sees their own projects
+  and files only their own open requests into them; the marketing team, leads and admins see every project
+  (`/projects?scope=all`, filters by requester, department and status); the owner and leads edit a project.
+  **Collaborative projects** (`project_members`): the owner invites colleagues (_Invite people_, the directory picker;
+  `POST /api/projects/:ref/members`, an in-app and email notice `project_invite`) and removes them; a member may leave
+  (`DELETE …/members?email=`). Members see every submitted request in the project (they are listed under Following),
+  add their own and comment; only each request's requester accepts its work or answers for it, and approval stays
+  with the approver (the UI says so). A project is private to its owner, its members and the marketing team, leads
+  and admins: anyone else gets 404 for the project and its requests (`canViewProject`, `canView`, `canFileRequest` in
+  `workflow.js`, enforced in `src/api/projects.ts` and `src/lib/requests.ts`).
+- **Follow-ups and quiet requests.** On a request that is with the approver or marketing, the requester can **Ask for
+  an update** (`follow_up` in `ACTIONS`): a note flagged _Asked for an update_ in the conversation, and an action-needed
+  notification (`notify()`) to the approver while it waits for approval, otherwise the assignee, or every lead if
+  nobody is assigned. Once a day per request (429 after that). Any reply from them answers it. A request with no
+  update from anyone but the requester for `stale_days` working days (pending approval, queued or in production) shows
+  **No update for n days** on cards, in Your work and on the request page, which offers Ask for an update. The
+  reminders cron (weekdays, 14:05 and 19:05 UTC; none on staging) also sends whoever has a quiet request one gentle
+  reminder, at most once a week per request (`kind: 'quiet'`). **My requests** is grouped **Drafts · In progress ·
+  Delivered** (`groupOf()`), each request tagged with where it is (_Awaiting approval_, _Queued_, _In progress_,
+  _Question for you_, _Ready for your review_, …) plus _Overdue_ or _No update for n days_ (`stageTag()`); **Following**
+  (requests you follow, were added to, or that are in a project you belong to) uses the same groups without Drafts.
+  Both keep the stage chips, a project filter and search. Home uses the same headings. The bell shows the project with each update.
+- **Time to submit** is measured (migration `0004_brief_timing.sql`): when the draft started, the first submission, the
+  seconds the brief was on screen and in use (counted by the page while visible and touched in the last minute, sent
+  with autosaves, capped) and whether "Describe it" was used. Reports → _Time to submit a brief_: median minutes in
+  use, the share under 5 minutes, median clock time, and how many used "Describe it".
+- **Approval.** Requests go to the requester's direct manager (the directory's, or the one on their profile) by email
+  and in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
   it on every save, submission and approval. Approvers approve, decline with a reason, or ask a question first. A lead
   can change the approver of a request that is still waiting (for example when the approver has left).
 - **Routing.** Once approved, the request goes to the type's default creator (set by leads under _People & routing_),
@@ -26,13 +148,26 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   people in _People & routing_) uses the shared people picker from `auth.overyondrdev.com`: type a letter or two and
   pick from up to 6 matching people (name and title). The Worker still checks every address server-side. See
   [platform guide §8](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
+  **Faces, not just names** (owner, Dec 2026): wherever a person appears (requester, approver, assignee and manager,
+  who's in the loop, comments and the activity history, queue cards, My account and the account menu, People &
+  routing, and staging's role bar) their avatar is their **Google profile photo**. The sign-in keeps it when they sign
+  in, and the browser loads the map once per visit from `https://auth.overyondrdev.com/api/people/photos`
+  (`public/js/lib/photos.js`, cached for the tab for 15 minutes). The image comes straight from
+  `lh3.googleusercontent.com`, the one host added to `img-src`, with `referrerpolicy="no-referrer"`. It is laid over
+  the initials in a coloured circle, which show while it loads, for anyone without a photo (not signed in since the
+  change; staging's fictional people) and if it fails (`avatar()` in `public/js/lib/ui.js`). Beside a written name the
+  avatar is `aria-hidden`; on its own (queue card assignee) it is an image named after the person. Why not proxy the
+  photos through this Worker: the browser already signs in to the sign-in host, and the images are Google's own
+  public CDN, so a proxy would add a cache and bandwidth to run, with no privacy gain beyond `no-referrer`.
 - **Feedback on the portal.** The Yondr feedback tool ([yondr-feedback](https://github.com/Overyondrdev/yondr-feedback),
   one script tag in `public/index.html`, `data-project="requests"`) adds a _Give feedback_ tab to every screen. Its
   options fit the portal: _Something's broken_ (stored as a bug, the only kind Yondr Ops may auto-fix), _Hard to use_,
   _Wording or help_, _Idea or improvement_, _Question_, _Love it_, _Other_, and _Which part of the portal?_ (preselected
   from the screen). It records only the screen's route (e.g. "Request MR-311"), never a request's title or contents.
   Feedback is reviewed at https://feedback.overyondrdev.com/admin (project _Marketing requests_). The CSP allows
-  `https://feedback.overyondrdev.com` in `script-src`, `connect-src`, `img-src` and `font-src`, nothing else.
+  `https://feedback.overyondrdev.com` in `script-src`, `connect-src`, `img-src` and `font-src`, and nothing else from
+  any other host except the sign-in (`auth.overyondrdev.com`: the people picker and photos) and Google's photo host
+  `lh3.googleusercontent.com` in `img-src` (avatars).
 - **Yondr only.** The Yondr Google sign-in (`auth.overyondrdev.com`, `@overyondr.com` Google accounts only), checked by
   the Worker on every request. See the [overyondrdev.com platform guide](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
   One exception: **`GET /api/ops/health`**, Yondr Ops' deep health check (`src/lib/ops-health.ts`). It needs no
@@ -83,30 +218,95 @@ are how the portal has always worked:
 | `leads_skip_approval`         | On      | Leads' and admins' own requests go straight to the queue; an admin may approve their own. | Their requests need someone else's approval, like everyone's.         |
 | `complete_without_acceptance` | On      | The assignee or a lead can _Mark delivered_ from In production or In review.              | Only the requester closes a request, by accepting (leads can cancel). |
 
+One number sits with them: **`stale_days`** (default **5**, 2–30): working days without an update from marketing or the
+approver before a request counts as _quiet_. Admins change it in People & routing → Process (a number field; leads see
+it). See _Follow-ups and quiet requests_ below.
+
+## Files already in the Asset Library
+
+Owner's decision (10 Dec 2026): "If we have it in the library we already have it and just need to know they are
+referencing it." When someone adds a reference file (on the brief or the request page):
+
+- The browser works out the file's **SHA-256** and `POST /api/files/check` asks this portal's own requests **and the
+  Asset Library**. **Matched by the file's contents, not its name**: the library compares the hash with the stored hash
+  of every version of every asset; a renamed copy matches, a different file with the same name never does.
+- The library is asked **as the person**, over the `ASSET_LIBRARY` service binding (production → `yondr-asset-library`,
+  staging → `yondr-asset-library-staging`), the pattern Yondr Ops uses for roles: only the `yondr_session` cookie is
+  forwarded (on staging also the test session), with `X-Yondr-Assets: 1` and this site's `Origin`, which the library
+  accepts on `POST /api/library-match` only (`src/lib/library.ts`). No token, no secret. It answers only with assets
+  that person may see; download links for unpublished assets never exist.
+- **A match**: _We already have this in the Asset Library_, with the title and thumbnail (fetched as the person through
+  `GET /api/library/thumb/:id`). The default button is **Use the library asset**: `POST /api/requests/:ref/library`
+  asks the library again (the Worker stores what the library answers, never what the browser says) and stores a
+  reference file with no copy here: `files.library_asset_id`, `library_url`, `library_restricted` (migration `0008`;
+  additive). It shows on the brief and the request page as a link to the asset (_In the Asset Library_), with its
+  purpose like any file; `GET /api/files/:id` sends you to the library. **Upload anyway** is there for an edited copy;
+  **Don't add it** cancels.
+- **Restricted**: the library has the file, but only on assets this person may not see (a draft, archived, expired
+  rights). The message is generic: _We already have this file in the Asset Library. We'll use our copy._ The browser
+  never learns which asset; **Use our copy** stores it by id only (_Asset Library file_), so colleagues working on the
+  request who have access can open it.
+- **The library can't be reached** (no binding, timeout, error): the check falls back to this portal's own requests,
+  silently. Uploads never block.
+
+## Yondr Tasks
+
+Once a request is approved (by its approver, or automatically when its type needs no approval), it becomes a **project
+in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`src/lib/tasks.ts`; Tasks' docs/SPEC.md
+"Integrations").
+
+- **What Tasks gets**: the title, a link back, the type (Tasks picks the workspace and the template per type in its
+  Settings → Integrations, owners and admins), the brief as label/value lines (shown read-only there), the reference
+  files as **links** (a file stays here behind its own permission check; an Asset Library reference stays a library
+  link), the due date, the requester (follows it as a viewer), the approver (recorded) and the assignee. A later
+  assignment (Assign, Start work, the type's default owner) is sent again and joins the same project.
+- **How**: over the `TASKS` service binding (production `yondr-tasks`, staging `yondr-tasks-staging`) to Tasks' named
+  entrypoint `RequestsLink`, which only a service binding can reach (never the internet). Creation is Worker to Worker,
+  not the approver's session: the approver is usually the requester's manager, who has no place in the marketing
+  workspace in Tasks, and a retry runs later from the cron or a page view, when nobody's session is at hand. No token or
+  secret. **Never twice**: each request gets one random `link_id` (`tasks_links`, migration 0009) that Tasks stores
+  with the project, so every retry and re-send answers with the same project.
+- **If Tasks can't be reached** the approval still succeeds: the project is queued and retried after 1, 5, 15 and 60
+  minutes, then hourly (the cron, and any view of the request), and marked failed after 24 tries (the page then tells
+  a lead to set it up by hand). The request page says "Setting up the project in Yondr Tasks" meanwhile.
+- **Progress on the request page** (the _Yondr Tasks_ card; `GET /api/requests/:ref/tasks`): status, % done, the next
+  due date and **Open in Tasks**, read from Tasks **as the viewer** (only their `yondr_session` is forwarded). People
+  who can't see the project in Tasks see the request's own status instead.
+- **Ready to deliver**: when every task in the project is done, the request is marked _ready to deliver_ and its
+  assignee is told (in-app and email, action needed). It does not move by itself: delivery here needs the work (files
+  or a link) and the requester's acceptance, which a finished task list doesn't carry, so the assignee confirms with
+  **Send for review** or **Mark delivered** as usual. If the project reopens, the mark is cleared.
+- Production: Tasks (`yondr-tasks`) must be deployed before this binding reaches production, or the deploy fails.
+
 ## How it's built
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.
 
-| Path                                            | What                                                                                                         |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `scripts/build-static.mjs`, `src/lib/static.ts` | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
-| `src/index.ts`                                  | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
-| `src/lib/access.ts`, `src/lib/yondr-session.js` | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
-| `src/api/requests.ts`                           | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
-| `src/api/conversation.ts`                       | Comments, questions (blocking or not), answers, internal notes                                               |
-| `src/api/files.ts`                              | Uploads to and downloads from R2, with permission checks                                                     |
-| `src/api/reports.ts`                            | Report figures and CSV export                                                                                |
-| `src/api/admin.ts`, `src/api/me.ts`             | People, roles, routing per type; profile, directory                                                          |
-| `src/lib/notify.ts`                             | In-app notifications, email (Resend) and Slack                                                               |
-| `src/cron.ts`                                   | Reminders (weekdays, twice a day)                                                                            |
-| `public/js/shared/catalog.js`                   | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
-| `public/js/shared/workflow.js`                  | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
-| `public/js/app.js`, `public/js/views/*`         | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
-| `public/css/*`                                  | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
-| `migrations/`                                   | D1 schema (`yondr-marketing-requests-db`)                                                                    |
-| `test/`                                         | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
-| `e2e/`                                          | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
-| `src/lib/staging.ts`, `src/lib/test-people.js`  | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
+| Path                                                | What                                                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `scripts/build-static.mjs`, `src/lib/static.ts`     | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
+| `src/index.ts`                                      | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
+| `src/lib/access.ts`, `src/lib/yondr-session.js`     | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
+| `src/api/requests.ts`                               | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
+| `src/api/conversation.ts`                           | Comments, questions (blocking or not), answers, internal notes                                               |
+| `src/api/files.ts`                                  | Uploads to and downloads from R2, with permission checks; the duplicate check; Asset Library references      |
+| `src/lib/library.ts`, `public/js/lib/library.js`    | "Already in the Asset Library": asks the library as the person; the choice dialog                            |
+| `src/api/reports.ts`                                | Report figures and CSV export                                                                                |
+| `src/api/admin.ts`, `src/api/me.ts`                 | People, roles, routing per type; profile, directory                                                          |
+| `src/lib/notify.ts`                                 | In-app notifications, email (Resend) and Slack                                                               |
+| `src/cron.ts`                                       | Reminders (weekdays, twice a day)                                                                            |
+| `public/js/shared/catalog.js`                       | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
+| `public/js/shared/workflow.js`                      | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
+| `public/js/app.js`, `public/js/views/*`             | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
+| `public/js/lib/brief-ui.js`                         | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
+| `src/api/assist.ts`                                 | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
+| `src/api/projects.ts`, `public/js/lib/work.js`      | Projects (list, page, create, edit, members) and "Your work" (`GET /api/work`)                               |
+| `src/lib/profile.ts`, `public/js/lib/profile-ui.js` | The requester profile (directory first) and its snapshot at submit; the profile form and confirm card        |
+| `public/css/*`                                      | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
+| `migrations/`                                       | D1 schema (`yondr-marketing-requests-db`)                                                                    |
+| `test/`                                             | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
+| `e2e/`                                              | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
+| `src/lib/staging.ts`, `src/lib/test-people.js`      | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
 
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
@@ -152,7 +352,30 @@ npm run format                        # fix formatting
 
 **Adding or changing a request type** is a change to `public/js/shared/catalog.js` only: add it to `TYPES` with its
 questions. The form, validation, brief score, emails, exports and reports pick it up. Keep ids stable (they are stored
-with requests). `test/shared.test.ts` checks the catalog is well formed.
+with requests). `test/shared.test.ts` checks the catalog is well formed. A type is:
+
+```js
+{
+  id: 'flyer_pack',               // stable: stored with requests
+  category: 'design',             // one of CATEGORIES
+  name: 'Flyer pack',
+  icon: 'page',                   // a name from ICONS in public/js/lib/ui.js
+  requiresApproval: true,         // leads can override per type in People & routing
+  summary: 'One line people recognise it by.',
+  keywords: ['flyer', 'handout'], // words people type on Home (also add everyday synonyms to SYNONYMS)
+  deliverables: 'What they get.',
+  fields: [                       // its own questions, asked in the Details step
+    { id: 'piece', label: 'What piece?', type: 'cards', required: true, options: [{ value: 'a5', label: 'A5 flyer' }, …] },
+    { id: 'qty', label: 'How many?', type: 'number', showIf: { field: 'piece', equals: 'a5' }, weight: 1 },
+  ],
+  // optional: titleExample, departments: ['Sales'], verticals: ['Schools (K-12)'] (see typesFor())
+}
+```
+
+To put a type on Home, add its id to `FEATURED`. A question can be moved to another step with `step` (`FLOW_STEPS` ids),
+and can show `examples: { good, avoid }` (clearly generic; never invented facts or figures). **Departments and verticals
+later:** tag types with `departments` / `verticals` and filter with `typesFor({ department, vertical })` (untagged types
+are for everyone); Home already lists `typesFor({})`, so a per-department home is a one-line change.
 
 **Changing the database:** add a new numbered file in `migrations/` (never edit an applied one) and run
 `npm run migrate:local`. Deploys apply new migrations before the new code goes live.
@@ -168,7 +391,22 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
 - **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders;
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
-- **reset**: `POST /__staging/reset` empties staging and recreates the test people.
+- **reset**: `POST /__staging/reset` empties staging and recreates the test people;
+- **the owner's role bar and walkthrough** (`src/lib/staging-roles.ts`): signed in with their own Yondr account, an
+  owner (`OWNER_EMAILS` on the staging Worker) sees a bar at the very top of every page with **Requester · Approver ·
+  Worker**, "You're viewing as …", **Back to me** and **Walkthrough**. One click switches the whole app to Sam Requester,
+  Morgan Manager or Dana Designer (marketing, who gets assigned the work) with the same 2-hour test session as _Try it
+  as someone else_, keeping the owner's own session; the page reloads on the same request or project if that person
+  may see it, otherwise their Home. When the 2 hours run out, the owner is back to themselves.
+  **`/__staging/flows`** lists each role's flow as numbered steps that switch role and open the right screen with the
+  demo data, and **Reset the demo** empties staging and recreates the sample data inside the Worker, through the API
+  (`src/lib/demo-seed.js`, the same data as `npm run seed:staging`; under a minute). It all exists only when
+  `STAGING = "1"`: the bar's script is served by the staging Worker at `/__staging/rolebar.js` and added to pages only by
+  the staging ribbon; production answers 404 for every `/__staging/` path (`test/staging.test.ts`), and
+  `npm run check:staging` fails if `public/` ever mentions it or the staging guards go. The end-to-end tests stand in for
+  a real owner with a CI-key-only cookie (`POST /__staging/test-login` `{ as_owner: true }`), never a real account;
+- **age** (CI key): `POST /__staging/age` `{ ref, days, due_date? }` moves a request's history back, so the sample data
+  and tests can show a quiet or overdue request.
 
 Every change goes to staging first: deploy it there, run the end-to-end tests, try it, then merge
 (overyondr-website-v1 handbook, _How we work_).

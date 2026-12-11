@@ -35,7 +35,23 @@
     "MAIL_FROM_NAME": "Yondr Marketing",
     // "on" sends email (needs the RESEND_API_KEY secret); "off" keeps notifications in-app (and Slack) only.
     "EMAIL_ENABLED": "on",
+    // The Asset Library (links to library assets referenced on a brief).
+    "ASSET_LIBRARY_URL": "https://assets.overyondrdev.com",
+    // Yondr Tasks ("Open in Tasks" links).
+    "TASKS_URL": "https://tasks.overyondrdev.com",
   },
+
+  // The Asset Library (Overyondrdev/asset-library): "We already have this in the Asset Library" when someone adds a
+  // file (src/lib/library.ts). Asked AS THE PERSON: only their yondr_session cookie is forwarded, with the library's
+  // CSRF header and this site's Origin; the library answers only with what that person may see. No token.
+  // Yondr Tasks (Overyondrdev/tasks-portal): an approved request becomes a Tasks project, and the request page shows its
+  // progress (src/lib/tasks.ts). Its named entrypoint RequestsLink is reachable ONLY over this binding: creation is Worker
+  // to Worker (no token); progress is read AS THE VIEWER (only their yondr_session is forwarded).
+  // Tasks must be deployed (yondr-tasks) before this binding can go to production.
+  "services": [
+    { "binding": "ASSET_LIBRARY", "service": "yondr-asset-library" },
+    { "binding": "TASKS", "service": "yondr-tasks", "entrypoint": "RequestsLink" },
+  ],
 
   "d1_databases": [
     {
@@ -53,6 +69,14 @@
     // (src/lib/yondr-fonts.js serves /fonts/* after the sign-in). Never in the repository (public); handbook 13 "Brand type".
     { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
   ],
+
+  // The people directory (yondr-auth's KV, handbook 05): read only (src/lib/profile.ts: `get` of `directory:v1`), for
+  // each requester's role, vertical or department, region and manager. Staging has none (fictional TEST_DIRECTORY).
+  "kv_namespaces": [{ "binding": "DIRECTORY", "id": "5339d6576e0f40ca83134966a8d50536" }],
+
+  // Workers AI (the same binding yondr-ops and yondr-feedback use): "Describe it in your own words" suggestions
+  // (src/api/assist.ts). Optional: without it the brief works the same, with simpler suggestions.
+  "ai": { "binding": "AI" },
 
   // Reminders: approvals waiting, proofs waiting for review, due soon and overdue work. Weekdays 14:05 and 19:05 UTC
   // (9:05 and 14:05 US Eastern in winter).
@@ -83,7 +107,17 @@
         "MAIL_FROM_NAME": "Yondr Marketing (staging)",
         // Never "on" here, and no RESEND_API_KEY: staging writes every email to its Outbox instead.
         "EMAIL_ENABLED": "off",
+        "ASSET_LIBRARY_URL": "https://staging-assets.overyondrdev.com",
+        "TASKS_URL": "https://staging-tasks.overyondrdev.com",
       },
+      // The Asset Library's staging twin (fictional data), never the live library (scripts/check-staging.mjs).
+      "services": [
+        { "binding": "ASSET_LIBRARY", "service": "yondr-asset-library-staging" },
+        // Yondr Tasks' staging twin, never the live one (scripts/check-staging.mjs).
+        { "binding": "TASKS", "service": "yondr-tasks-staging", "entrypoint": "RequestsLink" },
+      ],
+      // No people directory on staging: it uses the fictional TEST_DIRECTORY (src/lib/test-people.js).
+      "kv_namespaces": [],
       "d1_databases": [
         {
           "binding": "DB",
@@ -97,6 +131,7 @@
         // The same read-only brand fonts as production (no data in it; scripts/staging-rules.mjs allows only this one).
         { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
       ],
+      "ai": { "binding": "AI" },
       // No reminder emails on staging.
       "triggers": { "crons": [] },
     },
