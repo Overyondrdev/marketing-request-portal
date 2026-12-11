@@ -875,7 +875,8 @@ fieldset.fgroup > .choices {
   display: flex;
   align-items: baseline;
   gap: 2px;
-  font: 500 44px/1 var(--font-display);
+  font: var(--weight-h1) 44px/1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--lichen);
 }
 .meter-n small {

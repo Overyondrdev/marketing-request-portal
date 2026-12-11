@@ -87,10 +87,10 @@ export const ROLEBAR_JS = `// Staging only (src/lib/staging-roles.ts): the owner
   if (!d.owner) return;
   const css = document.createElement('style');
   css.textContent = \`
-.stg-rolebar{position:relative;z-index:80;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 56px 8px 16px;background:#F4F9D1;border-bottom:2px solid #1C300B;color:#1C300B;font:600 14px/1.3 'Inter Tight',Arial,sans-serif}
-.stg-rolebar .rb-tag{font:700 11px/1 'Inter Tight',Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;background:#B3261E;color:#fff;border-radius:999px;padding:5px 9px}
+.stg-rolebar{position:relative;z-index:80;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 56px 8px 16px;background:#F4F9D1;border-bottom:2px solid #1C300B;color:#1C300B;font:600 14px/1.3 var(--font-text,Arial,sans-serif)}
+.stg-rolebar .rb-tag{font:700 11px/1 var(--font-text,Arial,sans-serif);letter-spacing:.14em;text-transform:uppercase;background:#B3261E;color:#fff;border-radius:999px;padding:5px 9px}
 .stg-rolebar .rb-btns{display:flex;flex-wrap:wrap;gap:6px}
-.stg-rolebar button,.stg-rolebar a.rb-link{font:700 14px/1 'Inter Tight',Arial,sans-serif;height:36px;padding:0 14px;border-radius:999px;border:1.5px solid #1C300B;background:#fff;color:#1C300B;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap}
+.stg-rolebar button,.stg-rolebar a.rb-link{font:var(--weight-button,700) 14px/1 var(--font-button,Arial,sans-serif);height:36px;padding:0 14px;border-radius:999px;border:1.5px solid #1C300B;background:#fff;color:#1C300B;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap}
 .stg-rolebar button[aria-pressed=true]{background:#1C300B;color:#DAFF6B}
 .stg-rolebar button:focus-visible,.stg-rolebar a.rb-link:focus-visible{outline:3px solid #1C300B;outline-offset:2px}
 .stg-rolebar .rb-now{min-width:0;flex:1 1 220px;font-weight:600}

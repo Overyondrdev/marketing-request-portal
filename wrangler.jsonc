@@ -63,7 +63,12 @@
   ],
 
   // Briefs' reference files and deliverables. Private: files are only served through the Worker, after a permission check.
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-files" }],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "yondr-marketing-requests-files" },
+    // The licensed brand fonts (Exposure, Milling; 205TF), shared by every signed-in tool and read only here
+    // (src/lib/yondr-fonts.js serves /fonts/* after the sign-in). Never in the repository (public); handbook 13 "Brand type".
+    { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
+  ],
 
   // The people directory (yondr-auth's KV, handbook 05): read only (src/lib/profile.ts: `get` of `directory:v1`), for
   // each requester's role, vertical or department, region and manager. Staging has none (fictional TEST_DIRECTORY).
@@ -121,7 +126,11 @@
           "migrations_dir": "migrations",
         },
       ],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "yondr-marketing-requests-staging-files" }],
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "yondr-marketing-requests-staging-files" },
+        // The same read-only brand fonts as production (no data in it; scripts/staging-rules.mjs allows only this one).
+        { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
+      ],
       "ai": { "binding": "AI" },
       // No reminder emails on staging.
       "triggers": { "crons": [] },

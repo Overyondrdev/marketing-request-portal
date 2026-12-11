@@ -4,3 +4,6 @@ dist
 package-lock.json
 src/worker-configuration.d.ts
 public/brand
+# Unchanged copies of overyondr-website-v1 scripts/shared (CI compares them byte for byte).
+src/lib/yondr-fonts.js
+public/css/yondr-type.css

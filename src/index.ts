@@ -18,6 +18,7 @@ import { loginUrl, logoutUrl } from './lib/yondr-session.js';
 import { HttpError, json, secure } from './lib/http';
 import { inbox, markRead } from './lib/notify';
 import { serveStatic } from './lib/static';
+import { serveFont } from './lib/yondr-fonts.js';
 import { signIn, type Me } from './lib/users';
 import { isStaging, stagingRoute, withRibbon } from './lib/staging';
 import { retry } from './lib/resilience';
@@ -108,7 +109,8 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   const url = new URL(request.url);
   const api = url.pathname.startsWith('/api/');
 
-  // Brand files and fonts are public (they're on overyondr.com anyway); everything else needs a Yondr sign-in.
+  // Brand files and the open-licence fonts are public (they're on overyondr.com anyway); everything else needs a Yondr
+  // sign-in, including the licensed brand fonts at /fonts/* (below).
   if (url.pathname.startsWith('/brand/') && ['GET', 'HEAD'].includes(request.method)) return serveStatic(request, url.pathname);
 
   // Yondr Ops' token-only deep health check (src/lib/ops-health.ts): no session, 401 without the right token.
@@ -125,6 +127,13 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
 
   if (!api) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
+    // The brand fonts (Exposure, Milling; 205TF) from R2: only here, after the sign-in; never public, never a download
+    // (src/lib/yondr-fonts.js; handbook 13 "Brand type").
+    if (url.pathname.startsWith('/fonts/'))
+      return (
+        (await serveFont(request, env, { signedIn: true })) ||
+        new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+      );
     return serveStatic(request, url.pathname);
   }
 

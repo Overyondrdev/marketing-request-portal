@@ -85,7 +85,7 @@
 }
 .approval-title {
   margin: 8px 0 6px;
-  font: 500 22px/1.25 var(--font-display);
+  font: var(--weight-h2) 22px/1.25 var(--font-h2);
 }
 .approval-title a {
   color: var(--forest);
@@ -201,7 +201,8 @@
   font-weight: 600;
 }
 .wl-n {
-  font: 500 18px/1 var(--font-display);
+  font: var(--weight-h1) 18px/1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   font-variant-numeric: lining-nums tabular-nums;
 }
@@ -624,7 +625,8 @@
   color: var(--muted);
 }
 .kpi-v {
-  font: 500 30px/1.1 var(--font-display);
+  font: var(--weight-h1) 30px/1.1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   font-variant-numeric: lining-nums tabular-nums;
 }
@@ -760,7 +762,8 @@
   font-size: 13px;
 }
 .now-fig b {
-  font: 500 26px/1 var(--font-display);
+  font: var(--weight-h1) 26px/1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   font-variant-numeric: lining-nums tabular-nums;
 }

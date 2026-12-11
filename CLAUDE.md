@@ -54,7 +54,7 @@ changes to these workflows go through the owner (CODEOWNERS `.github/`).
   emails in committed files; tests and seed data use fictional `@overyondr.com` identities.
 - **Front end:** plain ES modules, no framework or build step. Render with the `html` tag from `public/js/lib/ui.js`
   (it escapes); never concatenate user data into markup. Use the tokens and components in `public/css/base.css`;
-  Yondr Brand Guidelines v1.0 (Fraunces + Inter Tight, forest/lichen palette). Accessible: labels, focus states,
+  Yondr Brand Guidelines v1.0 (brand type Exposure + Milling from the shared `public/css/yondr-type.css`, forest/lichen palette; font files never in this repository, `/fonts/*` from R2 after the sign-in; README "Brand type"). Accessible: labels, focus states,
   keyboard operation, `prefers-reduced-motion`, no horizontal scroll at 375px.
 - **Person fields use the shared directory picker** (overyondr-website-v1 docs/PLATFORM.md §8): `data-people` on the
   input, `https://auth.overyondrdev.com/people-picker.js` in `public/index.html`, the auth host in the CSP's

@@ -290,6 +290,19 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
 
+**Brand type** (owner, 11 Dec 2026; overyondr-website-v1 handbook 13 "Brand type"). The app is set in Exposure and
+Milling from 205TF: page titles Exposure [-20], section and card titles Milling Triplex 1.5mm, eyebrows and the
+sidebar's tool label Exposure [-50] uppercase, buttons Exposure [-50], text Milling Triplex 1mm.
+`public/css/yondr-type.css` (loaded before `base.css`; it defines `--font-display`, `--font-text`, `--font-h2`,
+`--font-button` and the `--weight-*` tokens) and `src/lib/yondr-fonts.js` are unchanged copies of overyondr-website-v1
+`scripts/shared/` (CI compares them; Prettier leaves them alone). The font files are never in this repository
+(`npm run lint:js` fails on any 205TF file): the Worker serves `/fonts/*` from the private R2 bucket
+`yondr-v1-licensed-fonts` (binding `YONDR_FONTS`, read only, production and staging), same-origin, only after the sign-in
+(`test/fonts.test.ts`). Emails keep Fraunces / Inter Tight names with system fallbacks (they can't load the fonts);
+the open-licence files stay public in `public/brand/fonts/`. Locally, put the woff2 files into the local bucket
+(`npx wrangler r2 object put yondr-v1-licensed-fonts/fonts/<name> --local --file …`), or you see the metric-matched
+fallbacks.
+
 **Brief hiccups** (`src/lib/resilience.ts`). A passing D1 or R2 error doesn't show an error page. Every `GET` on
 `/api/*`, the request as it stands after a change, and the sign-in upsert (it is idempotent) are tried up to 3 times.
 If the visit still can't be recorded, the person's existing row is used. The app retries reads twice on a network error

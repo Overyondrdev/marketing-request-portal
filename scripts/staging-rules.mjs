@@ -1,5 +1,7 @@
 // The staging guard rails as pure functions (no Node imports), shared by scripts/check-staging.mjs and the tests.
 export const STAGING_ONLY = ['STAGING', 'STAGING_TEST_JWK', 'STAGING_TEST_PRIVATE_JWK'];
+// The licensed brand fonts (read only, shared by every signed-in tool; src/lib/yondr-fonts.js).
+export const SHARED_FONTS = { binding: 'YONDR_FONTS', bucket_name: 'yondr-v1-licensed-fonts' };
 
 /** Parse JSON with comments and trailing commas (wrangler.jsonc). */
 export function parseJsonc(text) {
@@ -42,8 +44,14 @@ export function stagingProblems(cfg) {
   for (const h of hosts(st.routes)) if (hosts(cfg.routes).includes(h)) p.push(`env.staging must not use the production host ${h}`);
   const dbs = (c) => (c.d1_databases || []).flatMap((d) => [d.database_name, d.database_id]);
   for (const d of dbs(st)) if (dbs(cfg).includes(d)) p.push(`env.staging must not use the production database ${d}`);
-  const buckets = (c) => (c.r2_buckets || []).map((b) => b.bucket_name);
+  // The brand fonts bucket is the one bucket both may bind: fonts only, read only, as YONDR_FONTS (handbook 13 "Brand type").
+  const shared = (b) => b.binding === SHARED_FONTS.binding && b.bucket_name === SHARED_FONTS.bucket_name;
+  const buckets = (c) => (c.r2_buckets || []).filter((b) => !shared(b)).map((b) => b.bucket_name);
   for (const b of buckets(st)) if (buckets(cfg).includes(b)) p.push(`env.staging must not use the production bucket ${b}`);
+  for (const b of [...(cfg.r2_buckets || []), ...(st.r2_buckets || [])]) {
+    if (b.bucket_name === SHARED_FONTS.bucket_name && !shared(b))
+      p.push(`${SHARED_FONTS.bucket_name} may only be bound as ${SHARED_FONTS.binding}`);
+  }
   // Service bindings (the Asset Library): staging talks to staging twins only, production never to a staging Worker.
   const services = (c) => (c.services || []).map((x) => x.service);
   for (const s of services(st)) {

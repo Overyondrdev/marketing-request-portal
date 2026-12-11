@@ -18,10 +18,10 @@
   padding: 8px 0 0;
 }
 .intent h1 {
-  font: 500 clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  font: var(--weight-h1) clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   margin: 0;
-  letter-spacing: -0.01em;
 }
 .intent-box {
   position: relative;
@@ -138,7 +138,7 @@
   flex-wrap: wrap;
 }
 .sec-head h2 {
-  font: 500 24px/1.2 var(--font-display);
+  font: var(--weight-h2) 24px/1.2 var(--font-h2);
   color: var(--forest);
   margin: 0;
   display: inline-flex;
@@ -507,7 +507,7 @@
   border-radius: var(--r-lg);
 }
 .welcome2 h2 {
-  font: 500 24px/1.2 var(--font-display);
+  font: var(--weight-h2) 24px/1.2 var(--font-h2);
   color: var(--forest);
   margin: 0;
 }
@@ -788,7 +788,7 @@
   margin: 0 0 4px;
 }
 .bd-h {
-  font: 500 26px/1.2 var(--font-display);
+  font: var(--weight-h2) 26px/1.2 var(--font-h2);
   color: var(--forest);
   margin: 0;
   overflow-wrap: anywhere;
@@ -893,7 +893,8 @@
   border-radius: var(--r-lg);
 }
 .done-card h1 {
-  font: 500 clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  font: var(--weight-h1) clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   margin: 0;
 }
@@ -1182,7 +1183,7 @@
 }
 .work-head h2 {
   margin: 0;
-  font: 500 24px/1.2 var(--font-display);
+  font: var(--weight-h2) 24px/1.2 var(--font-h2);
   color: var(--forest);
 }
 .wk-loading {
@@ -1487,7 +1488,7 @@
   border-radius: var(--r-lg);
 }
 .pcard-name {
-  font: 500 20px/1.25 var(--font-display);
+  font: var(--weight-h2) 20px/1.25 var(--font-h2);
   color: var(--forest);
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -1540,7 +1541,8 @@
 }
 .proj-title h1 {
   margin: 0;
-  font: 500 clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  font: var(--weight-h1) clamp(2rem, 4vw, 3rem) / 1.1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   overflow-wrap: anywhere;
 }
@@ -1850,7 +1852,7 @@
   margin-bottom: 10px;
 }
 .grp-head h2 {
-  font: 700 20px/1.2 var(--font-display);
+  font: var(--weight-h2) 20px/1.2 var(--font-h2);
   margin: 0;
   outline: none;
 }
