@@ -443,6 +443,7 @@ const FINAL_REVIEW_SAMPLES = [
       has_count: 'yes',
       count: 1,
       content_idea: 'A 20-second reel: the pouch, a calm classroom, the open house date.',
+      new_media: 'no', // media releases (PR #26): no new photos or video of people
     },
   },
 ];
