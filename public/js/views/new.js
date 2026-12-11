@@ -712,7 +712,10 @@ ${v ?? ''}</textarea>
         const regionNote =
           f.regionDefault && s.regionDefaulted
             ? html`<p class="pre-note small" id="pre-${f.id}">
-                ${icon('info', 14)}<span>Pre-selected for your region, ${myRegion}. Untick any that don’t apply, or add others.</span>
+                ${icon('info', 14)}<span
+                  >Pre-selected for your region, ${store.profile?.region?.value || store.profile?.territory || 'you'}. Untick any that don’t
+                  apply, or add others.</span
+                >
                 <button type="button" class="link-btn small" data-clear-multi="${f.id}">Clear all</button>
               </p>`
             : '';
