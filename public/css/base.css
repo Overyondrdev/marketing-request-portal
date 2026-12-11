@@ -3,36 +3,11 @@
    Screen-specific styles live in wizard.css (new request), request.css (request page) and work.css (lists, board,
    reports, admin). Use these tokens and components there; don't hard-code new colours or sizes. */
 
-@font-face {
-  font-family: 'Fraunces';
-  src: url(/brand/fonts/fraunces-latin-400-normal.woff2) format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Fraunces';
-  src: url(/brand/fonts/fraunces-latin-500-normal.woff2) format('woff2');
-  font-weight: 500;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Inter Tight';
-  src: url(/brand/fonts/inter-tight-latin-400-normal.woff2) format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Inter Tight';
-  src: url(/brand/fonts/inter-tight-latin-600-normal.woff2) format('woff2');
-  font-weight: 600;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Inter Tight';
-  src: url(/brand/fonts/inter-tight-latin-700-normal.woff2) format('woff2');
-  font-weight: 700;
-  font-display: swap;
-}
+/* Type: Exposure and Milling from 205TF, from /css/yondr-type.css (loaded first; a byte-identical copy of
+   overyondr-website-v1 scripts/shared/yondr-type.css, which defines --font-display, --font-text, --font-h2,
+   --font-button and the weights; handbook 13 "Brand type"): H1 Exposure [-20], H2 and card titles Milling Triplex
+   1.5mm, eyebrows and buttons Exposure [-50], body Milling Triplex 1mm. On Exposure, weight 500 would be [-30]: use
+   the --weight-* tokens. The open-licence Fraunces / Inter Tight files stay in /brand/fonts (public). */
 
 :root {
   /* Brand (guidelines §1) */
@@ -67,8 +42,7 @@
   --danger-bg: #fbe4df;
   --control-h: 40px;
 
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-text: 'Inter Tight', Arial, sans-serif;
+  /* --font-display, --font-text, --font-h2, --font-button: from yondr-type.css (above). */
   --r-sm: 8px;
   --r: 12px;
   --r-lg: 16px;
@@ -133,15 +107,19 @@ h4 {
 }
 h1,
 h2 {
-  font-family: var(--font-display);
   color: var(--forest);
-  letter-spacing: -0.01em;
 }
 h1 {
+  font-family: var(--font-display);
+  font-weight: var(--weight-h1);
+  letter-spacing: var(--track-h1);
   font-size: clamp(28px, 3.2vw, 40px);
   line-height: 1.12;
 }
 h2 {
+  font-family: var(--font-h2);
+  font-weight: var(--weight-h2);
+  letter-spacing: 0;
   font-size: clamp(21px, 2vw, 26px);
   line-height: 1.2;
 }
@@ -255,8 +233,8 @@ svg.i {
   color: var(--offwhite);
 }
 .brand .brand-app {
-  font: 600 12px/1.25 var(--font-text);
-  letter-spacing: 0.14em;
+  font: var(--weight-eyebrow) 13px/1.25 var(--font-display);
+  letter-spacing: var(--track-eyebrow);
   text-transform: uppercase;
   color: var(--sage);
   padding-left: 12px;
@@ -500,8 +478,8 @@ main {
 }
 .eyebrow {
   margin: 0 0 10px;
-  font: 600 12px/1.3 var(--font-text);
-  letter-spacing: 0.14em;
+  font: var(--weight-eyebrow) 13px/1.3 var(--font-display);
+  letter-spacing: var(--track-eyebrow);
   text-transform: uppercase;
   color: var(--moss);
 }
@@ -516,7 +494,7 @@ main {
   padding: 0 20px;
   border-radius: var(--pill);
   border: 1.5px solid transparent;
-  font: 700 15px/1 var(--font-text);
+  font: var(--weight-button) 15px/1 var(--font-button);
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -1503,7 +1481,8 @@ a.stat:hover {
   transform: translateY(-1px);
 }
 .stat .n {
-  font: 500 34px/1 var(--font-display);
+  font: var(--weight-h1) 34px/1 var(--font-display);
+  letter-spacing: var(--track-h1);
   color: var(--forest);
   font-variant-numeric: tabular-nums;
 }
