@@ -128,6 +128,9 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   seconds the brief was on screen and in use (counted by the page while visible and touched in the last minute, sent
   with autosaves, capped) and whether "Describe it" was used. Reports → _Time to submit a brief_: median minutes in
   use, the share under 5 minutes, median clock time, and how many used "Describe it".
+- **Media releases for photo and video work** (see "Media releases" below): the brief asks for the signed releases (or
+  "No identifiable people or private locations"), and a marketing lead, admin or the assignee verifies them before work
+  starts.
 - **Approval.** Requests go to the requester's direct manager (the directory's, or the one on their profile) by email
   and in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
   it on every save, submission and approval. Approvers approve, decline with a reason, or ask a question first. A lead
@@ -277,6 +280,56 @@ in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`s
   or a link) and the requester's acceptance, which a finished task list doesn't carry, so the assignee confirms with
   **Send for review** or **Mark delivered** as usual. If the project reopens, the mark is cleared.
 - Production: Tasks (`yondr-tasks`) must be deployed before this binding reaches production, or the deploy fails.
+
+## Media releases
+
+Owner, 11 Dec 2026: _"make it mandatory for the requestor to upload the correct media release before we can create any
+video or photography assets."_ (Decided by the hub; the owner can adjust it.)
+
+- **Which requests** (`MEDIA_RELEASE_RULES` and `mediaReleaseNeeded()` in `public/js/shared/catalog.js`, the one list):
+  every _Video or animation_ and _Photography_ request (`needsMediaRelease: true` on the type); a _Case study_ with the
+  _Video_ format or "No, we need a shoot"; _Event support_ with _Photography_; and, where it applies, the question **Will
+  we film or photograph people for this?** (`new_media`, Yes / No) answered Yes: _Social media_, _Paid ads_ (new
+  creative), _Webinar_ (recording), _Trade show_ (screen or video loop) and _Something else_. Add a rule there to cover
+  more work.
+- **On the brief** (end of the Details step; `public/js/lib/release-ui.js`): a _Media release_ section. Either
+  **People appear: I'll add their signed releases** (tick the official form(s) that apply, each with a Download link;
+  upload one or more signed releases, PDF or a photo of the page, up to 25 MB; tick _I confirm these are signed by
+  everyone who appears (or their parent or guardian)_), or **No identifiable people or private locations** with a short
+  reason (e.g. a product-only shot or a pure animation), which the approver and marketing see flagged. Drafts save
+  without it; **submitting needs** at least one release plus the confirmation, or the "no people" choice (the Worker
+  answers 422 with `errors.media_release`). Tips explain it in plain words, with no legal claims.
+- **The check before work starts.** A marketing lead or admin, or the assignee (never on their own request), opens the
+  releases and marks **Release verified** or **Needs a different release** with a note (`POST
+/api/requests/:ref/release/check`); the note goes to the requester as an action-needed notification (`notify()`) and
+  into the conversation. Until it's verified, nobody can **Start work**, **Send for review** or **Mark delivered**
+  (`RELEASE_GATED` and `releaseBlocks()` in `workflow.js`, enforced in the Worker's `can()`; 409 `release_not_verified`),
+  and the **Yondr Tasks project is held** (`tasks_links.state = 'held'`), then created as soon as it's verified. A
+  release added later (someone else appears after all) clears the check: it needs a new look before delivery.
+- **Status chip** (`RELEASE_STATES`): _Media release: needed_ · _uploaded – awaiting check_ · _verified_ · _needs a
+  different release_ · _no identifiable people_, on the request page, in My requests, Following and the Work queue.
+  `requests.release_state` is kept up to date by `src/lib/releases.ts` (`refreshRelease()`) after every change to the
+  brief, the files, the confirmation or the check.
+- **Privacy.** Signed releases hold personal data. They're stored apart from the brief's files (`media_releases`,
+  R2 `releases/<request id>/`), never in the duplicate check, the Asset Library match or Yondr Tasks (Tasks gets only
+  `media_release: 'verified'` and a brief line _Media release: Verified ✓_), and only the requester, the approver, the
+  assignee and marketing leads and admins see or open them (`canSeeReleases()`); followers, project collaborators and
+  the rest of the marketing team get a count only, and 404 for the file. Every upload, view, download, removal and
+  check is recorded in `release_access`; removing a release deletes the stored file. Files are served `private,
+no-store` in a sandbox.
+- **The official forms** (People & routing → **Media release forms**, `/admin/releases`; also linked from Settings for
+  admins): owners and admins add each form with a name, a file (PDF or Word), a "when to use it" note and an
+  **Offered** switch (forms are never deleted, only switched off), stored privately in R2 (`release-templates/`) and
+  downloadable by signed-in staff only (`/api/release-templates/:id`). Until one is offered, the brief says **Ask the
+  Operations team for the current media release form**, with an **Ask the Operations team** button that notifies the
+  **Operations contact for media releases** (a person or team address chosen there with the directory picker; settings
+  key `release_ops_contact`; once a day per person). With no contact set, the text shows without a button, and admins
+  see a setup prompt. The same page lists **open requests with photos or video** (their release state), including those started before the rule.
+- **Requests already in flight** (migration `0010_media_releases.sql`): open video and photo requests (by the same
+  rules) were marked _Media release: needed_ with a gentle prompt to the requester; `release_required` stays NULL for
+  them, so nothing they're doing is blocked. Requests submitted from now on have `release_required = 1`.
+- Staging's demo has one example per state (fictional sample forms and releases; the Operations contact is the
+  fictional _Olive Operations_).
 
 ## How it's built
 

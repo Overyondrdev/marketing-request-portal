@@ -186,6 +186,9 @@ export function can(me, req, action, process = DEFAULT_PROCESS) {
     // The named approver must still be allowed to approve (approver flag); leads approve on anyone's behalf.
     return rel.lead || (rel.approver && !!me.is_approver);
   }
+  // Media releases (owner, 11 Dec 2026): nothing is filmed, photographed or delivered until the signed releases are
+  // verified. Enforced here, so the Worker refuses it whatever the page shows.
+  if (RELEASE_GATED.includes(action) && releaseBlocks(req)) return false;
   // Work that belongs to someone: only they or a lead start it or send it for review.
   if ((action === 'start' || action === 'deliver') && req.assignee_email) return rel.assignee || rel.lead;
   if (action === 'complete' && !process.complete_without_acceptance) return false;
@@ -199,6 +202,13 @@ export function availableActions(me, req, process = DEFAULT_PROCESS) {
 
 /** Who the request is waiting on right now: an email, 'marketing' (the queue), or null when closed. */
 export function waitingOn(req) {
+  // Work waits for the requester's (right) media release before it starts.
+  if (
+    ['approved', 'in_progress', 'on_hold'].includes(req.status) &&
+    releaseBlocks(req) &&
+    ['needed', 'changes'].includes(req.release_state)
+  )
+    return req.requester_email;
   switch (req.status) {
     case 'draft':
     case 'rejected':
@@ -279,11 +289,15 @@ export function trackerOf(req, name = (e) => e, meEmail = '') {
     rejected: ['Not approved: revise the brief and resubmit', 'bad'],
     needs_info: ['Marketing asked a question: work continues once it’s answered', 'warn'],
     approved: [
-      isMe(req.assignee_email)
-        ? 'Yours to start'
-        : req.assignee_email
-          ? `${name(req.assignee_email)} will start soon`
-          : 'Approved: waiting for marketing to pick it up',
+      releaseBlocks(req)
+        ? req.release_state === 'uploaded'
+          ? 'Approved: the media release is being checked before work starts'
+          : 'Approved: waiting for the right media release before work starts'
+        : isMe(req.assignee_email)
+          ? 'Yours to start'
+          : req.assignee_email
+            ? `${name(req.assignee_email)} will start soon`
+            : 'Approved: waiting for marketing to pick it up',
     ],
     in_progress: [isMe(req.assignee_email) ? 'You’re working on it' : `${who(req.assignee_email, 'Marketing')} is working on it`],
     on_hold: ['On hold for now', 'muted'],
@@ -298,7 +312,7 @@ export function trackerOf(req, name = (e) => e, meEmail = '') {
 /**
  * The one thing this person needs to do on this request now, or null.
  * `my_questions`: open questions addressed to them (the list API and Home send it).
- * @returns {{ label: string, kind: 'answer'|'review'|'revise'|'approve'|'finish'|'start'|'rate'|'reply'|'follow_up' } | null}
+ * @returns {{ label: string, kind: 'answer'|'review'|'revise'|'approve'|'finish'|'start'|'rate'|'reply'|'follow_up'|'release'|'check_release' } | null}
  */
 export function nextAction(me, req) {
   const rel = relation(me, req);
@@ -310,10 +324,22 @@ export function nextAction(me, req) {
   if (req.status === 'in_review' && rel.requester) return { label: 'Review the work', kind: 'review' };
   if (req.status === 'rejected' && rel.requester) return { label: 'Revise and resubmit', kind: 'revise' };
   if (req.status === 'pending_approval' && rel.approver && !rel.requester) return { label: 'Approve or decline', kind: 'approve' };
+  // Media releases: the requester adds one when asked; the assignee (or a lead, while nobody is assigned) checks it.
+  const openReq = STATUSES[req.status]?.open && req.status !== 'draft';
+  if (openReq && rel.requester && req.release_state === 'changes') return { label: 'Add a different media release', kind: 'release' };
+  if (openReq && rel.requester && req.release_state === 'needed') return { label: 'Add the media release', kind: 'release' };
+  if (
+    openReq &&
+    !rel.requester &&
+    req.release_state === 'uploaded' &&
+    req.status !== 'pending_approval' &&
+    (rel.assignee || (!req.assignee_email && rel.lead))
+  )
+    return { label: 'Check the media release', kind: 'check_release' };
   // Someone asked for an update: a reply comes before starting (the approver approves first, above).
   if (req.followup_open && (rel.assignee || (!req.assignee_email && rel.lead) || (req.status === 'pending_approval' && rel.approver)))
     return { label: 'Reply to follow-up', kind: 'reply' };
-  if (req.status === 'approved' && rel.assignee) return { label: 'Start work', kind: 'start' };
+  if (req.status === 'approved' && rel.assignee && !releaseBlocks(req)) return { label: 'Start work', kind: 'start' };
   if (quiet && !req.followup_open) return { label: 'Ask for an update', kind: 'follow_up' };
   return null;
 }
@@ -394,3 +420,65 @@ export function stageTag(me, req) {
 /** Which of the three groups a request belongs in: 'drafts' | 'progress' | 'delivered'. */
 export const groupOf = (req) =>
   req.status === 'draft' ? 'drafts' : ['completed', 'cancelled'].includes(req.status) ? 'delivered' : 'progress';
+
+// ------------------------------------------------------------------ media releases
+// Work that makes new photos or video (MEDIA_RELEASE_RULES in catalog.js) needs signed media releases. The requester
+// uploads them (or says no identifiable people or private locations appear); a marketing lead or admin, or the
+// assignee, checks them. Work can't start, be sent for review or be marked delivered until they are verified, and the
+// Yondr Tasks project waits too (src/lib/tasks.ts). README "Media releases".
+//   requests.release_state: null (not needed) | needed | uploaded (awaiting check) | verified | changes (needs a
+//     different release) | none (no identifiable people; flagged, no check needed)
+//   requests.release_required: 1 when submitted under these rules (blocking), 0 not needed, NULL = submitted before
+//     (in flight: a gentle prompt, never blocking).
+export const RELEASE_STATES = {
+  needed: { label: 'Media release: needed', short: 'Release needed', tone: 'warn' },
+  uploaded: { label: 'Media release: uploaded – awaiting check', short: 'Release awaiting check', tone: 'wait' },
+  verified: { label: 'Media release: verified', short: 'Release verified', tone: 'done' },
+  changes: { label: 'Media release: needs a different release', short: 'Different release needed', tone: 'bad' },
+  none: { label: 'Media release: no identifiable people', short: 'No identifiable people', tone: 'muted' },
+};
+// Actions that wait for a verified release.
+export const RELEASE_GATED = ['start', 'deliver', 'complete'];
+
+/**
+ * The release state from its parts. Pure.
+ * @param {{ needed: boolean, none?: boolean, files?: number, confirmed?: boolean, review?: string | null }} p
+ * @returns {null | 'needed' | 'uploaded' | 'verified' | 'changes' | 'none'}
+ */
+export function releaseStateOf({ needed, none = false, files = 0, confirmed = false, review = null }) {
+  if (!needed) return null;
+  if (review === 'changes') return 'changes';
+  if (none) return 'none';
+  if (files > 0 && confirmed) return review === 'verified' ? 'verified' : 'uploaded';
+  return 'needed';
+}
+
+/** Does this request wait for its media release before work starts or is delivered? Older requests never do. */
+export function releaseBlocks(req) {
+  return Number(req.release_required) === 1 && ['needed', 'uploaded', 'changes'].includes(req.release_state);
+}
+/** In flight from before the rule: a release would be good, but nothing waits for it. */
+export function releaseLegacy(req) {
+  return req.release_required == null && req.status !== 'draft' && ['needed', 'uploaded', 'changes'].includes(req.release_state);
+}
+
+/**
+ * Who sees the signed releases (they hold personal data): the requester, the approver, the assignee, and marketing
+ * leads and admins. Never the rest of the marketing team, followers or project collaborators.
+ */
+export function canSeeReleases(me, req) {
+  const rel = relation(me, req);
+  return rel.requester || rel.approver || rel.assignee || rel.lead;
+}
+/** Who adds releases (or says none are needed): the requester while the request is open; the assignee and leads too. */
+export function canEditReleases(me, req) {
+  if (me.active === false || !STATUSES[req.status]?.open) return false;
+  const rel = relation(me, req);
+  return rel.requester || (req.status !== 'draft' && (rel.assignee || rel.lead));
+}
+/** Who checks them ("Release verified" / "Needs a different release"): a marketing lead or admin, or the assignee; never on their own request. */
+export function canCheckReleases(me, req) {
+  if (me.active === false || req.status === 'draft' || !STATUSES[req.status]?.open) return false;
+  const rel = relation(me, req);
+  return !rel.requester && (rel.lead || (rel.assignee && atLeast(me.role, 'marketing')));
+}

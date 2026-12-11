@@ -44,7 +44,10 @@ import {
   tipsFor,
   readQuantity,
   QTY_UNKNOWN,
+  mediaReleaseNeeded,
 } from '../shared/catalog.js';
+import { releaseStateOf } from '../shared/workflow.js';
+import { releaseSection, releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 import { briefDoc } from '../lib/brief-ui.js';
 import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
 import {
@@ -68,6 +71,7 @@ const TOP_STEP = {
   department: SI.timing,
   watchers: SI.timing,
   references: SI.references,
+  media_release: SI.details,
 };
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -371,6 +375,63 @@ async function wizard(main, ctx, ref) {
   /** The questions shown now in a step (retired questions and the old "Describe it" text are never asked). */
   const stepQs = (i) => askedFields(type, s.brief).filter((f) => SI[stepOf(f)] === i);
 
+  // Media release (README "Media releases"): needed or not follows the answers as they're typed; the files, the
+  // confirmation and the check come from the Worker (payload.release). Drafts save without it; submitting needs it.
+  let relServer = payload.release || {};
+  let relForms = 0;
+  loadReleaseForms().then((f) => {
+    relForms = f.templates.filter((t) => t.active).length;
+    paintTips();
+  });
+  const relLocal = () => {
+    const need = mediaReleaseNeeded(type, s.brief);
+    const state = releaseStateOf({
+      needed: need.needed,
+      none: !!relServer.none,
+      files: relServer.count || 0,
+      confirmed: !!relServer.confirmed_at,
+      review: relServer.review?.decision || null,
+    });
+    return { ...relServer, needed: need.needed, why: need.why, state, can_edit: relServer.can_edit !== false };
+  };
+  const relUi = releaseSection({
+    ref: r.ref,
+    get: () => ({ release: relLocal() }),
+    set: (d) => {
+      relServer = d.release || {};
+      if (s.errors.media_release && !relUi.problem()) delete s.errors.media_release;
+      paintRelease();
+      renderSteps();
+      paintTips();
+    },
+    names: () => names,
+    me: () => store.me,
+    rerender: () => paintRelease(),
+    // Save the brief first, so the Worker knows this work needs a release.
+    before: async () => {
+      if (isDraft && (s.dirty || timer)) await queueSave();
+    },
+  });
+  function paintRelease() {
+    const el = form.querySelector('#media-release');
+    const html2 = String(relUi.render({ error: s.errors.media_release || '' }));
+    if (!el) {
+      if (html2 && (s.step === SI.details || s.editing === SI.details)) rerenderKeepFocus();
+      return;
+    }
+    const a = document.activeElement;
+    const id = a && el.contains(a) ? a.id || (a.dataset.relTemplate ? `[data-rel-template="${a.dataset.relTemplate}"]` : '') : '';
+    const mode = a && a.matches?.('[data-rel-mode]') ? a.value : '';
+    el.outerHTML = html2 || '';
+    const back = mode
+      ? form.querySelector(`[data-rel-mode][value="${mode}"]`)
+      : id
+        ? form.querySelector(id.startsWith('[') ? id : `#${CSS.escape(id)}`)
+        : null;
+    back?.focus({ preventScroll: true });
+  }
+  const releaseProblem = () => relUi.problem();
+
   setTitle(isDraft ? `New ${type.name.toLowerCase()}` : `Edit ${r.ref}`);
   main.innerHTML = String(
     html`<div class="page wiz-page">
@@ -467,7 +528,13 @@ async function wizard(main, ctx, ref) {
     }
     return e;
   }
-  const allErrors = () => Object.assign({}, ...STEPS.slice(0, -1).map((_, i) => stepErrors(i)));
+  const allErrors = () => {
+    const e = Object.assign({}, ...STEPS.slice(0, -1).map((_, i) => stepErrors(i)));
+    // The media release doesn't stop "Continue" (drafts save without it), only submitting.
+    const rp = releaseProblem();
+    if (rp) e.media_release = rp;
+    return e;
+  };
   /** About how long the steps from `from` on take, in whole minutes (at least 1). */
   const minutesLeft = (from) => {
     let secs = 0;
@@ -1164,6 +1231,7 @@ ${v ?? ''}</textarea>
     else {
       const qs = stepQs(s.step);
       inner = qs.length ? stepFields(s.step) : html`<p class="muted">No questions here for this kind of request. Continue.</p>`;
+      if (s.step === SI.details) inner = html`${inner}${relUi.render({ error: s.errors.media_release || '' })}`;
     }
     body.innerHTML = String(
       html`<div class="step-intro">
@@ -1187,6 +1255,7 @@ ${v ?? ''}</textarea>
       files: s.files.length,
       dueDate: s.due_date,
       today,
+      releaseTemplates: relForms,
     });
     if (!tips.length) return '';
     return html`<aside class="tip-box" aria-label="Tips">
@@ -1806,6 +1875,7 @@ ${v ?? ''}</textarea>
             </div>`
           : ''
       }
+      ${releaseSummaryHtml(errs)}
       ${briefDoc(type, {
         title: s.title,
         project: s.projects.find((p) => p.ref === s.project)?.name || '',
@@ -1837,6 +1907,21 @@ ${v ?? ''}</textarea>
         </ol>
       </div>`;
   }
+  // The media release on the summary: where it stands, and a way back to it.
+  function releaseSummaryHtml(errs) {
+    const rl = relLocal();
+    if (!rl.needed) return '';
+    const err = errs.media_release;
+    return html`<div class="rel-summary ${err ? 'bad' : ''}" data-field="media_release">
+      <div>
+        <p><strong>Media release</strong> ${releaseChip(rl.state)}</p>
+        <p class="small ${err ? 'bad-text' : 'muted'}">
+          ${err || (rl.none ? `No identifiable people or private locations: “${rl.none_reason || ''}”` : `${rl.count} signed release${rl.count === 1 ? '' : 's'} added. Marketing checks ${rl.count === 1 ? 'it' : 'them'} before work starts.`)}
+        </p>
+      </div>
+      <button type="button" class="btn sm" data-fix-release>${icon('edit', 16)}${err ? 'Add it' : 'Change'}</button>
+    </div>`;
+  }
   // Editing one section of the summary in place: that step's questions, then "Done" back to the summary.
   function editInPlaceHtml() {
     const i = s.editing;
@@ -1847,7 +1932,9 @@ ${v ?? ''}</textarea>
           ? timingHtml()
           : i === SI.references
             ? filesHtml()
-            : stepFields(i);
+            : i === SI.details
+              ? html`${stepFields(i)}${relUi.render({ error: s.errors.media_release || '' })}`
+              : stepFields(i);
     return html`<section class="edit-in-place" aria-labelledby="eip-h">
       <div class="bd-head">
         <h3 id="eip-h" tabindex="-1">${icon('edit', 18)}Editing: ${STEPS[i].label}</h3>
@@ -2002,7 +2089,9 @@ ${v ?? ''}</textarea>
       scheduleSave();
       renderSide();
       paintTips();
-      if (e.type === 'change' && deps.has(f.id)) rerenderKeepFocus();
+      const relNow = mediaReleaseNeeded(type, s.brief).needed;
+      if (e.type === 'change' && (deps.has(f.id) || relNow !== relWas)) rerenderKeepFocus();
+      relWas = relNow;
       return;
     }
     const top = t.dataset.top;
@@ -2031,8 +2120,10 @@ ${v ?? ''}</textarea>
     renderSide();
     paintTips();
   }
+  let relWas = mediaReleaseNeeded(type, s.brief).needed;
   form.addEventListener('input', onInput);
   form.addEventListener('change', onInput);
+  relUi.wire(form);
   // Picked from the Yondr directory (people-picker.js): learn the name; a picked follower is added straight away.
   form.addEventListener('people:select', (e) => {
     const { email, name } = e.detail || {};
@@ -2077,6 +2168,14 @@ ${v ?? ''}</textarea>
       return main.querySelector('#eip-h')?.focus();
     }
     if ('editDone' in b.dataset) return closeEditInPlace();
+    if ('fixRelease' in b.dataset) {
+      s.editing = SI.details;
+      renderBody();
+      return (
+        form.querySelector('#media-release')?.scrollIntoView({ block: 'start' }),
+        form.querySelector('#media-release input')?.focus()
+      );
+    }
     if ('profileConfirm' in b.dataset) return confirmProfile(b);
     if ('suggestManager' in b.dataset) {
       s.pcOpen = true;

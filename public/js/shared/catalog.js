@@ -31,7 +31,7 @@
 /**
  * @typedef {{ id: string, category: string, name: string, summary: string, icon: string, keywords: string[],
  *   requiresApproval: boolean, deliverables: string, fields: Field[], adLibrary?: boolean, titleExample?: string,
- *   departments?: string[], verticals?: string[] }} RequestType
+ *   departments?: string[], verticals?: string[], needsMediaRelease?: boolean }} RequestType
  */
 
 // How many to print or order (owner, Dec 2026: "unknown should be an option, and people just put a number in"): a
@@ -314,6 +314,20 @@ const countFields = (units) => [
   },
 ];
 
+// "Will we film or photograph people for this?" on types that sometimes make new photos or video. Yes means signed
+// media releases before work starts (MEDIA_RELEASE_RULES). Field id `new_media` (stable: stored in briefs).
+const newMedia = (showIf) => ({
+  id: 'new_media',
+  label: 'Will we film or photograph people for this?',
+  type: 'cards',
+  required: true,
+  options: [
+    { value: 'yes', label: 'Yes, new photos or video' },
+    { value: 'no', label: 'No' },
+  ],
+  help: 'If yes, we ask for the signed media releases before work starts.',
+  ...(showIf ? { showIf } : {}),
+});
 const yesNo = [
   { value: 'yes', label: 'Yes' },
   { value: 'no', label: 'No' },
@@ -1046,6 +1060,7 @@ export const TYPES = [
           { value: 'have', label: 'I have creative, just run it' },
         ],
       },
+      newMedia({ field: 'creative_ready', equals: 'new' }),
       {
         id: 'tracking',
         label: 'Tracking needed',
@@ -1188,6 +1203,7 @@ export const TYPES = [
       { id: 'post_count', label: 'How many posts?', type: 'number', min: 1, max: 50, retired: true },
       { id: 'post_date', label: 'Post date', type: 'date', weight: 2 },
       { id: 'tags', label: 'Accounts to tag, hashtags', type: 'text', weight: 1 },
+      newMedia(),
       { id: 'content_idea', step: 'message', label: 'What should the posts say or show?', type: 'textarea', weight: 3 },
     ],
   },
@@ -1267,6 +1283,7 @@ export const TYPES = [
         weight: 1,
         showIf: { field: 'kit_items', in: ['Swag / giveaways'] },
       },
+      newMedia({ field: 'kit_items', in: ['Screen or video loop'] }),
       { id: 'ship_to', label: 'Ship to (venue or advance warehouse)', type: 'address', required: true },
       {
         id: 'ship_by',
@@ -1414,6 +1431,7 @@ export const TYPES = [
           'Paid promotion',
         ],
       },
+      newMedia({ field: 'webinar_support', in: ['Recording and follow-up'] }),
       { id: 'registration_goal', label: 'Registration goal', type: 'number', min: 0, weight: 1 },
     ],
   },
@@ -1425,6 +1443,7 @@ export const TYPES = [
     name: 'Video or animation',
     icon: 'film',
     requiresApproval: true,
+    needsMediaRelease: true,
     summary: 'Testimonials, explainers, event recaps, social clips, animation and edits of existing footage.',
     keywords: [
       'video',
@@ -1509,6 +1528,7 @@ export const TYPES = [
     name: 'Photography',
     icon: 'camera',
     requiresApproval: true,
+    needsMediaRelease: true,
     summary: 'A photo shoot at a school, venue or event, headshots or product photography.',
     keywords: ['photo', 'photography', 'photoshoot', 'shoot', 'headshot', 'pictures', 'images', 'product photos', 'event photos'],
     deliverables: 'Edited photos in a shared folder, released for the uses listed.',
@@ -1629,6 +1649,7 @@ export const TYPES = [
     fields: [
       { id: 'description', label: 'Describe what you need', type: 'textarea', required: true },
       { id: 'format', label: 'What format do you picture?', type: 'text', weight: 2 },
+      newMedia(),
       { id: 'budget', label: 'Budget, if any', type: 'money', weight: 1 },
     ],
   },
@@ -2152,6 +2173,58 @@ export function regionsFor(region) {
   return [...out];
 }
 
+// ------------------------------------------------------------------ media releases
+// Owner, 11 Dec 2026: "make it mandatory for the requestor to upload the correct media release before we can create
+// any video or photography assets." THE LIST of work that makes new photography or video, so needs signed media
+// releases (README "Media releases"). Each rule: a whole type (`needsMediaRelease: true` on the type), a type when its
+// answers say so, or the shared `new_media` question ("Will we film or photograph people for this?") answered Yes.
+// Add a rule here to cover more work; the brief, the submit check and the verify gate all follow it.
+/** @type {{ type?: string, field?: string, when?: (a: any) => boolean, why: string }[]} */
+export const MEDIA_RELEASE_RULES = [
+  { type: 'video', why: 'Video or animation' },
+  { type: 'photography', why: 'Photography' },
+  {
+    type: 'case_study',
+    when: (a) => any(a.formats, ['Video']) || a.photos_available === 'No, we need a shoot',
+    why: 'A video or a new photo shoot for the case study',
+  },
+  { type: 'event_support', when: (a) => any(a.support_needed, ['Photography']), why: 'Event photography' },
+  { field: 'new_media', when: (a) => a.new_media === 'yes', why: 'New photos or video' },
+];
+// The choice for work where nobody identifiable appears (a product-only shot, a pure animation): no release needed,
+// and the approver and marketing see it flagged.
+export const RELEASE_NONE_LABEL = 'No identifiable people or private locations';
+// Signed releases: PDF or a photo of the signed page.
+export const RELEASE_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+export const RELEASE_FILE_ACCEPT =
+  '.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif';
+// Official templates: PDF or Word.
+export const TEMPLATE_FILE_TYPES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/msword',
+];
+export const TEMPLATE_FILE_ACCEPT = '.pdf,.docx,.doc,' + TEMPLATE_FILE_TYPES.join(',');
+
+/**
+ * Does this brief make new photography or video, so it needs signed media releases? Pure (browser and Worker).
+ * @returns {{ needed: boolean, why: string }}
+ */
+export function mediaReleaseNeeded(type, answers) {
+  if (!type) return { needed: false, why: '' };
+  const a = answers || {};
+  for (const r of MEDIA_RELEASE_RULES) {
+    if (r.type && r.type !== type.id) continue;
+    if (r.type && !r.when && !type.needsMediaRelease) continue;
+    if (r.field) {
+      const f = type.fields.find((x) => x.id === r.field);
+      if (!f || !holds(f.showIf, a)) continue;
+    }
+    if (!r.when || r.when(a)) return { needed: true, why: r.why };
+  }
+  return { needed: false, why: '' };
+}
+
 // ------------------------------------------------------------------ tips
 // Short tips beside each step that change with the kind of work, the requester's vertical, the step and what has been
 // filled in so far. Plain advice in Yondr's voice: no statistics, no claims, nothing a requester could take as a rule
@@ -2235,6 +2308,17 @@ export const TIPS = [
   { step: 'details', types: ['video'], field: 'footage_link', text: 'Have footage already? A link can save a shoot.' },
   { step: 'details', types: ['social_media'], text: 'Planning to tag a partner or a school? Check they’re happy to be tagged first.' },
   { step: 'details', when: PRINTED, text: 'Printed pieces need time at the printer. Leave room for it in your date.' },
+  {
+    step: 'details',
+    field: 'media_release',
+    when: (a, c) => mediaReleaseNeeded(c.type, a).needed,
+    text: 'Everyone who appears signs a media release (or their parent or guardian). Upload the signed copies here, so work can start as soon as it’s approved.',
+  },
+  {
+    step: 'details',
+    when: (a, c) => mediaReleaseNeeded(c.type, a).needed && !c.releaseTemplates,
+    text: 'Don’t have the form yet? Ask the Operations team for the current media release form.',
+  },
   // Message
   {
     step: 'message',
@@ -2304,7 +2388,7 @@ export const TIPS = [
 ];
 /**
  * The tips for a step now, most specific first.
- * @param {{ type: any, step: string, answers?: any, vertical?: string, files?: number, dueDate?: string, today?: string }} c
+ * @param {{ type: any, step: string, answers?: any, vertical?: string, files?: number, dueDate?: string, today?: string, releaseTemplates?: number }} c
  * @param {number} [limit]
  * @returns {{ text: string, field?: string }[]}
  */

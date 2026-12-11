@@ -19,9 +19,14 @@
 //      "Is it complete?" (GET /link/requests/<link_id>/status) is Worker to Worker again (no titles, no people): the cron
 //      and page views use it to mark the request "ready to deliver" for the assignee to confirm.
 //
+// Media releases (README "Media releases"): a request that waits for its signed releases to be verified gets its
+// project only once they are ('held' until then; src/lib/releases.ts releases it). Tasks never gets the releases or
+// anything in them: only "Media release: Verified ✓" as a line of the brief, and `media_release: 'verified'`.
+//
 // Anything going wrong (no binding, a timeout, an error) never fails the request's own change: creation is queued and
 // retried with back-off (1, 5, 15, 60 minutes, then hourly; failed after 24 tries), progress shows the request's status.
 import { formatAnswer, TYPE_BY_ID, visibleFields } from '../../public/js/shared/catalog.js';
+import { releaseBlocks } from '../../public/js/shared/workflow.js';
 import { now, parse } from './http';
 import { notify } from './notify';
 import { quietly } from './resilience';
@@ -38,7 +43,7 @@ let lastSweep = 0;
 export type TasksLink = {
   request_id: number;
   link_id: string;
-  state: 'pending' | 'created' | 'failed';
+  state: 'pending' | 'created' | 'failed' | 'held';
   approved_by: string;
   attempts: number;
   next_try_at: string | null;
@@ -98,7 +103,11 @@ export async function payloadFor(env: Env, r: any, link: TasksLink) {
     requester: r.requester_email,
     approver: link.approved_by,
     assignees: [r.assignee_email].filter(Boolean),
-    brief: briefForTasks(r.type_id, parse(r.brief, {})),
+    brief: [
+      ...briefForTasks(r.type_id, parse(r.brief, {})),
+      ...(r.release_state === 'verified' ? [{ label: 'Media release', value: 'Verified ✓' }] : []),
+    ].slice(0, 60),
+    media_release: r.release_state === 'verified' ? 'verified' : null,
     // Links only: a file stays in Marketing Requests (its own permission check), a library asset in the library.
     files: files.map((f: any) =>
       f.library_asset_id
@@ -133,11 +142,14 @@ async function callLink(env: Env, path: string, init: RequestInit = {}) {
 /** At approval: queue the project (one row per request) and try at once. Never throws. */
 export async function queueTasksProject(env: Env, ctx: ExecutionContext | undefined, r: any, approvedBy: string) {
   const ts = now();
+  // Waiting for a verified media release: the project is held until then (releaseTasksHold).
+  const held = releaseBlocks(r);
   await env.DB.prepare(
-    `INSERT OR IGNORE INTO tasks_links (request_id, link_id, state, approved_by, next_try_at, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO tasks_links (request_id, link_id, state, approved_by, next_try_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(r.id, crypto.randomUUID(), approvedBy, ts, ts, ts)
+    .bind(r.id, crypto.randomUUID(), held ? 'held' : 'pending', approvedBy, held ? null : ts, ts, ts)
     .run();
+  if (held) return;
   // Awaited (at most the 4 s timeout): the approver's page then shows the project at once. A failure only queues it.
   await quietly('tasks project', () => pushRequest(env, r.id));
 }
@@ -145,9 +157,16 @@ export async function queueTasksProject(env: Env, ctx: ExecutionContext | undefi
 /** Send (or re-send) a request to Tasks. Returns the row afterwards. Idempotent on Tasks' side (link_id). */
 export async function pushRequest(env: Env, requestId: number): Promise<TasksLink | null> {
   const link = await env.DB.prepare('SELECT * FROM tasks_links WHERE request_id = ?').bind(requestId).first<TasksLink>();
-  if (!link || link.state === 'failed') return link;
+  if (!link || link.state === 'failed' || link.state === 'held') return link;
   const r = await env.DB.prepare('SELECT * FROM requests WHERE id = ?').bind(requestId).first<any>();
   if (!r) return link;
+  // Never before the media release is verified (a project created before a new release was added keeps going).
+  if (link.state === 'pending' && releaseBlocks(r)) {
+    await env.DB.prepare("UPDATE tasks_links SET state = 'held', next_try_at = NULL, updated_at = ? WHERE request_id = ?")
+      .bind(now(), requestId)
+      .run();
+    return { ...link, state: 'held' };
+  }
   const ts = now();
   try {
     const res = await callLink(env, '/link/requests', { method: 'POST', body: JSON.stringify(await payloadFor(env, r, link)) });
@@ -185,6 +204,16 @@ export async function pushRequest(env: Env, requestId: number): Promise<TasksLin
       .run();
   }
   return env.DB.prepare('SELECT * FROM tasks_links WHERE request_id = ?').bind(requestId).first<TasksLink>();
+}
+
+/** The media release is verified (or no longer needed): create the held project now. Never throws. */
+export async function releaseTasksHold(env: Env, requestId: number) {
+  const res = await env.DB.prepare(
+    "UPDATE tasks_links SET state = 'pending', next_try_at = ?, updated_at = ? WHERE request_id = ? AND state = 'held'",
+  )
+    .bind(now(), now(), requestId)
+    .run();
+  if (res.meta.changes) await quietly('tasks project', () => pushRequest(env, requestId));
 }
 
 /** New people on a linked request (assigned later): keep the Tasks project in step. Never throws. */
@@ -278,7 +307,8 @@ export async function tasksPanel(env: Env, ctx: ExecutionContext | undefined, re
   // Due for a retry: try now (one call), so the page doesn't wait for the cron.
   if (link.state === 'pending' && (!link.next_try_at || link.next_try_at <= now()))
     link = (await quietly('tasks retry', () => pushRequest(env, r.id), link)) || link;
-  if (link.state !== 'created') return { linked: true, state: link.state, attempts: link.attempts };
+  if (link.state !== 'created')
+    return { linked: true, state: link.state, attempts: link.attempts, held_for_release: link.state === 'held' };
   let progress: any = null;
   const cookie = forwardCookie(request.headers.get('cookie'), isStaging(env));
   if (cookie) {

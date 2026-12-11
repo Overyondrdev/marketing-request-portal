@@ -2,6 +2,8 @@
 //   People   roles (admins only; owners locked), approvers, managers, departments, active
 //   Routing  per request type: on/off, who gets approved work, whether approval is needed
 //   Process  process settings (PROCESS_SETTINGS in shared/workflow.js): admins change them, leads see them
+//   Media release forms  the official release templates and the Operations contact (admins change them; README
+//            "Media releases"), and open requests that need a release
 //   Audit    who changed what
 
 import { api } from '../lib/api.js';
@@ -21,14 +23,17 @@ import {
   nameOf,
   person,
   fmtDateTime,
+  plural,
 } from '../lib/ui.js';
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
-import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID } from '../shared/catalog.js';
+import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
+import { releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 
 const TABS = [
   ['people', 'People', 'users'],
   ['types', 'Routing', 'route'],
   ['process', 'Process', 'settings'],
+  ['releases', 'Media release forms', 'camera'],
   ['audit', 'Audit log', 'clipboard'],
 ];
 const ROLE_HINT = {
@@ -67,6 +72,7 @@ export default async function (main, ctx) {
   const out = main.querySelector('[data-out]');
   if (tab === 'types') return routing(out);
   if (tab === 'process') return processTab(out);
+  if (tab === 'releases') return releasesTab(out);
   return peopleTab(out, tab === 'audit');
 }
 
@@ -723,6 +729,284 @@ async function processTab(out) {
     } catch (err) {
       toast(err.message, { error: true });
       draw();
+    }
+  });
+}
+
+// ------------------------------------------------------------------ media release forms
+// The official release forms requesters download on the brief (owners and admins upload them; never deleted, only
+// switched off), the Operations contact requesters can ask while there are none, and open requests that need a release.
+async function releasesTab(out) {
+  let d, q;
+  try {
+    [d, q] = await Promise.all([api.get('/api/release-templates'), api.get('/api/admin/releases')]);
+  } catch (e) {
+    out.innerHTML = String(empty('We couldn’t load the media release forms', e.message, { art: 'alert' }));
+    return;
+  }
+  const can = d.can_manage;
+  const nm = (e) => nameOf(e, { ...d.names, ...q.names });
+  const putFile = async (path, file) => {
+    const res = await fetch(path, {
+      method: 'PUT',
+      headers: { 'x-requested-with': 'mrp', 'content-type': file.type || 'application/octet-stream' },
+      body: file,
+      credentials: 'same-origin',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'The upload failed.');
+    return data;
+  };
+  const draw = () => {
+    const active = d.templates.filter((t) => t.active);
+    out.innerHTML = String(
+      html`<p class="lede small muted routing-lede">
+          Work that makes new photos or video needs signed media releases before it starts. Requesters download these forms on the brief,
+          upload the signed copies, and a marketing lead, admin or the assignee checks them.
+          ${can ? '' : 'Only owners and admins change the forms and the Operations contact.'}
+        </p>
+        ${
+          !active.length
+            ? html`<div class="rel-setup-banner" role="status">
+                ${icon('info', 18)}<span
+                  >No release forms yet, so the brief tells requesters: “Ask the Operations team for the current media release form.”
+                  ${can ? 'Upload the forms below to offer them as downloads instead.' : ''}</span
+                >
+              </div>`
+            : ''
+        }
+        <section class="card pad rel-admin" aria-labelledby="rf-h">
+          <div class="card-head">
+            <h2 id="rf-h">Release forms</h2>
+            <span class="small muted">${plural(active.length, 'active form')}</span>
+          </div>
+          ${
+            d.templates.length
+              ? html`<ul class="rel-tpl-list">
+                  ${d.templates.map(
+                    (t) =>
+                      html`<li class="rel-tpl ${t.active ? '' : 'off'}" data-tpl="${t.id}">
+                        <div class="rel-tpl-main">
+                          <p><strong>${t.title}</strong> ${t.active ? '' : html`<span class="badge t-muted plain">Switched off</span>`}</p>
+                          ${t.note ? html`<p class="small">${t.note}</p>` : ''}
+                          <p class="tiny muted">
+                            <a href="/api/release-templates/${t.id}" download>${t.file_name}</a> · ${bytesText(t.size)} ·
+                            ${t.updated_at ? `updated by ${nm(t.updated_by)} ${ago(t.updated_at)}` : `added by ${nm(t.created_by)} ${ago(t.created_at)}`}
+                          </p>
+                        </div>
+                        ${
+                          can
+                            ? html`<div class="btn-row">
+                                <button type="button" class="btn sm ghost" data-tpl-edit="${t.id}" aria-label="Edit ${t.title}">
+                                  ${icon('edit', 16)}Edit
+                                </button>
+                                <label class="btn sm ghost" for="tf-${t.id}"
+                                  >${icon('upload', 16)}Replace file<input
+                                    id="tf-${t.id}"
+                                    type="file"
+                                    class="visually-hidden"
+                                    accept="${TEMPLATE_FILE_ACCEPT}"
+                                    data-tpl-file="${t.id}"
+                                /></label>
+                                <label class="switch small"
+                                  ><input
+                                    type="checkbox"
+                                    role="switch"
+                                    data-tpl-active="${t.id}"
+                                    ${t.active ? 'checked' : ''}
+                                    aria-label="${t.title} offered on the brief"
+                                  /><span></span>Offered</label
+                                >
+                              </div>`
+                            : ''
+                        }
+                      </li>`,
+                  )}
+                </ul>`
+              : html`<p class="small muted">None yet.</p>`
+          }
+          ${
+            can
+              ? html`<form class="rel-tpl-new" data-tpl-new novalidate>
+                  <h3 class="h-small">Add a form</h3>
+                  <div class="rel-tpl-grid">
+                    <div class="field">
+                      <label class="label" for="tn-title">Name</label>
+                      <input class="input" id="tn-title" name="title" maxlength="80" required placeholder="e.g. Adult release" />
+                    </div>
+                    <div class="field">
+                      <label class="label" for="tn-note">When to use it</label>
+                      <input
+                        class="input"
+                        id="tn-note"
+                        name="note"
+                        maxlength="300"
+                        placeholder="e.g. For adults who appear in photos or video"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="label" for="tn-file">File <span class="opt">PDF or Word</span></label>
+                      <input class="input" id="tn-file" name="file" type="file" accept="${TEMPLATE_FILE_ACCEPT}" required />
+                    </div>
+                  </div>
+                  <button type="submit" class="btn primary sm">${icon('upload', 16)}Add the form</button>
+                </form>`
+              : ''
+          }
+        </section>
+        <section class="card pad rel-admin" aria-labelledby="ro-h">
+          <div class="card-head"><h2 id="ro-h">Operations contact for media releases</h2></div>
+          <p class="small muted">
+            While there are no forms here, requesters can ask this person or team for the current form (they get an email and a
+            notification). With nobody set, the brief shows the advice without a button.
+          </p>
+          ${
+            d.ops_contact
+              ? html`<p class="rel-contact">
+                  ${icon('user', 16)}<strong>${d.ops_contact.name || d.ops_contact.email}</strong>
+                  <span class="small muted">${d.ops_contact.email}</span>
+                </p>`
+              : html`<p class="small"><strong>Not set.</strong></p>`
+          }
+          ${
+            can
+              ? html`<form class="rel-contact-form" data-contact novalidate>
+                  <label class="label" for="ro-email">Person or team address</label>
+                  <div class="rel-contact-row">
+                    <input
+                      class="input"
+                      id="ro-email"
+                      name="email"
+                      type="email"
+                      data-people
+                      autocomplete="off"
+                      placeholder="Type a name, or a team email"
+                      value="${d.ops_contact?.email || ''}"
+                    />
+                    <button type="submit" class="btn sm primary">Save</button>
+                    ${d.ops_contact ? html`<button type="button" class="btn sm ghost" data-contact-clear>Clear</button>` : ''}
+                  </div>
+                </form>`
+              : ''
+          }
+        </section>
+        <section class="card pad rel-admin" aria-labelledby="rq-h">
+          <div class="card-head">
+            <h2 id="rq-h">Open requests with photos or video</h2>
+            <span class="small muted">${plural(q.items.length, 'request')}</span>
+          </div>
+          ${
+            q.items.length
+              ? html`<ul class="rel-queue">
+                  ${q.items.map(
+                    (x) =>
+                      html`<li>
+                        <a href="/requests/${x.ref}" data-link><span class="ref">${x.ref}</span> ${x.title || 'Untitled request'}</a>
+                        <span class="small muted"
+                          >${x.type_name} · ${nm(x.requester_email)}${x.assignee_email ? ` → ${nm(x.assignee_email)}` : ''}</span
+                        >
+                        <span class="rel-queue-tags"
+                          >${releaseChip(x.release_state, { short: true })}${x.legacy ? html`<span class="badge t-muted plain" title="Started before releases were required: nothing waits for it">Started before the rule</span>` : ''}</span
+                        >
+                      </li>`,
+                  )}
+                </ul>`
+              : html`<p class="small muted">None right now.</p>`
+          }
+        </section>`,
+    );
+  };
+  const bytesText = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  draw();
+  const done = (nd, msg) => {
+    d = nd;
+    loadReleaseForms(true);
+    draw();
+    if (msg) toast(msg);
+  };
+  out.addEventListener('submit', async (e) => {
+    const f = e.target;
+    if (f.matches('[data-tpl-new]')) {
+      e.preventDefault();
+      const title = f.title.value.trim();
+      const file = f.file.files[0];
+      if (title.length < 2 || !file) return toast('Add a name and the file.', { error: true });
+      const btn = f.querySelector('[type=submit]');
+      btn.disabled = true;
+      try {
+        done(
+          await putFile(
+            `/api/release-templates?title=${encodeURIComponent(title)}&note=${encodeURIComponent(f.note.value.trim())}&name=${encodeURIComponent(file.name)}`,
+            file,
+          ),
+          `${title} added. Requesters can download it on the brief.`,
+        );
+      } catch (err) {
+        toast(err.message, { error: true });
+        btn.disabled = false;
+      }
+    } else if (f.matches('[data-contact]')) {
+      e.preventDefault();
+      const email = f.email.value.trim().toLowerCase();
+      try {
+        done(
+          await api.put('/api/admin/release-contact', { email: email || null }),
+          email ? 'Operations contact saved.' : 'Operations contact cleared.',
+        );
+      } catch (err) {
+        toast(err.message, { error: true });
+      }
+    }
+  });
+  out.addEventListener('change', async (e) => {
+    const t = e.target;
+    try {
+      if (t.dataset.tplActive) {
+        done(
+          await api.patch(`/api/release-templates/${t.dataset.tplActive}`, { active: t.checked }),
+          t.checked ? 'Offered on the brief again.' : 'Switched off. Requests that used it keep it.',
+        );
+        out.querySelector(`[data-tpl-active="${t.dataset.tplActive}"]`)?.focus();
+      } else if (t.dataset.tplFile && t.files?.[0]) {
+        done(
+          await putFile(`/api/release-templates/${t.dataset.tplFile}/file?name=${encodeURIComponent(t.files[0].name)}`, t.files[0]),
+          'File replaced.',
+        );
+      }
+    } catch (err) {
+      toast(err.message, { error: true });
+      draw();
+    }
+  });
+  out.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if ('contactClear' in b.dataset) {
+      try {
+        done(await api.put('/api/admin/release-contact', { email: null }), 'Operations contact cleared.');
+      } catch (err) {
+        toast(err.message, { error: true });
+      }
+    } else if (b.dataset.tplEdit) {
+      const t = d.templates.find((x) => x.id === b.dataset.tplEdit);
+      const v = await dialog({
+        title: `Edit ${t.title}`,
+        body: html`<div class="field">
+            <label class="label" for="te-title">Name</label
+            ><input class="input" id="te-title" name="title" maxlength="80" required value="${t.title}" />
+          </div>
+          <div class="field">
+            <label class="label" for="te-note">When to use it</label
+            ><input class="input" id="te-note" name="note" maxlength="300" value="${t.note || ''}" />
+          </div>`,
+        confirm: 'Save',
+      });
+      if (!v) return;
+      try {
+        done(await api.patch(`/api/release-templates/${t.id}`, { title: v.title, note: v.note }), 'Saved.');
+      } catch (err) {
+        toast(err.message, { error: true });
+      }
     }
   });
 }

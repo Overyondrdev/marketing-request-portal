@@ -61,6 +61,14 @@ export const TEST_PEOPLE = {
     role: 'requester',
     manager: 'morgan.manager@overyondr.com',
   },
+  // The Operations contact for media release forms (People & routing → Media release forms) in the demo.
+  olive: {
+    email: 'olive.ops@overyondr.com',
+    name: 'Olive Operations',
+    title: 'Operations Manager',
+    department: 'Operations',
+    role: 'requester',
+  },
   kai: {
     email: 'kai.partnerships@overyondr.com',
     name: 'Kai Partnerships',
@@ -107,4 +115,5 @@ export const TEST_DIRECTORY = {
   'dana.designer@overyondr.com': { title: 'Senior Designer', team: 'Marketing', manager: 'lee.lead@overyondr.com' },
   'casey.copy@overyondr.com': { title: 'Content Lead', team: 'Marketing', manager: 'lee.lead@overyondr.com' },
   'lee.lead@overyondr.com': { title: 'Head of Marketing', team: 'Marketing' },
+  'olive.ops@overyondr.com': { title: 'Operations Manager', team: 'Operations' },
 };

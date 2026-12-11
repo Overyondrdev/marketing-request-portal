@@ -27,6 +27,10 @@ const FAQ = [
     'Once your request is approved, the marketing team plans the work as a project in Yondr Tasks, with your brief and files. The box shows how far along it is: the status, how much is done, the next due date and a link to open it in Tasks. If you can’t see the project in Tasks, the box shows your request’s own status instead. When everything in Tasks is done, the person working on it sends you the work here for review, as usual.',
   ],
   [
+    'Why does my video or photo request ask for a media release?',
+    'Before we film or photograph anyone, everyone who appears signs a media release (or their parent or guardian). On the brief, download the form that applies, upload the signed copies and confirm they’re signed. If no identifiable people or private locations appear (a product-only shot, a pure animation), choose that and say why. A draft saves without it, but you can’t submit until it’s there. The marketing team checks it’s the right release before work starts; if it isn’t, they tell you which one is needed. No form on the brief yet? Ask the Operations team for the current media release form. Only you, your approver, the person doing the work and marketing leads can open the signed releases.',
+  ],
+  [
     'How do I know when my request will be ready?',
     'When someone in marketing starts your request, they estimate the date it will be ready. You see that date on the request and get a notification, and again if the estimate changes. If it is later than the date you asked for, it is flagged so you can talk it through in the request.',
   ],
