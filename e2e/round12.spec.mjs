@@ -52,6 +52,20 @@ async function settle(page) {
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** Open the brief's Details step (a draft reopens on the step it was left on). */
+async function toDetails(page) {
+  await expect(page.locator('#step-h')).toBeVisible();
+  const here = page.getByRole('button', { name: 'Step 2: Details (this step)' });
+  if (await here.count()) return;
+  const card = page.locator('[data-profile-card]');
+  if (await card.count()) {
+    const toggle = card.locator('[data-pc-toggle]');
+    if ((await toggle.getAttribute('aria-expanded')) === 'true') await card.getByRole('button', { name: 'These are right' }).click();
+  }
+  await page.getByRole('button', { name: /^Step 2: Details/ }).click();
+  await expect(here).toHaveCount(1);
+}
+
 async function draft(page, title, brief) {
   const r = await page.context().request.post('/api/requests', { headers: H, data: { type_id: 'collateral', title } });
   const { request } = await r.json();
@@ -79,10 +93,7 @@ for (const width of [1280, 375]) {
     // An older answer written as text is tidied when the draft opens.
     const ref = await draft(page, `Open house one-pager (${width})`, { print_qty: '1,500 copies' });
     await page.goto(`/requests/${ref}/edit`);
-    const card = page.locator('[data-profile-card]');
-    const toggle = card.locator('[data-pc-toggle]');
-    if ((await toggle.getAttribute('aria-expanded')) === 'true') await card.getByRole('button', { name: 'These are right' }).click();
-    await page.getByRole('button', { name: /^Continue/ }).click();
+    await toDetails(page);
 
     const n = page.locator('#f-print_qty');
     const unknown = page.locator('[data-field="print_qty"] input[data-part="unknown"]');
@@ -123,7 +134,7 @@ for (const width of [1280, 375]) {
       },
     });
     await page.goto(`/requests/${ref}/edit`);
-    await page.getByRole('button', { name: /^Continue/ }).click();
+    await toDetails(page);
     await expect(n).toHaveValue('500–1000');
     await expect(page.locator('[data-field="print_qty"] .qty-old')).toContainText('Enter one number, or choose Unknown');
     await page.context().close();
@@ -133,7 +144,11 @@ for (const width of [1280, 375]) {
 let queued = '';
 test('the request page says "Unknown"; it goes through approval into the queue', async ({ browser }) => {
   const page = await pageAs(browser, P.sam);
-  const ref = await draft(page, 'Open house one-pager (submitted)', { print_qty: 'unknown', key_message: 'How the pouch day works.' });
+  const ref = await draft(page, 'Open house one-pager (submitted)', {
+    print_qty: 'unknown',
+    key_message: 'How the pouch day works.',
+    content_ready: 'partial',
+  });
   const ctx = page.context().request;
   const s = await ctx.post(`/api/requests/${ref}/actions/submit`, { headers: H, data: {} });
   expect(s.status(), await s.text()).toBe(200);
@@ -162,7 +177,7 @@ for (const width of [1280, 375]) {
   test(`avatars: Google photos with initials as the fallback at ${width} px`, async ({ browser }) => {
     const page = await pageAs(browser, P.dana);
     await page.setViewportSize({ width, height: width === 375 ? 780 : 900 });
-    await standInPhotos(page, { broken: ['kai'] });
+    await standInPhotos(page, { broken: ['jo'] });
 
     // The queue: requester and assignee on every card.
     await page.goto('/queue');
@@ -174,12 +189,6 @@ for (const width of [1280, 375]) {
     // A standalone avatar (the card's assignee) is named; one beside a name is hidden from screen readers.
     await expect(page.locator('.qcard-who .avatar[role="img"]').first()).toHaveAttribute('aria-label', /^Assigned to /);
     await expect(page.locator('.qcard-from .avatar').first()).toHaveAttribute('aria-hidden', 'true');
-    // Kai's image fails: the initials stay.
-    const kai = page.locator(`.avatar[data-av="${P.kai}"]`).first();
-    if (await kai.count()) {
-      await expect(kai.locator('img')).toHaveCount(0);
-      await expect(kai).toHaveText(/^[A-Z]{1,2}$/);
-    }
     await expectCleanLayout(page, `queue with avatars at ${width}`, OPTS);
 
     // A request: requester, approver, assignee, who's in the loop, the conversation and the history.
@@ -187,6 +196,12 @@ for (const width of [1280, 375]) {
     await settle(page);
     await expect(page.locator('.person .avatar.has-photo').first()).toBeVisible();
     await expect(page.locator('.msg .avatar.has-photo').first()).toBeVisible();
+    // Jo's image fails: the initials come back.
+    const jo = page.locator(`.rq-watchers .avatar[data-av="${P.jo}"]`);
+    await jo.scrollIntoViewIfNeeded(); // images load lazily, as they scroll into view
+    await expect(jo.locator('img')).toHaveCount(0);
+    await expect(jo.locator('.av-ini')).toBeVisible();
+    await expect(jo).toHaveText('JS');
     // Who's in the loop: requester, approver, assignee and the follower, each named.
     await expect(page.locator('.loop-stack li')).toHaveCount(4);
     await expect(page.locator('.loop-stack [role="img"]').first()).toHaveAttribute('aria-label', /Sam Requester, requester/);

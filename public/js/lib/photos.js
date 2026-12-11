@@ -94,19 +94,20 @@ export async function loadPhotos({ fetchFn = globalThis.fetch, timeoutMs = 5000 
     paintPhotos();
     return photos.size;
   }
+  // A time limit that ends with the answer (an unread body would otherwise keep the request open until it fires).
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchFn(PHOTOS_URL, {
-      credentials: 'include',
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return 0;
-    const d = await res.json();
-    setPhotos(d?.photos || {});
+    const res = await fetchFn(PHOTOS_URL, { credentials: 'include', headers: { accept: 'application/json' }, signal: ctrl.signal });
+    const d = await res.json().catch(() => null); // read it either way, so the request finishes
+    if (!res.ok || !d) return 0;
+    setPhotos(d.photos || {});
     writeCache(Object.fromEntries(photos));
     paintPhotos();
   } catch {
     // Offline, blocked or slow: initials it is.
+  } finally {
+    clearTimeout(timer);
   }
   return photos.size;
 }

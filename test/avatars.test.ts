@@ -14,16 +14,16 @@ describe('avatars', () => {
     setPhotos({});
     const a = s(avatar(SAM, 'Sam Requester', 'sm'));
     expect(a).toMatch(/class="avatar sm tint-\d"/);
-    expect(a).toContain('>SR');
+    expect(a).toContain('<span class="av-ini">SR</span>');
     expect(a).toContain('aria-hidden="true"');
     expect(a).not.toContain('<img');
   });
 
-  it('lays the Google photo over the initials, with no referrer and an empty alt (the name is beside it)', () => {
+  it('shows the Google photo (initials kept for a failure), with no referrer and an empty alt (the name is beside it)', () => {
     setPhotos({ [SAM]: PHOTO });
     const a = s(avatar(SAM, 'Sam Requester', 'sm'));
     expect(a).toContain('has-photo');
-    expect(a).toContain('>SR<img'); // the initials stay underneath: they show while it loads or if it fails
+    expect(a).toContain('<span class="av-ini">SR</span><img'); // kept under the photo for when it fails
     expect(a).toContain(`src="${PHOTO}"`);
     expect(a).toContain('referrerpolicy="no-referrer"');
     expect(a).toContain('alt=""');
@@ -81,6 +81,6 @@ describe('avatars', () => {
         }) as any,
       }),
     ).toBe(0);
-    expect(s(avatar('nia@overyondr.com', 'Nia Newboss'))).toContain('>NN</span');
+    expect(s(avatar('nia@overyondr.com', 'Nia Newboss'))).toContain('<span class="av-ini">NN</span>');
   });
 });

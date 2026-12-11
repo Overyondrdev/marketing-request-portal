@@ -193,8 +193,8 @@ export function initials(name, email) {
   return ((n[0]?.[0] || '?') + (n.length > 1 ? n[n.length - 1][0] : '')).toUpperCase();
 }
 /**
- * A person's avatar: their Google profile photo (lib/photos.js) over their initials in a coloured circle, so the
- * initials show while it loads, when there is none and if it fails. Beside the written name it is hidden from screen
+ * A person's avatar: their Google profile photo (lib/photos.js), or their initials in a coloured circle when there is
+ * none or it fails to load (the initials stay in the markup, hidden under the photo, and come back on an error). Beside the written name it is hidden from screen
  * readers; on its own, pass `label` (their name) and it is announced as an image with that name.
  */
 export function avatar(email, name, size = '', { label = '' } = {}) {
@@ -205,7 +205,7 @@ export function avatar(email, name, size = '', { label = '' } = {}) {
     class="avatar ${size} tint-${h % TINTS.length}${src ? ' has-photo' : ''}"
     data-av="${String(email || '').toLowerCase()}"
     ${label ? html`role="img" aria-label="${label}"` : html`aria-hidden="true"`}
-    >${initials(name, email)}${
+    ><span class="av-ini">${initials(name, email)}</span>${
       src
         ? html`<img
             class="av-img"

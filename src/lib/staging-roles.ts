@@ -120,8 +120,8 @@ export const ROLEBAR_JS = `// Staging only (src/lib/staging-roles.ts): the owner
     (acting
       ? 'You’re viewing as <strong>' + esc(acting.label) + '</strong>: ' + av(acting.email, acting.name) + esc(acting.name) + ' (' + esc(acting.what) + ')'
       : d.acting
-        ? 'You’re viewing as ' + av(d.acting, '') + '<strong>' + esc(d.acting) + '</strong>'
-        : 'You’re viewing as ' + av(d.me, '') + '<strong>yourself</strong> (' + esc(d.me) + ')') +
+        ? av(d.acting, '') + 'You’re viewing as <strong>' + esc(d.acting) + '</strong>'
+        : av(d.me, '') + 'You’re viewing as <strong>yourself</strong> (' + esc(d.me) + ')') +
     '</span>' +
     '<span class="rb-btns" role="group" aria-label="View as">' +
     d.roles.map((r) => '<button type="button" data-role="' + r.id + '" aria-pressed="' + (r.email === d.acting) + '">' + av(r.email, r.name) + esc(r.label) + '</button>').join('') +

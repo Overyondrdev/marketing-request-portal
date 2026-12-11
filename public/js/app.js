@@ -371,8 +371,6 @@ window.addEventListener('popstate', render);
 
 // ------------------------------------------------------------------ boot
 async function boot() {
-  // People's Google photos for avatars, in the background: avatars drawn before they arrive get them then.
-  loadPhotos();
   try {
     await loadMe();
   } catch (e) {
@@ -398,6 +396,9 @@ async function boot() {
   document.querySelector('[data-me-name]').textContent = me.name;
   setBell(store.counts.unread);
   await render();
+  // People's Google photos for avatars, in the background once the first screen is up: avatars already drawn get
+  // them when they arrive, later ones are drawn with them (lib/photos.js).
+  loadPhotos();
   // Keep counts fresh while the tab is visible.
   setInterval(() => document.visibilityState === 'visible' && refreshCounts(), 60_000);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshCounts());

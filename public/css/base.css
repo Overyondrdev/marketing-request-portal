@@ -981,6 +981,10 @@ main {
 .avatar.has-photo {
   box-shadow: 0 0 0 1px rgba(28, 48, 11, 0.12);
 }
+/* Under a photo the initials are hidden (not just covered); they come back if the image fails (photos.js). */
+.avatar.has-photo .av-ini {
+  visibility: hidden;
+}
 .avatar.sm {
   width: 26px;
   height: 26px;
