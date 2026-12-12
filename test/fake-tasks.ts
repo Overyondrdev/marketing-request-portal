@@ -47,7 +47,7 @@ export async function fakeTasks(request: Request): Promise<Response> {
   if (sp && request.method === 'POST') {
     if (request.headers.get('cookie')) return Response.json({ error: 'no sessions on the link' }, { status: 400 });
     const pr = projects.get(decodeURIComponent(sp[1]));
-    if (!pr) return Response.json({ error: 'Not found' }, { status: 404 });
+    if (!pr) return Response.json({ error: 'Not found.', code: 'no_link' }, { status: 404 });
     const b = (await request.json()) as any;
     const next = ({ delivered: 'delivered', accepted: 'delivered', closed: 'delivered', cancelled: 'cancelled', reopened: null } as any)[
       b.state

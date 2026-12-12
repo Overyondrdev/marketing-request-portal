@@ -283,8 +283,10 @@ export async function pushTasksState(env: Env, requestId: number, by: string | n
     body: JSON.stringify({ state, at: now(), ...(by ? { by } : {}) }),
   });
   const b = (await res.json().catch(() => null)) as any;
-  // 404: Tasks no longer has the project (trashed, or a staging reset); nothing more to say about it.
-  if (!res.ok && res.status !== 404) throw new Error(`Tasks answered ${res.status}: ${String(b?.error || '').slice(0, 200)}`);
+  // 404 no_link: Tasks no longer has the project (a staging reset); nothing more to say about it. Any other failure
+  // (an older Tasks without this route answers a plain 404) is tried again by the next sweep.
+  const gone = res.status === 404 && b?.code === 'no_link';
+  if (!res.ok && !gone) throw new Error(`Tasks answered ${res.status}: ${String(b?.error || '').slice(0, 200)}`);
   const ts = now();
   const claim = await env.DB.prepare(
     'UPDATE tasks_links SET state_sent = ?, state_sent_at = ?, updated_at = ? WHERE request_id = ? AND state_sent IS ?',
