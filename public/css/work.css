@@ -85,7 +85,7 @@
 }
 .approval-title {
   margin: 8px 0 6px;
-  font: var(--weight-h2) 22px/1.25 var(--font-h2);
+  font: 400 22px/1.25 var(--font-text);
 }
 .approval-title a {
   color: var(--forest);
@@ -108,7 +108,7 @@
 .approval-facts dt {
   color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   margin-bottom: 4px;
@@ -121,7 +121,7 @@
   padding: 2px 9px;
   border-radius: var(--pill);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 400;
   background: var(--mist);
   color: var(--forest);
 }
@@ -198,7 +198,7 @@
   background: var(--lichen);
 }
 .wl-name {
-  font-weight: 600;
+  font-weight: 400;
 }
 .wl-n {
   font: var(--weight-h1) 18px/1 var(--font-display);
@@ -208,7 +208,7 @@
 }
 .wl-late {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--bad);
 }
 
@@ -239,7 +239,7 @@
   padding: 2px 4px;
 }
 .col-head h2 {
-  font: 700 15px/1.2 var(--font-text);
+  font: 400 15px/1.2 var(--font-text);
   color: var(--ink);
   letter-spacing: 0;
 }
@@ -250,7 +250,7 @@
   border-radius: var(--pill);
   background: var(--white);
   color: var(--forest);
-  font-weight: 700;
+  font-weight: 400;
   font-size: 13px;
   display: grid;
   place-items: center;
@@ -333,7 +333,7 @@
   color: var(--forest);
   text-decoration: underline;
 }
-.qcard-title a:focus-visible {
+.y-app .qcard-title a:focus-visible {
   outline: none;
 }
 .qcard:has(.qcard-title a:focus-visible) {
@@ -383,7 +383,7 @@
 .table thead th {
   border-top: 0;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -391,7 +391,7 @@
   white-space: nowrap;
 }
 .table tbody th {
-  font-weight: 600;
+  font-weight: 400;
 }
 .table th.num,
 .table td.num {
@@ -416,7 +416,7 @@
 }
 .t-title a {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 400;
   text-decoration: none;
 }
 .t-title a:hover {
@@ -448,7 +448,7 @@
 }
 .late-n {
   color: var(--bad);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 /* ---------------------------------------------------------------- calendar */
@@ -476,7 +476,7 @@
 .cal-dow {
   padding: 8px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -507,7 +507,7 @@
 }
 .cal-num {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--muted);
   width: 26px;
   height: 26px;
@@ -524,7 +524,7 @@
   padding: 3px 7px;
   border-radius: 6px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.35;
   text-decoration: none;
   color: var(--forest);
@@ -621,7 +621,7 @@
 }
 .kpi-l {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--muted);
 }
 .kpi-v {
@@ -691,7 +691,7 @@
 }
 .trend-svg .gl text,
 .trend-svg .xl {
-  font: 500 11px var(--font-text);
+  font: 400 11px var(--font-text);
   fill: var(--muted);
 }
 .trend-svg .hover-line {
@@ -739,7 +739,7 @@
 .table-view summary {
   cursor: pointer;
   color: var(--forest);
-  font-weight: 600;
+  font-weight: 400;
 }
 .table-view .table {
   margin-top: 8px;
@@ -832,7 +832,7 @@
 }
 .bar-table th {
   text-align: left;
-  font-weight: 600;
+  font-weight: 400;
   padding: 6px 12px 6px 0;
   width: 40%;
   overflow-wrap: anywhere;
@@ -865,7 +865,7 @@
   min-width: 140px;
 }
 .breakdown tbody th {
-  font-weight: 600;
+  font-weight: 400;
   min-width: 140px;
 }
 
@@ -895,7 +895,7 @@
   padding: 4px 10px;
   border-radius: var(--pill);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 400;
   background: var(--mist);
   color: var(--forest);
   white-space: nowrap;

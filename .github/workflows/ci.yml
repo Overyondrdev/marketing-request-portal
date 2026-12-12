@@ -42,6 +42,15 @@ jobs:
           curl -fsSL "$base/yondr-type.css" -o "$RUNNER_TEMP/yondr-type.css"
           cmp "$RUNNER_TEMP/fonts.js" src/lib/yondr-fonts.js || { echo "src/lib/yondr-fonts.js differs from overyondr-website-v1/scripts/shared/fonts.js"; exit 1; }
           cmp "$RUNNER_TEMP/yondr-type.css" public/css/yondr-type.css || { echo "public/css/yondr-type.css differs from overyondr-website-v1/scripts/shared/yondr-type.css"; exit 1; }
+      # The UI kit (warm look, sidebar, avatars; handbook 13 "UI kit"): unchanged copies too.
+      - name: UI kit copies match overyondr-website-v1 (handbook 13 "UI kit")
+        run: |
+          base=https://raw.githubusercontent.com/Overyondrdev/overyondr-website-v1/main/scripts/shared
+          for pair in yondr-ui.css:public/css yondr-shell.js:public/js/lib yondr-avatar.js:public/js/lib; do
+            f=${pair%%:*}; dir=${pair#*:}
+            curl -fsSL "$base/$f" -o "$RUNNER_TEMP/$f"
+            cmp "$RUNNER_TEMP/$f" "$dir/$f" || { echo "$dir/$f differs from overyondr-website-v1/scripts/shared/$f"; exit 1; }
+          done
 
 # Deploys are done by Cloudflare Workers Builds (Git integration) on merge to main, not by Actions,
 # so no Cloudflare secrets live in GitHub. See docs/setup.md.

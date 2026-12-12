@@ -49,7 +49,7 @@ test('Your profile: the directory’s details are read-only; the rest you fill i
   expect(me.profile.vertical).toEqual({ value: 'Entertainment', source: 'you' });
   expect(me.profile.needs_confirm).toBe(false);
   // Reached from the menu too.
-  await kai.locator('[data-me-btn], .me-btn').first().click();
+  await kai.locator('.y-sb-me').click(); // the person at the foot of the sidebar
   await expect(kai.getByRole('menuitem', { name: 'Your profile' })).toBeVisible();
   await kai.keyboard.press('Escape');
   await kai.context().close();

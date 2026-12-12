@@ -106,7 +106,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   pass suggests the options and audiences the text names, and its links. The box itself is never suggested back.
   Briefs from before December 2026 may still carry the old separate paragraph (`own_words`), shown to the designer. `GET /api/assist` says whether AI is on; `POST /api/assist/brief` `{ type_id, text }`.
 - **"Your work"** (`public/js/lib/work.js`, `GET /api/work`): a persistent right-hand column on Home, request pages and
-  projects (at 1200 px and wider; a drawer on the brief), and a **Your work** button with a sheet below that (bottom sheet on phones).
+  projects (at 1200 px and wider; a drawer on the brief), and **Your work** in the sidebar (and a button in the phone bar) with a sheet below that (bottom sheet on phones).
   _Waiting on you_ is pinned at the top across everything; then each **project** with its requests (status chip, due
   date, "No update for n days"), how many wait on you and the next due date; then **In progress** and **Delivered**
   (no project). Status chips use the same words as My requests (`stageTag()`).
@@ -173,11 +173,11 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   **Faces, not just names** (owner, Dec 2026): wherever a person appears (requester, approver, assignee and manager,
   who's in the loop, comments and the activity history, queue cards, My account and the account menu, People &
   routing, and staging's role bar) their avatar is their **Google profile photo**. The sign-in keeps it when they sign
-  in, and the browser loads the map once per visit from `https://auth.overyondrdev.com/api/people/photos`
-  (`public/js/lib/photos.js`, cached for the tab for 15 minutes). The image comes straight from
+  in, and the browser loads the map (and directory names) once per visit from `https://auth.overyondrdev.com/api/people/photos`
+  (the UI kit's `public/js/lib/yondr-avatar.js`, cached for the tab for 15 minutes). The image comes straight from
   `lh3.googleusercontent.com`, the one host added to `img-src`, with `referrerpolicy="no-referrer"`. It is laid over
-  the initials in a coloured circle, which show while it loads, for anyone without a photo (not signed in since the
-  change; staging's fictional people) and if it fails (`avatar()` in `public/js/lib/ui.js`). Beside a written name the
+  first and last initials on a brand tint, which show while it loads, for anyone without a photo (not signed in since the
+  change; staging's fictional people) and if it fails (`avatar()` in `public/js/lib/ui.js`, a thin wrapper over the kit). Beside a written name the
   avatar is `aria-hidden`; on its own (queue card assignee) it is an image named after the person. Why not proxy the
   photos through this Worker: the browser already signs in to the sign-in host, and the images are Google's own
   public CDN, so a proxy would add a cache and bandwidth to run, with no privacy gain beyond `no-referrer`.
@@ -417,39 +417,53 @@ no-store` in a sandbox.
 
 A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runtime dependencies.
 
-| Path                                                          | What                                                                                                         |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `scripts/build-static.mjs`, `src/lib/static.ts`               | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)           |
-| `src/index.ts`                                                | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                    |
-| `src/lib/access.ts`, `src/lib/yondr-session.js`               | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                    |
-| `src/api/requests.ts`                                         | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing            |
-| `src/api/conversation.ts`                                     | Comments, questions (blocking or not), answers, internal notes                                               |
-| `src/api/files.ts`                                            | Uploads to and downloads from R2, with permission checks; the duplicate check; Asset Library references      |
-| `src/lib/library.ts`, `public/js/lib/library.js`              | "Already in the Asset Library": asks the library as the person; the choice dialog                            |
-| `src/api/reports.ts`                                          | Report figures and CSV export                                                                                |
-| `src/api/admin.ts`, `src/api/me.ts`                           | People, roles, routing per type; profile, directory                                                          |
-| `src/lib/notify.ts`                                           | In-app notifications, email (Resend) and Slack                                                               |
-| `src/cron.ts`                                                 | Reminders (weekdays, twice a day)                                                                            |
-| `src/lib/final-review.ts`, `public/js/shared/final-review.js` | Final review: the hourly run (close windows, the daily email) and the window maths (time zones, DST)         |
-| `public/js/shared/catalog.js`                                 | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker |
-| `public/js/shared/workflow.js`                                | Statuses, stages, actions and who may take them. Shared by browser and Worker                                |
-| `public/js/app.js`, `public/js/views/*`                       | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)    |
-| `public/js/lib/brief-ui.js`                                   | The tracker, the request card (Home) and the readable brief (summary and request page)                       |
-| `src/api/assist.ts`                                           | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback            |
-| `src/api/projects.ts`, `public/js/lib/work.js`                | Projects (list, page, create, edit, members) and "Your work" (`GET /api/work`)                               |
-| `src/lib/profile.ts`, `public/js/lib/profile-ui.js`           | The requester profile (directory first) and its snapshot at submit; the profile form and confirm card        |
-| `public/css/*`                                                | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                    |
-| `migrations/`                                                 | D1 schema (`yondr-marketing-requests-db`)                                                                    |
-| `test/`                                                       | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check             |
-| `e2e/`                                                        | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                 |
-| `src/lib/staging.ts`, `src/lib/test-people.js`                | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                             |
+| Path                                                               | What                                                                                                                  |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `scripts/build-static.mjs`, `src/lib/static.ts`                    | Bundles `public/` into the Worker and serves it after the sign-in check (no separate asset upload)                    |
+| `src/index.ts`                                                     | Router, sign-in check on every request, CSRF guard, security headers, scheduled reminders                             |
+| `src/lib/access.ts`, `src/lib/yondr-session.js`                    | Who is signed in: the Yondr Google session (and a legacy Access token), Yondr emails only                             |
+| `src/api/requests.ts`                                              | Lists, home, drafts, the workflow actions (submit, approve, assign, deliver, accept…) and routing                     |
+| `src/api/conversation.ts`                                          | Comments, questions (blocking or not), answers, internal notes                                                        |
+| `src/api/files.ts`                                                 | Uploads to and downloads from R2, with permission checks; the duplicate check; Asset Library references               |
+| `src/lib/library.ts`, `public/js/lib/library.js`                   | "Already in the Asset Library": asks the library as the person; the choice dialog                                     |
+| `src/api/reports.ts`                                               | Report figures and CSV export                                                                                         |
+| `src/api/admin.ts`, `src/api/me.ts`                                | People, roles, routing per type; profile, directory                                                                   |
+| `src/lib/notify.ts`                                                | In-app notifications, email (Resend) and Slack                                                                        |
+| `src/cron.ts`                                                      | Reminders (weekdays, twice a day)                                                                                     |
+| `src/lib/final-review.ts`, `public/js/shared/final-review.js`      | Final review: the hourly run (close windows, the daily email) and the window maths (time zones, DST)                  |
+| `public/js/shared/catalog.js`                                      | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker          |
+| `public/js/shared/workflow.js`                                     | Statuses, stages, actions and who may take them. Shared by browser and Worker                                         |
+| `public/js/app.js`, `public/js/views/*`                            | The app shell and screens (home, new request, request page, lists, queue, reports, admin, settings, help)             |
+| `public/js/lib/brief-ui.js`                                        | The tracker, the request card (Home) and the readable brief (summary and request page)                                |
+| `src/api/assist.ts`                                                | "Describe it in your own words": Workers AI suggestions, grounded and checked; the no-AI fallback                     |
+| `src/api/projects.ts`, `public/js/lib/work.js`                     | Projects (list, page, create, edit, members) and "Your work" (`GET /api/work`)                                        |
+| `src/lib/profile.ts`, `public/js/lib/profile-ui.js`                | The requester profile (directory first) and its snapshot at submit; the profile form and confirm card                 |
+| `public/css/*`                                                     | Design system (`base.css`) and screen styles; Yondr Brand Guidelines v1.0                                             |
+| `public/css/yondr-ui.css`, `public/js/lib/yondr-{shell,avatar}.js` | The Yondr UI kit (unchanged copies of overyondr-website-v1 `scripts/shared/`; CI compares): see "Look and navigation" |
+| `migrations/`                                                      | D1 schema (`yondr-marketing-requests-db`)                                                                             |
+| `test/`                                                            | Vitest in the Workers runtime: catalog and workflow rules, the API end to end, the sign-in check                      |
+| `e2e/`                                                             | Playwright end-to-end tests against the staging twin (`npm run e2e:staging`)                                          |
+| `src/lib/staging.ts`, `src/lib/test-people.js`                     | The staging twin: test sign-in, reset, Outbox, ribbon; the fictional test people                                      |
 
 Data: D1 `yondr-marketing-requests-db` (requests, comments, files, events, notifications, users, type settings);
 files in the private R2 bucket `yondr-marketing-requests-files`.
 
+**Look and navigation** (owner, 12 Dec 2026; overyondr-website-v1 handbook 13 "UI kit"). The warm **A** look of every
+portal: page `#FCFDF8`, title areas on the band colour, white cards with hairlines, soft type with two weights. The
+light, collapsible sidebar is the kit's (`YondrShell.mount` in `public/js/app.js`): Search (`/`), **New request**, Home,
+My requests, Projects, Approvals (approvers and final reviewers; count), Your work (count); _Marketing team_: Work queue
+(count), Reports, People & routing and Media release forms (leads and admins); Help; at the foot Tour (puts "How it
+works" back on Home), Notifications (count) and you (the account menu: profile, settings, help, sign out). Collapse it
+to a 64 px rail with the button or `[` (remembered per person; it starts collapsed below 1024 px); on phones it is a
+drawer from the menu button, and the phone bar also has Your work and the bell. The sidebar only hides: the Worker
+checks every permission. Dark mode is off for now (`data-theme="light"` on `<html>`) until the screens' own CSS uses
+the kit's `light-dark()` tokens. `public/css/yondr-ui.css`, `public/js/lib/yondr-shell.js` and
+`public/js/lib/yondr-avatar.js` are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them;
+Prettier leaves them alone): change them there first.
+
 **Brand type** (owner, 11 Dec 2026; overyondr-website-v1 handbook 13 "Brand type"). The app is set in Exposure and
-Milling from 205TF: page titles Exposure [-20], section and card titles Milling Triplex 1.5mm, eyebrows and the
-sidebar's tool label Exposure [-50] uppercase, buttons Exposure [-50], text Milling Triplex 1mm.
+Milling from 205TF, soft (UI kit): page titles Exposure [-20], everything else Milling Triplex 1mm, regular, with 600
+only for small counts, initials and emphasis.
 `public/css/yondr-type.css` (loaded before `base.css`; it defines `--font-display`, `--font-text`, `--font-h2`,
 `--font-button` and the `--weight-*` tokens) and `src/lib/yondr-fonts.js` are unchanged copies of overyondr-website-v1
 `scripts/shared/` (CI compares them; Prettier leaves them alone). The font files are never in this repository

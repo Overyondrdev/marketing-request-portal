@@ -85,13 +85,13 @@ export const ROLEBAR_JS = `// Staging only (src/lib/staging-roles.ts): the owner
     d = await r.json();
   } catch { return; }
   if (!d.owner) return;
-  // Avatars as everywhere in the portal (the app's own avatar(): initials, or the person's Google photo once the
-  // sign-in has it; the fictional people have none). Without them the bar still works.
+  // Avatars as everywhere in the portal (the UI kit's yondr-avatar.js through the app's avatar(): initials, or the
+  // person's Google photo once the sign-in has it; the fictional people have none). Without them the bar still works.
   let av = () => '';
   try {
-    const [ui, ph] = await Promise.all([import('/js/lib/ui.js'), import('/js/lib/photos.js')]);
+    const ui = await import('/js/lib/ui.js');
     av = (email, name) => String(ui.avatar(email, name, 'xs'));
-    ph.loadPhotos();
+    globalThis.YondrAvatar?.load();
   } catch {}
   const css = document.createElement('style');
   css.textContent = \`

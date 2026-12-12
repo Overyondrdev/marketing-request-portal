@@ -152,7 +152,8 @@ for (const width of WIDTHS) {
     if (width < 1200) {
       await sam.goto('/');
       await settle(sam);
-      await sam.locator('[data-open-work]').click();
+      // The phone bar's button on phones, the sidebar's "Your work" on wider screens.
+      await sam.locator('[data-open-work], .y-sb [data-y-id="work"]').filter({ visible: true }).first().click();
       await expect(sam.getByRole('dialog', { name: 'Your work' })).toBeVisible();
       try {
         await expectCleanLayout(sam, `Your work sheet at ${width}px`, OPTS);

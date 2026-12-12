@@ -62,7 +62,7 @@ export function secure(res: Response, html = false): Response {
   h.set('x-frame-options', 'DENY');
   // A response that sets its own (stricter) policy keeps it, e.g. staging's sandboxed email preview.
   // img-src: people's Google profile photos come straight from lh3.googleusercontent.com (exactly that host), always
-  // with referrerpolicy="no-referrer" (public/js/lib/photos.js; overyondr-website-v1 docs/PLATFORM.md §8).
+  // with referrerpolicy="no-referrer" (public/js/lib/yondr-avatar.js, the UI kit; overyondr-website-v1 docs/PLATFORM.md §8).
   if (html && !h.has('content-security-policy')) {
     h.set(
       'content-security-policy',

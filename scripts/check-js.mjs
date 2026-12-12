@@ -42,6 +42,9 @@ const SKIP = new Set(['node_modules', '.git', '.wrangler', 'dist', 'test-results
 for (const [f, src] of [
   ['src/lib/yondr-fonts.js', 'fonts.js'],
   ['public/css/yondr-type.css', 'yondr-type.css'],
+  ['public/css/yondr-ui.css', 'yondr-ui.css'],
+  ['public/js/lib/yondr-shell.js', 'yondr-shell.js'],
+  ['public/js/lib/yondr-avatar.js', 'yondr-avatar.js'],
 ]) {
   if (!readFileSync(f, 'utf8').includes(`Source of truth: overyondr-website-v1/scripts/shared/${src}`)) {
     failed++;
