@@ -1151,6 +1151,25 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+/* Approver by vertical: one row per vertical (its name, then the person or the picker). */
+.vertical-approvers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.vertical-approver {
+  display: grid;
+  gap: 4px;
+}
+.vertical-approver p {
+  margin: 0;
+}
+.vertical-approver .person-chip {
+  justify-self: start;
+  max-width: 100%;
+}
 @media (max-width: 600px) {
   .process-item {
     flex-wrap: wrap;

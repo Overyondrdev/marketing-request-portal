@@ -69,6 +69,23 @@ export const TEST_PEOPLE = {
     department: 'Operations',
     role: 'requester',
   },
+  // The vertical approvers in the demo (People & routing → Process → Approver by vertical).
+  cora: {
+    email: 'cora.commercial@overyondr.com',
+    name: 'Cora Commercial',
+    title: 'VP, Commercial',
+    department: 'Sales',
+    role: 'requester',
+    is_approver: true,
+  },
+  ezra: {
+    email: 'ezra.entertainment@overyondr.com',
+    name: 'Ezra Entertainment',
+    title: 'SVP, Entertainment',
+    department: 'Sales',
+    role: 'requester',
+    is_approver: true,
+  },
   kai: {
     email: 'kai.partnerships@overyondr.com',
     name: 'Kai Partnerships',
@@ -116,4 +133,6 @@ export const TEST_DIRECTORY = {
   'casey.copy@overyondr.com': { title: 'Content Lead', team: 'Marketing', manager: 'lee.lead@overyondr.com' },
   'lee.lead@overyondr.com': { title: 'Head of Marketing', team: 'Marketing' },
   'olive.ops@overyondr.com': { title: 'Operations Manager', team: 'Operations' },
+  'cora.commercial@overyondr.com': { title: 'VP, Commercial', team: 'Sales', vertical: 'Commercial' },
+  'ezra.entertainment@overyondr.com': { title: 'SVP, Entertainment', team: 'Sales', vertical: 'Entertainment' },
 };

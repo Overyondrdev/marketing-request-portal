@@ -4,6 +4,7 @@
 
 import { api, upload, MAX_UPLOAD, ApiError, sha256Of } from '../lib/api.js';
 import { store, loadPeople, loadSettings, skipsMyApproval, canApprove } from '../lib/store.js';
+import { routeApprover } from '../shared/workflow.js';
 import {
   html,
   icon,
@@ -314,6 +315,24 @@ async function wizard(main, ctx, ref) {
     const m = store.profile?.manager_email?.value || me.manager_email || '';
     return m && m !== me.email && canApprove(people.find((p) => p.email === m)) ? m : '';
   }
+  /**
+   * Approver by vertical (Process; workflow.js routeApprover): when this request's vertical has a named approver (and
+   * it isn't me), they approve it instead of my manager. The vertical comes from the brief's audiences, else my profile.
+   * The Worker decides again when the request is submitted.
+   */
+  function byVertical() {
+    if (!needsApproval) return null;
+    const x = routeApprover({
+      requester: me.email,
+      manager: store.profile?.manager_email?.value || me.manager_email || '',
+      brief: s.brief,
+      profileVertical: store.profile?.vertical?.value || me.vertical || '',
+      process: store.process,
+    });
+    return x.rule === 'vertical' ? x : null;
+  }
+  /** Who will be asked to approve: the vertical's approver, or the approver on the brief (usually my manager). */
+  const approverShown = () => byVertical()?.approver || s.approver;
 
   const s = {
     step: 0,
@@ -521,7 +540,9 @@ async function wizard(main, ctx, ref) {
     if (i === SI.timing) {
       if (!s.due_date) e.due_date = 'When do you need it?';
       else if (s.due_date < today) e.due_date = 'That date is in the past.';
-      if (needsApproval && !s.approver) e.approver_email = 'Who is your direct manager? They approve your requests.';
+      if (byVertical()) {
+        // The vertical's approver approves: nothing to choose.
+      } else if (needsApproval && !s.approver) e.approver_email = 'Who is your direct manager? They approve your requests.';
       else if (s.approver && !EMAIL_RE.test(s.approver)) e.approver_email = 'Enter a full email address.';
       else if (s.approver === me.email) e.approver_email = 'Someone else needs to approve your request.';
       else if (approverNotAllowed(s.approver)) e.approver_email = NOT_APPROVER;
@@ -1412,6 +1433,20 @@ ${v ?? ''}</textarea>
             ${settings.requiresApproval ? 'You’re a marketing lead, so this goes straight to the marketing queue.' : `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`}
           </p>
         </div>`;
+    const vr = byVertical();
+    if (vr)
+      return html`<p class="label">Approval</p>
+        <div class="approver-chip info" data-approver-info data-approver-vertical="${vr.vertical}">
+          ${avatar(vr.approver, nameOf(vr.approver, names), 'sm')}
+          <span
+            ><strong>${nameOf(vr.approver, names)}</strong> approves ${vr.vertical} requests and will be asked to approve it, by email and
+            here.</span
+          >
+        </div>
+        <p class="hint">
+          ${vr.source === 'brief' ? `This is a ${vr.vertical} request because of the audiences you picked.` : `This is a ${vr.vertical} request because ${vr.vertical} is your vertical.`}
+          Who approves each vertical is set by the marketing admins.
+        </p>`;
     if (s.approver && EMAIL_RE.test(s.approver) && !approverNotAllowed(s.approver) && !s.askManager) {
       const isMgr = s.approver === (store.profile?.manager_email?.value || me.manager_email);
       return html`<p class="label">Approval</p>
@@ -1885,7 +1920,7 @@ ${v ?? ''}</textarea>
         brief: s.brief,
         due_date: s.due_date,
         priority: s.priority,
-        approver: s.approver,
+        approver: approverShown(),
         needsApproval,
         watchers: s.watchers,
         files: s.files,
@@ -1950,7 +1985,7 @@ ${v ?? ''}</textarea>
   function nextSteps() {
     const steps = [
       needsApproval
-        ? `${s.approver && EMAIL_RE.test(s.approver) ? nameOf(s.approver, names) : 'Your approver'} approves it (they get an email)`
+        ? `${approverShown() && EMAIL_RE.test(approverShown()) ? nameOf(approverShown(), names) : 'Your approver'} approves it (they get an email)`
         : 'It goes straight to the marketing team',
       'Marketing picks it up and gives you an estimated date',
       'Questions and drafts come to you here',

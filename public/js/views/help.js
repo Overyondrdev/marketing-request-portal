@@ -8,7 +8,11 @@ import { STATUSES } from '../shared/workflow.js';
 const FAQ = [
   [
     'Who approves my request?',
-    'Your direct manager, shown under “Your details” on the first step of a brief and on My account. If they’re wrong, choose “Suggest a change”: a marketing admin approves it, and until then your requests go to the manager you have. Some quick requests, like brand files and internal communications, don’t need approval.',
+    'Your direct manager, shown under “Your details” on the first step of a brief and on My account. If they’re wrong, choose “Suggest a change”: a marketing admin approves it, and until then your requests go to the manager you have. Some verticals have one approver for all their requests (see the next question). Some quick requests, like brand files and internal communications, don’t need approval.',
+  ],
+  [
+    'Why is someone other than my manager approving my request?',
+    'Some verticals have one approver for all their requests, set by the marketing admins in People & routing → Process → Approver by vertical; their requests go to that person instead of your manager. Which vertical a request belongs to: the audiences you pick in the brief, when they all point to one vertical (for example Workplaces or Hospitality for Commercial, Productions for Entertainment); otherwise your own vertical on your profile. The brief shows who will approve before you submit. If you are that vertical’s approver, your manager approves your request. Verticals without a named approver keep manager approval.',
   ],
   [
     'What if an option doesn’t fit?',
@@ -90,7 +94,7 @@ export default async function help(main) {
       </p>
       <ol class="flow-steps">
         <li><b>Brief</b>Choose what you need and answer the questions for it. Attach examples.</li>
-        <li><b>Approve</b>Your manager approves, declines or asks a question.</li>
+        <li><b>Approve</b>Your manager (or your vertical’s approver) approves, declines or asks a question.</li>
         <li><b>Queue</b>Marketing routes it to the right person, who is alerted straight away.</li>
         <li><b>Produce</b>Questions and drafts happen in the request, visible to everyone involved.</li>
         <li><b>Review</b>You accept the work or ask for changes, then rate it.</li>

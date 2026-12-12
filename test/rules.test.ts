@@ -166,6 +166,7 @@ describe('process settings', () => {
       ['final_review_timezone', 'America/New_York'],
       ['final_review_send_hour', 17],
       ['final_review_close_hour', 9],
+      ['vertical_approvers', {}],
     ]);
     expect((await call(REQ, 'GET', '/api/admin/process')).status).toBe(403);
     expect((await call(LEAD, 'PUT', '/api/admin/process', { leads_skip_approval: false })).status).toBe(403);

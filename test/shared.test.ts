@@ -184,6 +184,7 @@ describe('workflow', () => {
       final_review_timezone: 'America/New_York',
       final_review_send_hour: 17,
       final_review_close_hour: 9,
+      vertical_approvers: {},
     });
     for (const def of Object.values(PROCESS_SETTINGS)) expect(def.label && def.help).toBeTruthy();
     expect(processSettings({ leads_skip_approval: '0' })).toEqual({
@@ -194,6 +195,7 @@ describe('workflow', () => {
       final_review_timezone: 'America/New_York',
       final_review_send_hour: 17,
       final_review_close_hour: 9,
+      vertical_approvers: {},
     });
     expect(processSettings({ complete_without_acceptance: '1', unknown: '0' })).toEqual(DEFAULT_PROCESS);
   });
