@@ -23,6 +23,21 @@ export interface Note {
   cta?: string; // button label
   slack?: boolean;
   link?: string; // where the bell and email lead when it isn't one request (e.g. /projects/PJ-101)
+  items?: DigestItem[]; // a list of requests in the email (the final review's daily email), each with its own links
+  footer?: string; // why they get this email, when it isn't "part of this request"
+}
+
+/** One request in a list email (src/lib/final-review.ts). Links are paths on this portal; photo is a Google photo URL. */
+export interface DigestItem {
+  ref: string;
+  title: string;
+  requester: string;
+  photo?: string;
+  manager: string;
+  type: string;
+  due: string;
+  summary: string;
+  links: { label: string; path: string; primary?: boolean }[];
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -141,9 +156,10 @@ ${
         .join('')}</table>`
     : ''
 }
+${n.items?.length ? renderItems(env, n.items) : ''}
 <a href="${esc(url)}" style="display:inline-block;background:${n.actionNeeded ? '#DAFF6B' : '#1C300B'};color:${n.actionNeeded ? '#1C300B' : '#F4F9D1'};text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:999px">${esc(cta)}</a>
 </td></tr>
-<tr><td style="padding:16px 28px;border-top:1px solid #E7ECDF;font-size:12px;color:#4F6B35">You get this because you're part of this request. Change email settings in the portal under your name → Settings.</td></tr>
+<tr><td style="padding:16px 28px;border-top:1px solid #E7ECDF;font-size:12px;color:#4F6B35">${esc(n.footer || "You get this because you're part of this request. Change email settings in the portal under your name → Settings.")}</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [
     `${n.request.ref}: ${n.request.title || 'Marketing request'}`,
@@ -152,10 +168,52 @@ ${
     ...(n.quote ? ['', n.quote] : []),
     '',
     ...rows.map((r) => `${r.label}: ${r.value}`),
+    ...(n.items || []).flatMap((i) => [
+      '',
+      `${i.ref}: ${i.title}`,
+      `Requested by ${i.requester} · approved by ${i.manager} · ${i.type}${i.due ? ` · due ${i.due}` : ''}`,
+      ...(i.summary ? [i.summary] : []),
+      ...i.links.map((l) => `${l.label}: ${env.APP_URL || ''}${l.path}`),
+    ]),
     '',
     `${cta}: ${url}`,
   ].join('\n');
   return { html, text };
+}
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('') || '?';
+const PHOTO = /^https:\/\/lh3\.googleusercontent\.com\//;
+
+/** The requests in a list email: a card each, with the requester's photo (or initials) and its links. */
+function renderItems(env: Env, items: DigestItem[]) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;border-collapse:separate;border-spacing:0 10px">${items
+    .map((i) => {
+      const face =
+        i.photo && PHOTO.test(i.photo)
+          ? `<img src="${esc(i.photo)}" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border-radius:50%">`
+          : `<div style="width:36px;height:36px;border-radius:50%;background:#E7ECDF;color:#1C300B;font-size:13px;font-weight:700;line-height:36px;text-align:center">${esc(initials(i.requester))}</div>`;
+      const links = i.links
+        .map(
+          (l) =>
+            `<a href="${esc(`${env.APP_URL || ''}${l.path}`)}" style="display:inline-block;margin:0 8px 0 0;padding:8px 16px;border-radius:999px;font-size:14px;font-weight:700;text-decoration:none;${l.primary ? 'background:#1C300B;color:#F4F9D1' : 'background:#ffffff;color:#1C300B;border:1.5px solid #1C300B'}">${esc(l.label)}</a>`,
+        )
+        .join('');
+      return `<tr><td style="border:1px solid #E7ECDF;border-radius:12px;padding:16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td width="48" valign="top">${face}</td><td valign="top">
+<p style="margin:0 0 2px;font-size:12px;color:#4F6B35;font-weight:600">${esc(i.ref)} · ${esc(i.type)}</p>
+<p style="margin:0 0 6px;font-family:Fraunces,Georgia,serif;font-size:18px;line-height:1.3;color:#1C300B">${esc(i.title)}</p>
+<p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#1E1E1E">Requested by <strong>${esc(i.requester)}</strong> · approved by ${esc(i.manager)}${i.due ? ` · due ${esc(i.due)}` : ''}</p>
+${i.summary ? `<p style="margin:0 0 12px;font-size:14px;line-height:1.5;color:#3C4A2E">${esc(i.summary.slice(0, 280))}</p>` : ''}
+${links}
+</td></tr></table></td></tr>`;
+    })
+    .join('')}</table>`;
 }
 
 async function postSlack(env: Env, n: Note) {

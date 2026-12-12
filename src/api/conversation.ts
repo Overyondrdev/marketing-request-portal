@@ -63,7 +63,8 @@ export async function postComment(env: Env, ctx: ExecutionContext, me: Me, ref: 
 
   // Status changes: a blocking question pauses work; answering the last one resumes it.
   if (blocking) {
-    const prior = r.status;
+    // The stored status (final review is a view of pending_approval: it comes back to final review once answered).
+    const prior = r.stored_status || r.status;
     await env.DB.prepare(
       "UPDATE requests SET status = 'needs_info', prior_status = ?, awaiting_email = ?, updated_at = ? WHERE id = ? AND status = ?",
     )

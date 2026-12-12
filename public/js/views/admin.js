@@ -26,6 +26,7 @@ import {
   plural,
 } from '../lib/ui.js';
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
+import { TIMEZONES, hourLabel } from '../shared/final-review.js';
 import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, VERTICALS, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
 import { releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 
@@ -674,10 +675,23 @@ function auditTab(out, audit, people) {
         ${det.default_assignee ? `goes to ${nameOf(det.default_assignee, names)}` : 'lead triages'}${det.requires_approval === null || det.requires_approval === undefined ? '' : det.requires_approval ? ', approval required' : ', no approval'}`;
     }
     if (a.action === 'process_updated') {
-      const parts = Object.entries(det).map(
-        ([k, v]) => `“${PROCESS_SETTINGS[k]?.label || k}” ${typeof v === 'number' ? `to ${v}` : v ? 'on' : 'off'}`,
-      );
-      return html`changed the process: ${parts.join(', ')}`;
+      const { note, ...changed } = det;
+      const parts = Object.entries(changed).map(([k, v]) => {
+        const t = PROCESS_SETTINGS[k]?.type;
+        const to = Array.isArray(v)
+          ? v.length
+            ? v.map((e) => nameOf(e, names)).join(', ')
+            : 'nobody'
+          : t === 'hour'
+            ? hourLabel(v)
+            : typeof v === 'number' || typeof v === 'string'
+              ? v
+              : v
+                ? 'on'
+                : 'off';
+        return `“${PROCESS_SETTINGS[k]?.label || k}” ${Array.isArray(v) || t === 'hour' || typeof v !== 'boolean' ? `to ${to}` : to}`;
+      });
+      return html`changed the process: ${parts.join(', ')}${note ? html` <span class="muted">(${note})</span>` : ''}`;
     }
     return html`${a.action} ${a.target || ''}`;
   };
@@ -815,13 +829,114 @@ async function routing(out) {
 // ------------------------------------------------------------------ process settings
 async function processTab(out) {
   let d;
-  const names = {};
+  let names = {};
   try {
     d = await api.get('/api/admin/process');
+    names = d.names || {};
   } catch (e) {
     out.innerHTML = String(empty('We couldn’t load the process settings', e.message, { art: 'alert' }));
     return;
   }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const shown = (x, v) =>
+    x.type === 'number'
+      ? v
+      : x.type === 'hour'
+        ? hourLabel(v)
+        : x.type === 'timezone'
+          ? v
+          : x.type === 'people'
+            ? v.length
+              ? v.length + ' people'
+              : 'nobody'
+            : v
+              ? 'on'
+              : 'off';
+  // The control for one setting: a switch, a number, an hour, a time zone, or people (the directory picker).
+  const control = (x) => {
+    const dis = d.can_edit ? '' : 'disabled';
+    if (x.type === 'number')
+      return html`<input
+        class="input num process-num"
+        type="number"
+        inputmode="numeric"
+        min="${x.min}"
+        max="${x.max}"
+        step="1"
+        data-key="${x.key}"
+        data-num
+        value="${x.value}"
+        aria-labelledby="pl-${x.key}"
+        aria-describedby="ph-${x.key}"
+        ${dis}
+      />`;
+    if (x.type === 'hour')
+      return html`<select
+        class="select process-sel"
+        data-key="${x.key}"
+        data-num
+        aria-labelledby="pl-${x.key}"
+        aria-describedby="ph-${x.key}"
+        ${dis}
+      >
+        ${Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${h === x.value ? 'selected' : ''}>${hourLabel(h)}</option>`)}
+      </select>`;
+    if (x.type === 'timezone') {
+      const list = TIMEZONES.some(([z]) => z === x.value) ? TIMEZONES : [[x.value, x.value], ...TIMEZONES];
+      return html`<select
+        class="select process-sel"
+        data-key="${x.key}"
+        aria-labelledby="pl-${x.key}"
+        aria-describedby="ph-${x.key}"
+        ${dis}
+      >
+        ${list.map(([z, l]) => html`<option value="${z}" ${z === x.value ? 'selected' : ''}>${l}</option>`)}
+      </select>`;
+    }
+    if (x.type === 'people')
+      return html`<div class="process-people" role="group" aria-labelledby="pl-${x.key}">
+        <ul class="chips-list" aria-label="${x.label}">
+          ${
+            x.value.length
+              ? x.value.map(
+                  (e) =>
+                    html`<li class="person-chip">
+                      ${person(e, names)}
+                      ${d.can_edit ? html`<button type="button" class="icon-btn sm" data-remove-person="${e}" data-for="${x.key}" aria-label="Remove ${nameOf(e, names)}" title="Remove">${icon('x', 16)}</button>` : ''}
+                    </li>`,
+                )
+              : html`<li class="small muted">Nobody yet: final review is off.</li>`
+          }
+        </ul>
+        ${
+          d.can_edit && x.value.length < (x.max || 10)
+            ? html`<form class="row add-person" data-add-person="${x.key}">
+                <label class="visually-hidden" for="pp-${x.key}">Add a final reviewer</label>
+                <input
+                  class="input sm"
+                  id="pp-${x.key}"
+                  name="email"
+                  type="email"
+                  data-people
+                  autocomplete="off"
+                  placeholder="Add someone (type a name)"
+                />
+                <button type="submit" class="btn sm">Add</button>
+              </form>`
+            : ''
+        }
+      </div>`;
+    return html`<label class="switch"
+      ><input
+        type="checkbox"
+        role="switch"
+        data-key="${x.key}"
+        aria-labelledby="pl-${x.key}"
+        aria-describedby="ph-${x.key}"
+        ${x.value ? 'checked' : ''}
+        ${dis} /><span></span
+    ></label>`;
+  };
   const draw = () => {
     out.innerHTML = String(
       html`<p class="lede small muted routing-lede">
@@ -831,64 +946,72 @@ async function processTab(out) {
         <section class="card">
           <ul class="process-list">
             ${d.settings.map(
-              (x) =>
-                html`<li class="process-item">
-                  <div class="process-text">
-                    <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
-                    <p class="small muted" id="ph-${x.key}">${x.help}</p>
-                    <p class="tiny muted">
-                      ${x.value === x.default ? 'As the portal has always worked (the default).' : `Changed from the default (${x.type === 'number' ? x.default : x.default ? 'on' : 'off'}).`}
-                      ${x.updated_by ? ` Last changed by ${nameOf(x.updated_by, names)} ${ago(x.updated_at)}.` : ''}
-                    </p>
-                  </div>
-                  ${
-                    x.type === 'number'
-                      ? html`<input
-                          class="input num process-num"
-                          type="number"
-                          inputmode="numeric"
-                          min="${x.min}"
-                          max="${x.max}"
-                          step="1"
-                          data-key="${x.key}"
-                          data-num
-                          value="${x.value}"
-                          aria-labelledby="pl-${x.key}"
-                          aria-describedby="ph-${x.key}"
-                          ${d.can_edit ? '' : 'disabled'}
-                        />`
-                      : html`<label class="switch"
-                          ><input
-                            type="checkbox"
-                            role="switch"
-                            data-key="${x.key}"
-                            aria-labelledby="pl-${x.key}"
-                            aria-describedby="ph-${x.key}"
-                            ${x.value ? 'checked' : ''}
-                            ${d.can_edit ? '' : 'disabled'} /><span></span
-                        ></label>`
-                  }
-                </li>`,
+              (x, i) =>
+                html`${x.group && x.group !== d.settings[i - 1]?.group ? html`<li class="process-group"><h2 class="h3">${x.group}</h2></li>` : ''}
+                  <li class="process-item ${x.type === 'people' ? 'wide' : ''}">
+                    <div class="process-text">
+                      <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
+                      <p class="small muted" id="ph-${x.key}">${x.help}</p>
+                      <p class="tiny muted">
+                        ${same(x.value, x.default) ? 'As the portal has always worked (the default).' : `Changed from the default (${shown(x, x.default)}).`}
+                        ${x.updated_by ? ` Last changed by ${nameOf(x.updated_by, names)} ${ago(x.updated_at)}.` : ''}
+                      </p>
+                    </div>
+                    ${control(x)}
+                  </li>`,
             )}
           </ul>
         </section>`,
     );
   };
   draw();
-  out.addEventListener('change', async (e) => {
-    const key = e.target.dataset.key;
-    if (!key) return;
-    const v = 'num' in e.target.dataset ? Number(e.target.value) : e.target.checked;
+  const save = async (key, v, focus) => {
     try {
       d = await api.put('/api/admin/process', { [key]: v });
+      names = { ...names, ...(d.names || {}) };
       draw();
-      toast(`${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${typeof v === 'number' ? v : v ? 'on' : 'off'}.`);
+      const x = d.settings.find((s) => s.key === key);
+      toast(
+        `${PROCESS_SETTINGS[key]?.label || 'Setting'}: ${x ? (x.type === 'people' ? x.value.map((e) => nameOf(e, names)).join(', ') || 'nobody' : shown(x, x.value)) : 'saved'}.`,
+      );
       loadMe().catch(() => {});
-      out.querySelector(`[data-key="${key}"]`)?.focus();
+      out.querySelector(focus)?.focus();
     } catch (err) {
       toast(err.message, { error: true });
       draw();
     }
+  };
+  out.addEventListener('change', async (e) => {
+    const key = e.target.dataset.key;
+    if (!key) return;
+    const x = d.settings.find((s) => s.key === key);
+    const v = 'num' in e.target.dataset ? Number(e.target.value) : x?.type === 'timezone' ? e.target.value : e.target.checked;
+    save(key, v, `[data-key="${key}"]`);
+  });
+  // People settings (Final reviewers): add from the directory picker, remove with the ×.
+  out.addEventListener('submit', (e) => {
+    const f = e.target.closest('[data-add-person]');
+    if (!f) return;
+    e.preventDefault();
+    const key = f.dataset.addPerson;
+    const email = String(f.email.value || '')
+      .trim()
+      .toLowerCase();
+    if (!email) return;
+    const x = d.settings.find((s) => s.key === key);
+    if (x.value.includes(email)) return toast('Already on the list.');
+    save(key, [...x.value, email], `#pp-${key}`);
+  });
+  out.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-remove-person]');
+    if (!b) return;
+    const key = b.dataset.for;
+    const x = d.settings.find((s) => s.key === key);
+    save(
+      key,
+      x.value.filter((v) => v !== b.dataset.removePerson),
+      `#pp-${key}`,
+    );
   });
 }
 

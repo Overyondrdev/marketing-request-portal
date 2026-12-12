@@ -75,6 +75,11 @@ test('process settings: leads see them, admins change them, and they take effect
     leads_skip_approval: true,
     complete_without_acceptance: true,
     stale_days: 5,
+    // Final review (the daily veto): off, nobody named (e2e/final-review.spec.mjs covers it).
+    final_reviewers: [],
+    final_review_timezone: 'America/New_York',
+    final_review_send_hour: 17,
+    final_review_close_hour: 9,
   });
   expect((await lee.context().request.put('/api/admin/process', { headers: H, data: { leads_skip_approval: false } })).status()).toBe(403);
   await lee.goto('/admin/process');

@@ -107,7 +107,14 @@ function navItems() {
     { href: '/requests', label: 'My requests', icon: 'inbox' },
     { href: '/projects', label: 'Projects', icon: 'board' },
   ];
-  if (store.me.is_approver || c.approvals) items.push({ href: '/approvals', label: 'Approvals', icon: 'checkCircle', count: c.approvals });
+  // Final reviewers (the daily veto) see Approvals too: its "In final review" queue.
+  if (store.me.is_approver || store.me.final_reviewer || c.approvals)
+    items.push({
+      href: store.me.final_reviewer && !store.me.is_approver && !c.approvals ? '/approvals?view=final' : '/approvals',
+      label: 'Approvals',
+      icon: 'checkCircle',
+      count: (c.approvals || 0) + (c.final_review || 0),
+    });
   const team = [];
   if (isMarketing()) {
     team.push({ href: '/queue', label: 'Work queue', icon: 'board', count: c.unassigned });
@@ -121,7 +128,8 @@ function updateNav(path) {
   if (!store.me) return;
   const { items, team } = navItems();
   const link = (it) => {
-    const current = it.href === '/' ? path === '/' : path === it.href || path.startsWith(it.href + '/');
+    const base = it.href.split('?')[0];
+    const current = base === '/' ? path === '/' : path === base || path.startsWith(base + '/');
     return html`<a href="${it.href}" data-link ${current ? html`aria-current="page"` : ''}
       >${icon(it.icon)}<span>${it.label}</span>${it.count ? html`<span class="count" aria-label="${it.count} waiting">${it.count}</span>` : ''}</a
     >`;

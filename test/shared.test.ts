@@ -175,12 +175,25 @@ describe('workflow', () => {
   });
 
   it('process settings default to how the portal always worked', () => {
-    expect(DEFAULT_PROCESS).toEqual({ leads_skip_approval: true, complete_without_acceptance: true, stale_days: 5 });
+    // Final review (the daily veto) is off by default: nobody named, so approvals go straight to marketing.
+    expect(DEFAULT_PROCESS).toEqual({
+      leads_skip_approval: true,
+      complete_without_acceptance: true,
+      stale_days: 5,
+      final_reviewers: [],
+      final_review_timezone: 'America/New_York',
+      final_review_send_hour: 17,
+      final_review_close_hour: 9,
+    });
     for (const def of Object.values(PROCESS_SETTINGS)) expect(def.label && def.help).toBeTruthy();
     expect(processSettings({ leads_skip_approval: '0' })).toEqual({
       leads_skip_approval: false,
       complete_without_acceptance: true,
       stale_days: 5,
+      final_reviewers: [],
+      final_review_timezone: 'America/New_York',
+      final_review_send_hour: 17,
+      final_review_close_hour: 9,
     });
     expect(processSettings({ complete_without_acceptance: '1', unknown: '0' })).toEqual(DEFAULT_PROCESS);
   });

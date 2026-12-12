@@ -5,7 +5,7 @@
 import { CATEGORIES, TYPE_BY_ID, formatAnswer, visibleFields } from '../../public/js/shared/catalog.js';
 import { STATUSES } from '../../public/js/shared/workflow.js';
 import { fail, json, parse, today, ymd } from '../lib/http';
-import { isOverdue } from '../lib/requests';
+import { isOverdue, withStatus } from '../lib/requests';
 import { isLead, isMarketing, namesFor, type Me } from '../lib/users';
 
 const DAY = 864e5;
@@ -79,9 +79,11 @@ export async function report(env: Env, me: Me, url: URL) {
     `SELECT id, ref, type_id, category_id, title, status, priority, requester_email, approver_email, assignee_email,
             department, due_date, estimated_date, first_estimate_date, brief_score, revision_count, rating, created_at, submitted_at, decided_at, approved_at,
             assigned_at, started_at, first_response_at, first_delivery_at, completed_at, closed_at,
-            brief_started_at, first_submitted_at, brief_active_seconds, brief_assisted
+            brief_started_at, first_submitted_at, brief_active_seconds, brief_assisted, final_review
      FROM requests WHERE status <> 'draft'`,
-  ).all<any>();
+  )
+    .all<any>()
+    .then((x) => ({ results: x.results.map(withStatus) }));
 
   const inRange = all.filter((r) => r.submitted_at && r.submitted_at.slice(0, 10) >= from && r.submitted_at.slice(0, 10) <= to);
   const completedInRange = all.filter((r) => r.completed_at && r.completed_at.slice(0, 10) >= from && r.completed_at.slice(0, 10) <= to);
@@ -228,7 +230,8 @@ export async function exportCsv(env: Env, me: Me, url: URL) {
     "SELECT * FROM requests WHERE status <> 'draft' AND submitted_at >= ? AND submitted_at <= ? ORDER BY id",
   )
     .bind(from, to + 'T99')
-    .all<any>();
+    .all<any>()
+    .then((x) => ({ results: x.results.map(withStatus) }));
   const cols = [
     'ref',
     'title',

@@ -6,7 +6,7 @@ import { atLeast, DEFAULT_PROCESS, skipsApproval } from '../shared/workflow.js';
 
 export const store = {
   me: null,
-  counts: { approvals: 0, unread: 0, unassigned: 0 },
+  counts: { approvals: 0, final_review: 0, unread: 0, unassigned: 0 },
   emailEnabled: false,
   people: null,
   settings: null,

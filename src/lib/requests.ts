@@ -1,7 +1,8 @@
 // Shared request helpers: loading, permission checks, participants, the event log and per-type settings.
 
 import { TYPE_BY_ID } from '../../public/js/shared/catalog.js';
-import { canView, OPEN_STATUSES, processSettings } from '../../public/js/shared/workflow.js';
+import { canView, OPEN_STATUSES, processSettings, virtualStatus } from '../../public/js/shared/workflow.js';
+import { finalReviewConfig } from '../../public/js/shared/final-review.js';
 import { fail, now, today } from './http';
 import type { Me } from './users';
 import { quietly, retry } from './resilience';
@@ -45,6 +46,16 @@ export interface Req {
   completed_at: string | null;
   closed_at: string | null;
   project_id?: number | null;
+  // Final review (migration 0012; workflow.js virtualStatus): `status` is what people see, `stored_status` the column.
+  stored_status?: string;
+  final_review?: string | null;
+  final_review_at?: string | null;
+  final_review_by?: string | null;
+  final_review_day?: string | null;
+  final_review_closes_at?: string | null;
+  final_decided_by?: string | null;
+  final_decided_at?: string | null;
+  veto_reason?: string | null;
 }
 
 export interface TypeSetting {
@@ -65,7 +76,12 @@ export async function load(env: Env, refOrId: string | number): Promise<Req> {
       : env.DB.prepare('SELECT * FROM requests WHERE ref = ?').bind(String(refOrId).toUpperCase());
   const r = await q.first<Req>();
   if (!r) fail(404, 'We couldn’t find that request.');
-  return r;
+  return withStatus(r);
+}
+
+/** A stored row as people see it: final_review and vetoed are views of two stored statuses (workflow.js). */
+export function withStatus<T extends { status: string; final_review?: string | null }>(row: T): T & { stored_status: string } {
+  return { ...row, stored_status: row.status, status: virtualStatus(row) };
 }
 
 export async function isWatcher(env: Env, id: number, email: string) {
@@ -148,10 +164,17 @@ export async function processConfig(env: Env): Promise<Record<string, any>> {
   return processSettings(Object.fromEntries(results.map((s) => [s.key, s.value])));
 }
 
+/** The final review settings (shared/final-review.js finalReviewConfig): reviewers, time zone, send and close hours. */
+export async function finalReviewSettings(env: Env) {
+  return finalReviewConfig(await processConfig(env));
+}
+
 /** Overdue: still with marketing (or waiting on approval or an answer) after the due date. */
 export function isOverdue(r: Pick<Req, 'status' | 'due_date'>) {
   return (
-    !!r.due_date && r.due_date < today() && ['pending_approval', 'needs_info', 'approved', 'in_progress', 'on_hold'].includes(r.status)
+    !!r.due_date &&
+    r.due_date < today() &&
+    ['pending_approval', 'final_review', 'needs_info', 'approved', 'in_progress', 'on_hold'].includes(r.status)
   );
 }
 

@@ -13,6 +13,8 @@ const STATUS_FILL = {
   pending_approval: '#E8C766',
   needs_info: '#E89B5C',
   rejected: '#D9776B',
+  final_review: '#D8C98A',
+  vetoed: '#B5574D',
   approved: '#9DAE7E',
   in_progress: '#4F6B35',
   in_review: '#C6D97A',

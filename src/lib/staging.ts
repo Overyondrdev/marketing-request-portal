@@ -388,6 +388,33 @@ export async function stagingRoute(
     return ok ? json({ ok: true }) : json({ error: 'No such request.' }, 404);
   }
 
+  // Final review (src/lib/final-review.ts): staging has no cron, so tests and demos run it here. CI key only.
+  //   { action: 'digest' } sends the daily email as at the send hour of the latest day with requests waiting;
+  //   { action: 'close' } closes every veto window now (as if the next working morning had come). `at` overrides the time.
+  if (path === '/__staging/final-review' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b: any = await request.json().catch(() => ({}));
+    const fr = await import('./final-review');
+    const { finalReviewConfig, zonedTime } = await import('../../public/js/shared/final-review.js');
+    const { processConfig } = await import('./requests');
+    const cfg = finalReviewConfig(await processConfig(env));
+    if (b.action === 'close') {
+      const at = b.at ? new Date(String(b.at)) : new Date(Date.now() + 14 * 864e5);
+      return json({ ok: true, closed: await fr.closeWindows(env, undefined, at) });
+    }
+    if (b.action === 'digest') {
+      const row = await env.DB.prepare(
+        "SELECT MAX(final_review_day) AS day FROM requests WHERE status = 'pending_approval' AND final_review = 'review'",
+      ).first<{ day: string | null }>();
+      if (!row?.day && !b.at) return json({ ok: true, sent: 0 });
+      const at = b.at ? new Date(String(b.at)) : new Date(zonedTime(row!.day!, cfg.send_hour, cfg.timezone).getTime() + 5 * 60_000);
+      // Re-sendable on staging: forget that today's email went (staging only, fictional people).
+      await env.DB.prepare('DELETE FROM final_review_digests').run();
+      return json({ ok: true, at: at.toISOString(), sent: await fr.sendDigests(env, undefined, cfg, at) });
+    }
+    return json({ error: 'action: digest or close' }, 400);
+  }
+
   // ---- Everything else needs a sign-in (real or test), like the rest of the portal.
   if (!signedIn)
     return method === 'GET' && !path.endsWith('.json')

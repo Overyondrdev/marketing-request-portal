@@ -5,12 +5,21 @@
 //                        │  └reject→ rejected ─resubmit┘            │  ↑                  └request_changes┘
 //                        └─ any blocking question → needs_info → (answered) → back where it was
 //   on_hold ⇄ approved / in_progress; cancel from any open status; reopen a completed request.
+//
+// Final review (the daily veto; shared/final-review.js, README "Final review"): when final reviewers are set in Process,
+// the manager's approve goes to final_review instead of approved. At the end of the window it becomes approved (or a
+// final reviewer approves it now); a veto sends it to vetoed, which the requester revises and resubmits like rejected.
+//
+//   pending_approval ─approve→ final_review ─(window closes | approve_now)→ approved
+//                                   └veto→ vetoed ─resubmit→ pending_approval
 
 export const STATUSES = {
   draft: { label: 'Draft', tone: 'muted', open: true },
   pending_approval: { label: 'Awaiting approval', tone: 'wait', open: true },
   needs_info: { label: 'Question for requester', tone: 'warn', open: true },
   rejected: { label: 'Not approved', tone: 'bad', open: true },
+  final_review: { label: 'Approved · in final review', tone: 'wait', open: true },
+  vetoed: { label: 'Vetoed', tone: 'bad', open: true },
   approved: { label: 'In marketing queue', tone: 'info', open: true },
   in_progress: { label: 'In production', tone: 'go', open: true },
   in_review: { label: 'In review', tone: 'review', open: true },
@@ -19,6 +28,33 @@ export const STATUSES = {
   cancelled: { label: 'Cancelled', tone: 'muted', open: false },
 };
 export const OPEN_STATUSES = Object.keys(STATUSES).filter((s) => STATUSES[s].open && s !== 'draft');
+
+// final_review and vetoed are views of two stored statuses: the requests table's CHECK constraint (migration 0001)
+// allows only the original ten, and SQLite can't change a CHECK without rebuilding the table (which would cascade-delete
+// every comment, file and event). So they are stored as an existing status plus requests.final_review (migration 0012):
+//   final_review = status 'pending_approval' + final_review 'review'
+//   vetoed       = status 'rejected'         + final_review 'vetoed'
+// The Worker reads every row through virtualStatus() and writes through storedStatus(); SQL filters use STATUS_SQL.
+export const VIRTUAL_STATUSES = { final_review: ['pending_approval', 'review'], vetoed: ['rejected', 'vetoed'] };
+/** The status people see for a stored row ({ status, final_review }). Pure. */
+export function virtualStatus(row) {
+  if (row.status === 'pending_approval' && row.final_review === 'review') return 'final_review';
+  if (row.status === 'rejected' && row.final_review === 'vetoed') return 'vetoed';
+  return row.status;
+}
+/** What to store for a status people see: the table's status, and requests.final_review when it is one of the views. */
+export function storedStatus(status) {
+  const v = /** @type {any} */ (VIRTUAL_STATUSES)[status];
+  return v ? { status: v[0], final_review: v[1] } : { status };
+}
+/** A SQL condition for one status people see (no parameters; the values are fixed). */
+export function statusSql(status) {
+  if (status === 'final_review') return "(status = 'pending_approval' AND final_review = 'review')";
+  if (status === 'vetoed') return "(status = 'rejected' AND final_review = 'vetoed')";
+  if (status === 'pending_approval') return "(status = 'pending_approval' AND COALESCE(final_review, '') <> 'review')";
+  if (status === 'rejected') return "(status = 'rejected' AND COALESCE(final_review, '') <> 'vetoed')";
+  return `status = '${String(status).replace(/[^a-z_]/g, '')}'`;
+}
 
 // The progress bar every party sees.
 export const STAGES = [
@@ -33,6 +69,8 @@ const STAGE_OF = {
   draft: 'brief',
   pending_approval: 'approval',
   rejected: 'approval',
+  final_review: 'approval',
+  vetoed: 'approval',
   approved: 'queue',
   in_progress: 'production',
   on_hold: 'production',
@@ -65,6 +103,9 @@ export function relation(me, req) {
     assignee: on && req.assignee_email === me.email,
     marketing: on && atLeast(me.role, 'marketing'),
     lead: on && atLeast(me.role, 'lead'),
+    // Final review: the people named in Process → Final reviewers (the Worker sets me.final_reviewer), and owners.
+    final_reviewer: on && !!me.final_reviewer,
+    owner: on && !!me.owner,
   };
 }
 
@@ -95,7 +136,72 @@ export const PROCESS_SETTINGS = {
     max: 30,
     default: 5,
   },
+  // Final review (the daily veto; shared/final-review.js). Off until someone is named: then a manager's approval waits
+  // for the window before the work goes to marketing.
+  final_reviewers: {
+    group: 'Final review (daily veto)',
+    label: 'Final reviewers (daily veto)',
+    help:
+      'The people named here get one email at the end of each working day that has requests their managers approved, and can veto any of them before the window closes. ' +
+      'What isn’t vetoed goes to marketing when the window closes. Nobody named: approved requests go straight to marketing, as before.',
+    type: 'people',
+    max: 10,
+    default: [],
+  },
+  final_review_timezone: {
+    group: 'Final review (daily veto)',
+    label: 'Time zone for the daily email and the veto window',
+    help: 'The send time and the close time below are in this time zone, with daylight saving time.',
+    type: 'timezone',
+    default: 'America/New_York',
+  },
+  final_review_send_hour: {
+    group: 'Final review (daily veto)',
+    label: 'The daily email goes out at',
+    help: 'On working days (Monday to Friday) with requests waiting. A request approved after this time is in the next working day’s email.',
+    type: 'hour',
+    min: 0,
+    max: 23,
+    default: 17,
+  },
+  final_review_close_hour: {
+    group: 'Final review (daily veto)',
+    label: 'The veto window closes the next working day at',
+    help: 'Until then a final reviewer can veto or approve it now. After it, the request is approved and goes to marketing.',
+    type: 'hour',
+    min: 0,
+    max: 23,
+    default: 9,
+  },
 };
+
+const isTz = (tz) => {
+  try {
+    return typeof tz === 'string' && !!tz && !!new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(0);
+  } catch {
+    return false;
+  }
+};
+/** A people setting's stored value (a JSON list, a list, or comma-separated) as a clean list of lower-case emails. */
+export function peopleList(v, max = 10) {
+  let list = v;
+  if (typeof v === 'string') {
+    try {
+      list = JSON.parse(v);
+    } catch {
+      list = v.split(',');
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const out = list
+    .map((e) =>
+      String(e || '')
+        .trim()
+        .toLowerCase(),
+    )
+    .filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  return [...new Set(out)].slice(0, max);
+}
 
 /** Stored process settings (key → boolean or '1'/'0'; numbers as text) merged over the defaults. */
 export function processSettings(stored = {}) {
@@ -104,10 +210,12 @@ export function processSettings(stored = {}) {
   for (const [k, d] of Object.entries(PROCESS_SETTINGS)) {
     const def = /** @type {any} */ (d);
     const v = /** @type {any} */ (stored)[k];
-    if (def.type === 'number') {
+    if (def.type === 'number' || def.type === 'hour') {
       const n = Math.round(Number(v));
       out[k] = v === undefined || v === null || !Number.isFinite(n) ? def.default : Math.min(def.max, Math.max(def.min, n));
-    } else out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
+    } else if (def.type === 'people') out[k] = v === undefined || v === null ? [] : peopleList(v, def.max);
+    else if (def.type === 'timezone') out[k] = isTz(v) ? v : def.default;
+    else out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
   }
   return out;
 }
@@ -127,7 +235,8 @@ export const STALE_STATUSES = ['pending_approval', 'approved', 'in_progress'];
 // (null = unchanged; 'prior' = return to prior_status). `needs`: inputs the action requires.
 export const ACTIONS = {
   submit: { label: 'Submit request', from: ['draft'], who: ['requester'], to: 'pending_approval' },
-  resubmit: { label: 'Resubmit for approval', from: ['rejected'], who: ['requester'], to: 'pending_approval' },
+  resubmit: { label: 'Resubmit for approval', from: ['rejected', 'vetoed'], who: ['requester'], to: 'pending_approval' },
+  // With final reviewers set, the Worker sends an approval to final_review instead (src/api/requests.ts act()).
   approve: { label: 'Approve', from: ['pending_approval'], who: ['approver', 'lead'], to: 'approved' },
   reject: { label: 'Decline', from: ['pending_approval'], who: ['approver', 'lead'], to: 'rejected', needs: ['note'] },
   assign: {
@@ -154,9 +263,23 @@ export const ACTIONS = {
   complete: { label: 'Mark delivered', from: ['in_review', 'in_progress'], who: ['assignee', 'lead'], to: 'completed' },
   hold: { label: 'Put on hold', from: ['approved', 'in_progress'], who: ['assignee', 'lead'], to: 'on_hold', needs: ['note'] },
   resume: { label: 'Resume', from: ['on_hold'], who: ['assignee', 'lead'], to: 'prior' },
+  // Final review: a final reviewer (or an owner) vetoes, with a reason, or approves it now, until the window closes.
+  veto: { label: 'Veto', from: ['final_review'], who: ['final_reviewer', 'owner'], to: 'vetoed', needs: ['note'] },
+  approve_now: { label: 'Approve now', from: ['final_review'], who: ['final_reviewer', 'owner'], to: 'approved' },
   cancel: {
     label: 'Cancel request',
-    from: ['draft', 'pending_approval', 'needs_info', 'rejected', 'approved', 'in_progress', 'in_review', 'on_hold'],
+    from: [
+      'draft',
+      'pending_approval',
+      'needs_info',
+      'rejected',
+      'final_review',
+      'vetoed',
+      'approved',
+      'in_progress',
+      'in_review',
+      'on_hold',
+    ],
     who: ['requester', 'lead'],
     to: 'cancelled',
     needs: ['note'],
@@ -186,6 +309,12 @@ export function can(me, req, action, process = DEFAULT_PROCESS) {
     // The named approver must still be allowed to approve (approver flag); leads approve on anyone's behalf.
     return rel.lead || (rel.approver && !!me.is_approver);
   }
+  if (action === 'veto' || action === 'approve_now') {
+    // Nobody final-reviews their own request (it is approved when the window closes, like anyone's).
+    if (rel.requester || !(rel.final_reviewer || rel.owner)) return false;
+    // A veto only while the window is open; after it, the request is approved (the hourly run finishes it).
+    return !(action === 'veto' && req.final_review_closes_at && Date.now() >= Date.parse(req.final_review_closes_at));
+  }
   // Media releases (owner, 11 Dec 2026): nothing is filmed, photographed or delivered until the signed releases are
   // verified. Enforced here, so the Worker refuses it whatever the page shows.
   if (RELEASE_GATED.includes(action) && releaseBlocks(req)) return false;
@@ -212,6 +341,7 @@ export function waitingOn(req) {
   switch (req.status) {
     case 'draft':
     case 'rejected':
+    case 'vetoed':
     case 'in_review':
       return req.requester_email;
     case 'pending_approval':
@@ -232,7 +362,7 @@ export function waitingOn(req) {
 export function canEditBrief(me, req) {
   if (me.active === false) return false;
   const rel = relation(me, req);
-  if (rel.requester && ['draft', 'pending_approval', 'needs_info', 'rejected'].includes(req.status)) return true;
+  if (rel.requester && ['draft', 'pending_approval', 'needs_info', 'rejected', 'vetoed'].includes(req.status)) return true;
   return rel.marketing && STATUSES[req.status]?.open && req.status !== 'draft';
 }
 
@@ -245,7 +375,9 @@ export function canEditBrief(me, req) {
 export function canView(me, req, isWatcher = false, isCollaborator = false) {
   const rel = relation(me, req);
   if (req.status === 'draft') return rel.requester;
-  return rel.requester || rel.approver || rel.assignee || rel.marketing || isWatcher || (isCollaborator && me.active !== false);
+  // Final reviewers see what has been through final review (the queue, the email's links, what they vetoed).
+  const reviewed = rel.final_reviewer && !!req.final_review_at;
+  return rel.requester || rel.approver || rel.assignee || rel.marketing || reviewed || isWatcher || (isCollaborator && me.active !== false);
 }
 
 // ------------------------------------------------------------------ what requesters see
@@ -261,6 +393,8 @@ const TRACK_OF = {
   draft: -1,
   pending_approval: 0,
   rejected: 0,
+  vetoed: 0,
+  final_review: 1,
   approved: 1,
   in_progress: 2,
   on_hold: 2,
@@ -287,6 +421,11 @@ export function trackerOf(req, name = (e) => e, meEmail = '') {
       isMe(req.approver_email) ? 'Waiting for you to approve' : `Waiting for ${who(req.approver_email, 'approval')} to approve`,
     ],
     rejected: ['Not approved: revise the brief and resubmit', 'bad'],
+    // req.final_review_closes_label: the close time in the setting's time zone (the Worker adds it).
+    final_review: [
+      `${isMe(req.requester_email) ? 'Approved by your manager' : `Approved by ${who(req.approver_email, 'the manager')}`}. Final review closes ${req.final_review_closes_label || 'soon'}.`,
+    ],
+    vetoed: ['Vetoed in final review: revise the brief and resubmit', 'bad'],
     needs_info: ['Marketing asked a question: work continues once it’s answered', 'warn'],
     approved: [
       releaseBlocks(req)
@@ -312,7 +451,7 @@ export function trackerOf(req, name = (e) => e, meEmail = '') {
 /**
  * The one thing this person needs to do on this request now, or null.
  * `my_questions`: open questions addressed to them (the list API and Home send it).
- * @returns {{ label: string, kind: 'answer'|'review'|'revise'|'approve'|'finish'|'start'|'rate'|'reply'|'follow_up'|'release'|'check_release' } | null}
+ * @returns {{ label: string, kind: 'answer'|'review'|'revise'|'approve'|'final_review'|'finish'|'start'|'rate'|'reply'|'follow_up'|'release'|'check_release' } | null}
  */
 export function nextAction(me, req) {
   const rel = relation(me, req);
@@ -322,7 +461,8 @@ export function nextAction(me, req) {
   if (q > 0 || (req.status === 'needs_info' && (req.awaiting_email || req.requester_email) === me.email))
     return { label: `Answer ${q > 1 ? q + ' questions' : '1 question'}`, kind: 'answer' };
   if (req.status === 'in_review' && rel.requester) return { label: 'Review the work', kind: 'review' };
-  if (req.status === 'rejected' && rel.requester) return { label: 'Revise and resubmit', kind: 'revise' };
+  if ((req.status === 'rejected' || req.status === 'vetoed') && rel.requester) return { label: 'Revise and resubmit', kind: 'revise' };
+  if (req.status === 'final_review' && !rel.requester && rel.final_reviewer) return { label: 'Final review', kind: 'final_review' };
   if (req.status === 'pending_approval' && rel.approver && !rel.requester) return { label: 'Approve or decline', kind: 'approve' };
   // Media releases: the requester adds one when asked; the assignee (or a lead, while nobody is assigned) checks it.
   const openReq = STATUSES[req.status]?.open && req.status !== 'draft';
@@ -406,6 +546,8 @@ export function stageTag(me, req) {
     draft: ['Draft', 'muted'],
     pending_approval: ['Awaiting approval', 'wait'],
     rejected: ['Not approved', 'bad'],
+    final_review: ['In final review', 'wait'],
+    vetoed: ['Vetoed', 'bad'],
     needs_info: ['Question for the requester', 'warn'],
     approved: ['Queued', 'info'],
     in_progress: ['In progress', 'go'],

@@ -29,6 +29,8 @@ import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { assistBrief, assistStatus } from './api/assist';
 import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
+import { finalReviewRun, FINAL_REVIEW_CRON } from './lib/final-review';
+import { finalReviewSettings } from './lib/requests';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
 import { HttpError, json, secure } from './lib/http';
@@ -181,6 +183,8 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   }
 
   const me = await signIn(env, who.email);
+  // Final review (the daily veto): is this person one of the final reviewers named in Process?
+  me.final_reviewer = me.active && (await finalReviewSettings(env)).reviewers.includes(me.email);
   // Deactivated people can still sign in and read their own requests, but can't change anything except their own
   // profile and notifications.
   if (!me.active && !['GET', 'HEAD'].includes(request.method) && !['/api/me', '/api/notifications/read'].includes(url.pathname))
@@ -210,7 +214,12 @@ export default {
       return secure(json({ error: 'Something went wrong on our side. Try again in a moment.' }, 500));
     }
   },
-  async scheduled(_event, env, ctx): Promise<void> {
+  async scheduled(event, env, ctx): Promise<void> {
+    // Hourly: final review (close the veto windows that are due, and send the daily email at the set local time).
+    if (event.cron === FINAL_REVIEW_CRON) {
+      await finalReviewRun(env, ctx).catch((e) => console.error('final review run failed', e));
+      return;
+    }
     // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).
     await reminders(env, ctx).catch((e) => console.error('reminders failed', e));
   },

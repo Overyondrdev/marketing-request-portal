@@ -50,6 +50,29 @@ export async function directoryPeople(env: Env): Promise<(DirPerson & { email: s
   }
 }
 
+/**
+ * People's Google profile photos ({ email: url }) for emails (the final review's daily email): yondr-auth keeps them in
+ * the same read-only KV (`directory:photos`, `{ email: { url } }`). Only Google's photo host. Staging has none (the
+ * fictional people show their initials). Never throws: photos are a nicety.
+ */
+export async function directoryPhotos(env: Env, emails: string[]): Promise<Record<string, string>> {
+  if (isStaging(env)) return {};
+  const kv = (env as any).DIRECTORY as KVNamespace | undefined;
+  if (!kv || !emails.length) return {};
+  try {
+    const all = (await kv.get<Record<string, { url?: string }>>('directory:photos', 'json')) || {};
+    const out: Record<string, string> = {};
+    for (const e of emails) {
+      const url = all[e]?.url || '';
+      if (/^https:\/\/lh3\.googleusercontent\.com\//.test(url)) out[e] = url;
+    }
+    return out;
+  } catch (e) {
+    console.warn('photos read failed', String((e as Error)?.message || e));
+    return {};
+  }
+}
+
 export type ProfileField = { value: string; source: 'directory' | 'you' | 'approved' | '' };
 export type ManagerSuggestion = { id: number; suggested_manager: string; note: string | null; created_at: string };
 export type Profile = {
