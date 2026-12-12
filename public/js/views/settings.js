@@ -1,4 +1,5 @@
-// Settings: email notifications, and the way to Your profile (views/profile.js).
+// Settings: email notifications, the way to Your profile (views/profile.js), and for admins the media release forms
+// (People & routing → Media release forms).
 
 import { api } from '../lib/api.js';
 import { store } from '../lib/store.js';
@@ -29,6 +30,18 @@ export default async function settings(main) {
           </p>
           <a class="btn sm" href="/profile" data-link>${icon('user', 16)}Open your profile</a>
         </section>
+        ${
+          me.role === 'admin'
+            ? html`<section class="card pad" aria-labelledby="mr-h">
+                <h2 id="mr-h" class="h3">Media release forms</h2>
+                <p class="small muted" style="margin:4px 0 12px">
+                  The official release forms requesters download for photo and video work, and the Operations contact they can ask while
+                  there are none.
+                </p>
+                <a class="btn sm" href="/admin/releases" data-link>${icon('camera', 16)}Manage media release forms</a>
+              </section>`
+            : ''
+        }
         <section class="card pad" aria-labelledby="n-h">
           <h2 id="n-h" class="h3">Notifications</h2>
           <p class="small muted" style="margin:4px 0 18px">

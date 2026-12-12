@@ -1169,3 +1169,324 @@
 .loop-stack .avatar {
   box-shadow: 0 0 0 2px var(--white);
 }
+
+/* ---------------------------------------------------------------- media releases (lib/release-ui.js; README "Media releases") */
+.rel {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--paper);
+}
+.rq-release .rel {
+  margin-top: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.rel.has-error {
+  border-color: var(--bad);
+  box-shadow: inset 0 0 0 1px var(--bad);
+}
+.rel p {
+  margin: 0;
+}
+.rel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.rel-head h2,
+.rel-head h3 {
+  margin: 0;
+}
+.rel-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rel-chip::before {
+  display: none;
+}
+.rel-chip .i {
+  flex: none;
+}
+.rel-chip-link {
+  text-decoration: none;
+  display: inline-flex;
+  max-width: 100%;
+}
+.rel .check,
+.rel-forms .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.rel .check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--forest);
+}
+.rel .check > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rel-mode {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--white);
+  border: 1px solid var(--line);
+}
+.rel-forms {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.rel-forms legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.rel-forms ul,
+.rel-files,
+.rel-tpl-list,
+.rel-queue {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.rel-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--white);
+}
+.rel-form .check {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.rel-noforms {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+.rel-noforms > p,
+.rel-setup,
+.rel-none-flag,
+.rel-review,
+.rel-setup-banner {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.rel-noforms .i,
+.rel-setup .i,
+.rel-none-flag .i,
+.rel-review .i,
+.rel-setup-banner .i {
+  flex: none;
+  margin-top: 2px;
+}
+.rel-setup {
+  color: var(--ink);
+}
+.rel-upload {
+  display: grid;
+  gap: 10px;
+}
+.rel-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--white);
+}
+.rel-file.upload {
+  display: flex;
+}
+.rel-file .up-name {
+  flex: 1;
+  min-width: 0;
+}
+.rel-file .file-txt a {
+  overflow-wrap: anywhere;
+}
+.dropzone.sm {
+  padding: 16px;
+  grid-auto-flow: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.dropzone.sm .dz-ico {
+  width: 38px;
+  height: 38px;
+  margin: 0;
+}
+.rel-confirm {
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--white);
+  border: 1px solid var(--line);
+  font-weight: 600;
+}
+.rel-none-flag {
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.rel-review {
+  padding: 12px 14px;
+  border-radius: var(--r);
+}
+.rel-review.bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.rel-review.ok {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.rel-review blockquote {
+  margin: 6px 0 0;
+  color: var(--ink);
+}
+.rel-check {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--r);
+  background: var(--offwhite);
+  border: 1px solid var(--sage);
+}
+.rel-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.rel-summary.bad {
+  border-color: var(--bad);
+}
+.rel-summary p {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+/* People & routing → Media release forms */
+.rel-admin {
+  margin-bottom: 20px;
+  display: grid;
+  gap: 12px;
+}
+.rel-setup-banner {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--wait-bg);
+  color: var(--wait);
+}
+.rel-tpl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.rel-tpl.off {
+  background: var(--paper);
+}
+.rel-tpl-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.rel-tpl-main p {
+  margin: 0 0 2px;
+}
+.rel-tpl-main a {
+  overflow-wrap: anywhere;
+}
+.rel-tpl-new {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  justify-items: start;
+}
+.rel-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.rel-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+.rel-contact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.rel-contact-row .input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.rel-queue li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rel-queue-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stage-tag + .rel-chip,
+.stage-flag + .rel-chip {
+  margin-left: 6px;
+}
+.rel-admin > .card-head {
+  padding: 0 0 12px;
+}

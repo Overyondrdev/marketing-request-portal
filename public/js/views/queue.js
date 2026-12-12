@@ -24,6 +24,7 @@ import {
   estimateLabel,
 } from '../lib/ui.js';
 import { CATEGORIES, TYPE_BY_ID } from '../shared/catalog.js';
+import { releaseFlag } from '../lib/brief-ui.js';
 
 const COLUMNS = [
   {
@@ -242,7 +243,7 @@ export default async function (main, ctx) {
         >
       </p>
       <div class="qcard-foot">
-        ${dueLabel(r.due_date, r.status !== 'in_review')} ${estimateLabel(r)}
+        ${dueLabel(r.due_date, r.status !== 'in_review')} ${estimateLabel(r)} ${releaseFlag(r)}
         ${r.open_questions ? html`<span class="prio p-high" title="Open questions">${icon('question', 14)}${r.open_questions}</span>` : ''}
         <span class="qcard-who"
           >${r.assignee_email ? html`<span title="${nameOf(r.assignee_email, state.names)}">${avatar(r.assignee_email, nameOf(r.assignee_email, state.names), 'sm', { label: `Assigned to ${nameOf(r.assignee_email, state.names)}` })}</span>` : ''}</span

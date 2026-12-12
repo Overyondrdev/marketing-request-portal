@@ -2,6 +2,7 @@
 // the readable brief (the summary before submitting and the request page). Rules come from workflow.js and
 // catalog.js; nothing here is type-specific.
 
+import { releaseChip } from './release-ui.js';
 import { html, icon, avatar, nameOf, fmtDate, formatDue } from './ui.js';
 import { TRACKER, trackerOf, nextAction, STATUSES, stageTag, groupOf } from '../shared/workflow.js';
 import { BASE_FIELDS, FLOW_STEPS, visibleFields, formatAnswer, stepOf, PRIORITIES, FILE_PURPOSES } from '../shared/catalog.js';
@@ -230,7 +231,12 @@ export { FLOW_STEPS, BASE_FIELDS };
 export function stageTagHtml(me, r) {
   const t = stageTag(me, r);
   return html`<span class="stage-tag t-${t.tone}">${t.tag}</span
-    >${t.flag ? html`<span class="stage-flag ${r.overdue ? 'bad' : ''}">${icon(r.overdue ? 'alert' : 'clock', 12)}${t.flag}</span>` : ''}`;
+    >${t.flag ? html`<span class="stage-flag ${r.overdue ? 'bad' : ''}">${icon(r.overdue ? 'alert' : 'clock', 12)}${t.flag}</span>` : ''}${releaseFlag(r)}`;
+}
+/** "Release needed / awaiting check / different release needed" on open requests (README "Media releases"). */
+export function releaseFlag(r) {
+  if (!['needed', 'uploaded', 'changes'].includes(r.release_state) || ['completed', 'cancelled'].includes(r.status)) return '';
+  return releaseChip(r.release_state, { short: true });
 }
 
 /** The three groups people think in: Drafts · In progress · Delivered (Following has no drafts). */

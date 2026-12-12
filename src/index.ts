@@ -5,6 +5,21 @@ import { act, create, get, home, list, patch, removeDraft, tasks, watch } from '
 import { changeComment, postComment } from './api/conversation';
 import { addLibraryRef, checkDuplicate, download, fileDetails, removeFile, upload } from './api/files';
 import { libraryThumb } from './lib/library';
+import {
+  askForForm,
+  checkRelease,
+  createTemplate,
+  downloadRelease,
+  downloadTemplate,
+  listTemplates,
+  patchRelease,
+  releaseQueue,
+  removeRelease,
+  replaceTemplateFile,
+  saveOpsContact,
+  updateTemplate,
+  uploadRelease,
+} from './api/releases';
 import { decideSuggestion, listSuggestions, suggestManager, withdrawSuggestion } from './api/managers';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
@@ -66,6 +81,20 @@ const routes: [string, RegExp, Handler][] = [
   ['PUT', /^\/api\/requests\/([\w-]+)\/files$/, (env, _c, me, req, url, [ref]) => upload(env, me, ref, req, url)],
   // "Use the library asset": a reference to an Asset Library asset instead of a copy (src/api/files.ts addLibraryRef).
   ['POST', /^\/api\/requests\/([\w-]+)\/library$/, (env, _c, me, req, _u, [ref]) => addLibraryRef(env, me, ref, req)],
+  // Media releases (src/api/releases.ts; README "Media releases"): signed releases on a request, the check, the forms.
+  ['PUT', /^\/api\/requests\/([\w-]+)\/releases$/, (env, ctx, me, req, url, [ref]) => uploadRelease(env, ctx, me, ref, req, url)],
+  ['PATCH', /^\/api\/requests\/([\w-]+)\/release$/, (env, _c, me, req, _u, [ref]) => patchRelease(env, me, ref, req)],
+  ['POST', /^\/api\/requests\/([\w-]+)\/release\/check$/, (env, ctx, me, req, _u, [ref]) => checkRelease(env, ctx, me, ref, req)],
+  ['GET', /^\/api\/releases\/([\w-]+)$/, (env, _c, me, _r, url, [id]) => downloadRelease(env, me, id, url)],
+  ['DELETE', /^\/api\/releases\/([\w-]+)$/, (env, _c, me, _r, _u, [id]) => removeRelease(env, me, id)],
+  ['GET', /^\/api\/release-templates$/, (env, _c, me) => listTemplates(env, me)],
+  ['PUT', /^\/api\/release-templates$/, (env, _c, me, req, url) => createTemplate(env, me, req, url)],
+  ['POST', /^\/api\/release-templates\/ask$/, (env, ctx, me, req) => askForForm(env, ctx, me, req)],
+  ['GET', /^\/api\/release-templates\/([\w-]+)$/, (env, _c, me, _r, _u, [id]) => downloadTemplate(env, me, id)],
+  ['PATCH', /^\/api\/release-templates\/([\w-]+)$/, (env, _c, me, req, _u, [id]) => updateTemplate(env, me, id, req)],
+  ['PUT', /^\/api\/release-templates\/([\w-]+)\/file$/, (env, _c, me, req, url, [id]) => replaceTemplateFile(env, me, id, req, url)],
+  ['PUT', /^\/api\/admin\/release-contact$/, (env, _c, me, req) => saveOpsContact(env, me, req)],
+  ['GET', /^\/api\/admin\/releases$/, (env, _c, me) => releaseQueue(env, me)],
   ['GET', /^\/api\/library\/thumb\/([a-z0-9]{4,40})$/, (env, _c, _me, req, _u, [id]) => libraryThumb(env, req, id)],
   ['PATCH', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
   ['POST', /^\/api\/comments\/(\d+)$/, (env, _c, me, req, _u, [id]) => changeComment(env, me, Number(id), req)],
