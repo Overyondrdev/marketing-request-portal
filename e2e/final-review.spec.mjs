@@ -65,8 +65,10 @@ test('the owner names a final reviewer in People & routing → Process', async (
   // Riley, from the directory picker (typed address works the same).
   await page.locator('#pp-final_reviewers').fill(P.riley);
   await page.locator('[data-add-person="final_reviewers"] button[type="submit"]').click();
-  await expect(page.locator('.process-people .person-chip')).toContainText('Riley Director');
-  await page.locator('.process-group').scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-add-person="final_reviewers"]').locator('xpath=..').locator('.person-chip')).toContainText(
+    'Riley Director',
+  );
+  await page.locator('.process-group', { hasText: 'Final review' }).scrollIntoViewIfNeeded();
   await shot(page, '14-settings-desktop');
   await page.context().close();
 });
@@ -208,8 +210,10 @@ test('when the window closes, what wasn’t vetoed is approved and goes to marke
 test('settings at 375 px, then final review off again', async ({ browser }) => {
   const page = await pageAs(browser, P.owner, 375);
   await page.goto('/admin/process');
-  await expect(page.locator('.process-people .person-chip')).toContainText('Riley Director');
-  await page.locator('.process-group').scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-add-person="final_reviewers"]').locator('xpath=..').locator('.person-chip')).toContainText(
+    'Riley Director',
+  );
+  await page.locator('.process-group', { hasText: 'Final review' }).scrollIntoViewIfNeeded();
   await expectCleanLayout(page, 'process settings at 375px', OPTS);
   await shot(page, '14-settings-375');
   await page.locator('[data-remove-person]').click();

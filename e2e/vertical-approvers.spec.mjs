@@ -41,6 +41,8 @@ test.afterAll(async ({ browser }) => {
 
 test('the owner names a Commercial and an Entertainment approver in Process', async ({ browser }) => {
   const page = await pageAs(browser, P.owner);
+  // Start from nobody named (another spec may have reset the demo, which names the demo's approvers).
+  await page.context().request.put('/api/admin/process', { headers: H, data: { vertical_approvers: {} } });
   await page.goto('/admin/process');
   await settle(page);
   await expect(page.getByRole('heading', { name: 'Approver by vertical' })).toBeVisible();
