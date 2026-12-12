@@ -27,6 +27,8 @@ import {
   storedStatus,
   RELEASE_GATED,
   releaseBlocks,
+  routeApprover,
+  verticalPeople,
 } from '../../public/js/shared/workflow.js';
 import { closesLabel, finalReviewConfig, FINAL_REVIEW_DEFAULTS, windowFor } from '../../public/js/shared/final-review.js';
 import { mediaReleaseNeeded } from '../../public/js/shared/catalog.js';
@@ -53,7 +55,22 @@ import { quietly, retry } from '../lib/resilience';
 import { queueTasksProject, syncRequest, tasksPanel } from '../lib/tasks';
 import { isProjectMember, loadProject } from './projects';
 import { profileOf, snapshotOf } from '../lib/profile';
-import { approverProblem, audit, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, type Me } from '../lib/users';
+import { approverProblem, audit, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, owners, type Me } from '../lib/users';
+
+/**
+ * Who approves this person's request with this brief (workflow.js routeApprover: Approver by vertical, else their
+ * manager; the vertical's own approver → their manager, or an owner). Pure apart from reading the settings passed in.
+ */
+function approverRoute(env: Env, me: Me, profile: Awaited<ReturnType<typeof profileOf>>, brief: unknown, process: Record<string, any>) {
+  return routeApprover({
+    requester: me.email,
+    manager: profile.manager_email.value || null,
+    brief,
+    profileVertical: profile.vertical.value || null,
+    process,
+    fallback: owners(env).find((o) => o !== me.email) || null,
+  });
+}
 
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 /** "Sat, Jan 23, 2027" for a YYYY-MM-DD date. */
@@ -340,9 +357,10 @@ export async function create(env: Env, me: Me, request: Request) {
   const settings = effective(typeId, (await typeSettings(env))[typeId]);
   if (!settings.enabled) fail(400, 'That kind of request isn’t available right now. Choose another or “Something else”.');
   const ts = now();
-  // The requester's manager (the directory's, or their profile's) is the approver, if they may approve.
-  const manager = (await profileOf(env, me)).manager_email.value;
-  const approver = manager && manager !== me.email && !(await approverProblem(env, manager)) ? manager : null;
+  // The requester's manager (the directory's, or their profile's) is the approver, if they may approve; or the vertical's
+  // approver (Process → Approver by vertical). Submitting decides again from the finished brief.
+  const route = approverRoute(env, me, await profileOf(env, me), brief, await processConfig(env));
+  const approver = route.approver && route.approver !== me.email && !(await approverProblem(env, route.approver)) ? route.approver : null;
   const row = await env.DB.prepare(
     `INSERT INTO requests (type_id, category_id, title, requester_email, approver_email, department, brief, created_at, updated_at,
        brief_started_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
@@ -624,6 +642,28 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       const profile = await profileOf(env, me);
       Object.assign(updates, snapshotOf(profile));
       const mgr = profile.manager_email.value;
+      // Approver by vertical (owner, 12 Dec 2026): a request in a vertical with a named approver goes to them, whoever
+      // was on the draft; the vertical's own approver's request goes to their manager (or an owner). Otherwise the
+      // manager approves, as before, and an approver the vertical rule put on an earlier version gives way to them.
+      const route = approverRoute(env, me, profile, brief, process);
+      if (needsApproval && route.approver && (route.rule === 'vertical' || route.rule === 'fallback')) {
+        if (r.approver_email !== route.approver) {
+          r.approver_email = route.approver;
+          updates.approver_email = route.approver;
+        }
+        detail.approver_rule = route.rule;
+        detail.vertical = route.vertical;
+      } else if (
+        needsApproval &&
+        route.approver &&
+        r.approver_email &&
+        r.approver_email !== route.approver &&
+        Object.values(verticalPeople(process.vertical_approvers)).includes(r.approver_email) &&
+        !(await approverProblem(env, route.approver))
+      ) {
+        r.approver_email = route.approver;
+        updates.approver_email = route.approver;
+      }
       if (needsApproval && !r.approver_email && mgr && mgr !== me.email && !(await approverProblem(env, mgr))) {
         r.approver_email = mgr;
         updates.approver_email = mgr;

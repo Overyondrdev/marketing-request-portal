@@ -424,7 +424,8 @@ export async function saveOpsContact(env: Env, me: Me, request: Request) {
       .bind(email, me.email, now())
       .run();
   } else await env.DB.prepare("DELETE FROM settings WHERE key = 'release_ops_contact'").run();
-  await audit(env, me.email, 'release_ops_contact', email || null, {});
+  // `note`: why (kept in the audit log), e.g. "Owner's request", as in Process.
+  await audit(env, me.email, 'release_ops_contact', email || null, str(b.note, 200) ? { note: str(b.note, 200) } : {});
   return listTemplates(env, me);
 }
 

@@ -12,6 +12,11 @@
 //
 //   pending_approval ─approve→ final_review ─(window closes | approve_now)→ approved
 //                                   └veto→ vetoed ─resubmit→ pending_approval
+//
+// Who approves (routeApprover below; README "Approver by vertical"): the requester's manager, except for a request in a
+// vertical with an approver named in Process → Approver by vertical, which that person approves.
+
+import { AUDIENCES_BY_VERTICAL, VERTICALS } from './catalog.js';
 
 export const STATUSES = {
   draft: { label: 'Draft', tone: 'muted', open: true },
@@ -173,6 +178,19 @@ export const PROCESS_SETTINGS = {
     max: 23,
     default: 9,
   },
+  // Approver by vertical (owner, 12 Dec 2026): a request in a vertical with someone named here goes to them for approval
+  // instead of the requester's manager (routeApprover below). Verticals left empty keep manager approval.
+  vertical_approvers: {
+    group: 'Approver by vertical',
+    label: 'Approver by vertical',
+    help:
+      'A request in a vertical with someone named here goes to them for approval instead of the requester’s manager. ' +
+      'Which vertical a request belongs to: the audiences picked in its brief, when they all point to one vertical; otherwise the requester’s own vertical on their profile. ' +
+      'If the requester is that vertical’s approver, their manager approves it (or an owner, if they have no manager). ' +
+      'Leave a vertical empty and its requests go to the requester’s manager, as before. Final review still follows the approval.',
+    type: 'vertical_people',
+    default: {},
+  },
 };
 
 const isTz = (tz) => {
@@ -203,6 +221,28 @@ export function peopleList(v, max = 10) {
   return [...new Set(out)].slice(0, max);
 }
 
+/** A vertical_people setting's stored value (a JSON object) as { Vertical: email } for Yondr's verticals only. */
+export function verticalPeople(v) {
+  let o = v;
+  if (typeof v === 'string') {
+    try {
+      o = JSON.parse(v);
+    } catch {
+      o = null;
+    }
+  }
+  /** @type {Record<string, string>} */
+  const out = {};
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
+  // In VERTICALS order, so the same choices always read (and compare) the same.
+  for (const vertical of VERTICALS) {
+    const k = Object.keys(o).find((x) => x.toLowerCase() === vertical.toLowerCase());
+    const email = k ? peopleList([o[k]], 1)[0] : '';
+    if (email) out[vertical] = email;
+  }
+  return out;
+}
+
 /** Stored process settings (key → boolean or '1'/'0'; numbers as text) merged over the defaults. */
 export function processSettings(stored = {}) {
   /** @type {Record<string, any>} */
@@ -214,6 +254,7 @@ export function processSettings(stored = {}) {
       const n = Math.round(Number(v));
       out[k] = v === undefined || v === null || !Number.isFinite(n) ? def.default : Math.min(def.max, Math.max(def.min, n));
     } else if (def.type === 'people') out[k] = v === undefined || v === null ? [] : peopleList(v, def.max);
+    else if (def.type === 'vertical_people') out[k] = verticalPeople(v);
     else if (def.type === 'timezone') out[k] = isTz(v) ? v : def.default;
     else out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
   }
@@ -224,6 +265,46 @@ export const DEFAULT_PROCESS = processSettings();
 /** Does a request of a type that needs approval skip it because of who submits it? */
 export function skipsApproval(me, process = DEFAULT_PROCESS) {
   return me.active !== false && atLeast(me.role, 'lead') && !!process.leads_skip_approval;
+}
+
+/**
+ * The vertical a request belongs to (Approver by vertical): the audiences picked in its brief when they all point to one
+ * vertical (AUDIENCES_BY_VERTICAL; audiences of no vertical, like Investors, don't count); otherwise the requester's own
+ * vertical on their profile. Pure.
+ * @param {any} brief
+ * @param {string | null | undefined} profileVertical
+ * @returns {{ vertical: string | null, source: 'brief' | 'profile' | null }}
+ */
+export function requestVertical(brief, profileVertical) {
+  const audiences = Array.isArray(brief?.audience) ? brief.audience : [];
+  /** @type {string[] | null} */
+  let candidates = null;
+  for (const a of audiences) {
+    const of = VERTICALS.filter((v) => /** @type {any} */ (AUDIENCES_BY_VERTICAL[v] || []).includes(a));
+    if (!of.length) continue;
+    candidates = candidates ? candidates.filter((v) => of.includes(v)) : of;
+  }
+  if (candidates && candidates.length === 1) return { vertical: candidates[0], source: 'brief' };
+  const own = VERTICALS.find((v) => v.toLowerCase() === String(profileVertical || '').toLowerCase()) || null;
+  return { vertical: own, source: own ? 'profile' : null };
+}
+
+/**
+ * Who approves a request (owner, 12 Dec 2026). For a vertical with an approver named in Process → Approver by vertical,
+ * that person; unless the requester is that approver, when their manager approves (or `fallback`, an owner, if they have
+ * none). Every other vertical: the requester's manager, as before. Pure; the Worker still checks the approver may approve.
+ * @param {{ requester: string, manager?: string | null, brief?: any, profileVertical?: string | null, process?: any, fallback?: string | null }} c
+ * @returns {{ approver: string | null, rule: 'vertical' | 'manager' | 'fallback' | 'none', vertical: string | null, source: string | null }}
+ */
+export function routeApprover(c) {
+  const { vertical, source } = requestVertical(c.brief, c.profileVertical);
+  const named = vertical ? verticalPeople(c.process?.vertical_approvers)[vertical] || null : null;
+  const manager = c.manager && c.manager !== c.requester ? c.manager : null;
+  if (named && named !== c.requester) return { approver: named, rule: 'vertical', vertical, source };
+  if (manager) return { approver: manager, rule: 'manager', vertical, source };
+  // The vertical's own approver asking, with no manager: an owner approves.
+  if (named && c.fallback && c.fallback !== c.requester) return { approver: c.fallback, rule: 'fallback', vertical, source };
+  return { approver: null, rule: 'none', vertical, source };
 }
 
 // Statuses where the request is with someone else (the approver or marketing), so the requester can ask for an update.

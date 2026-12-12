@@ -152,7 +152,8 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
 - **Approval.** Requests go to the requester's direct manager (the directory's, or the one on their profile) by email
   and in the portal. Only people marked as approvers (and marketing leads and admins) can be chosen, and the Worker checks
   it on every save, submission and approval. Approvers approve, decline with a reason, or ask a question first. A lead
-  can change the approver of a request that is still waiting (for example when the approver has left).
+  can change the approver of a request that is still waiting (for example when the approver has left). Some verticals
+  have one approver for all their requests instead: see _Approver by vertical_ below.
 - **Routing.** Once approved, the request goes to the type's default creator (set by leads under _People & routing_),
   who is alerted straight away; otherwise it lands in the queue and leads are alerted to assign it.
 - **Questions in the system.** Ask a question in the request; _pause work until answered_ puts the request in
@@ -242,6 +243,32 @@ are how the portal has always worked:
 One number sits with them: **`stale_days`** (default **5**, 2–30): working days without an update from marketing or the
 approver before a request counts as _quiet_. Admins change it in People & routing → Process (a number field; leads see
 it). See _Follow-ups and quiet requests_ below.
+
+## Approver by vertical
+
+Owner request (12 Dec 2026): one approver for every Commercial request and one for every Entertainment request, instead
+of the requester's manager. Education and the other verticals keep manager approval (the reporting lines).
+
+- **Who:** People & routing → _Process_ → **Approver by vertical**: one person per vertical (Education, Entertainment,
+  Commercial, Special Events), chosen with the directory picker; empty = the requester's manager approves, as before.
+  Admins and owners change it (leads see it); saved as the setting `vertical_approvers` (`{ "Commercial": email, … }`),
+  audited as `process_updated`. Naming someone marks them as an approver (`users.is_approver`, audited as
+  `person_updated` with `reason: 'Approver by vertical'`).
+- **Which vertical a request belongs to** (`requestVertical()` in `workflow.js`): the audiences picked in its brief,
+  when they all point to one vertical (`AUDIENCES_BY_VERTICAL` in `catalog.js`: e.g. Workplaces, Hospitality or Courts
+  & government → Commercial; Productions (film & TV) → Entertainment; audiences of no vertical, like Investors, don't
+  count; audiences shared by two verticals or mixed across verticals don't decide); otherwise the requester's own
+  vertical on their profile (the directory's first).
+- **Who approves** (`routeApprover()`): a vertical with a named approver → that person, whoever was on the draft. If the
+  requester _is_ that approver: their manager, or an owner (`OWNER_EMAILS`) when they have none. Any other vertical:
+  the manager. The Worker decides when the request is submitted (and again on resubmit, so a brief that changed vertical
+  is routed again; an approver the vertical rule set gives way to the manager); the brief shows who will approve before
+  that ("Name approves Commercial requests", and why). The submit event records `approver_rule` and `vertical`.
+- **Unchanged:** a lead can still change the approver of a waiting request; final review follows the vertical
+  approver's approval like a manager's; the media-release gate; requests already waiting keep their approver (nothing is
+  reassigned when the setting changes).
+- **Staging:** "Reset the demo" names Cora Commercial (Commercial) and Ezra Entertainment (Entertainment), with one
+  request waiting for each.
 
 ## Final review (the daily veto)
 

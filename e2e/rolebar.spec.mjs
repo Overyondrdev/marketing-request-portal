@@ -201,10 +201,13 @@ for (const width of [375, 1280]) {
 }
 
 test.afterAll(async ({ browser }) => {
-  // "Reset the demo" names a final reviewer (src/lib/demo-seed.js, README "Final review"): switch it off again, so the
-  // specs after this one see today's approval flow.
+  // "Reset the demo" names a final reviewer and the vertical approvers (src/lib/demo-seed.js, README "Final review" and
+  // "Approver by vertical"): switch them off again, so the specs after this one see today's approval flow.
   const context = await browser.newContext({ baseURL: BASE, ...proxy });
   await context.request.post('/__staging/test-login', { headers: { 'x-staging-key': KEY }, data: { as: P.owner } });
-  await context.request.put('/api/admin/process', { headers: { 'x-requested-with': 'mrp' }, data: { final_reviewers: [] } });
+  await context.request.put('/api/admin/process', {
+    headers: { 'x-requested-with': 'mrp' },
+    data: { final_reviewers: [], vertical_approvers: {} },
+  });
   await context.close();
 });

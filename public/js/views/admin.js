@@ -647,7 +647,8 @@ function auditTab(out, audit, people) {
       det = JSON.parse(a.detail || '{}');
     } catch {}
     if (a.action === 'person_updated') {
-      const { source, via, ...rest } = det;
+      const { source, via, reason, note, ...rest } = det;
+      const why = [source, reason, note].filter(Boolean).join(', ');
       const parts = Object.entries(rest).map(([k, v]) =>
         k === 'role'
           ? `role → ${ROLE_LABELS[v] || v}`
@@ -664,7 +665,7 @@ function auditTab(out, audit, people) {
                 : `${k.replace('_', ' ')} → ${v ?? '—'}`,
       );
       return html`updated <strong>${nameOf(a.target, names)}</strong>:
-        ${parts.join(', ')}${source ? html` <span class="muted">(${source})</span>` : ''}`;
+        ${parts.join(', ')}${why ? html` <span class="muted">(${why})</span>` : ''}`;
     }
     if (a.action === 'reporting_lines_imported') {
       return html`imported reporting lines${det.source ? html` (${det.source})` : ''}: ${det.updated ?? 0}
@@ -674,10 +675,20 @@ function auditTab(out, audit, people) {
       return html`changed routing for <strong>${typeName(a.target)}</strong>: ${det.enabled ? 'on' : 'off'},
         ${det.default_assignee ? `goes to ${nameOf(det.default_assignee, names)}` : 'lead triages'}${det.requires_approval === null || det.requires_approval === undefined ? '' : det.requires_approval ? ', approval required' : ', no approval'}`;
     }
+    if (a.action === 'release_ops_contact')
+      return html`${a.target ? html`made <strong>${nameOf(a.target, names)}</strong> the Operations contact for media releases` : 'cleared the Operations contact for media releases'}${det.note ? html` <span class="muted">(${det.note})</span>` : ''}`;
     if (a.action === 'process_updated') {
       const { note, ...changed } = det;
       const parts = Object.entries(changed).map(([k, v]) => {
         const t = PROCESS_SETTINGS[k]?.type;
+        if (t === 'vertical_people')
+          return `“${PROCESS_SETTINGS[k]?.label || k}” to ${
+            Object.keys(v || {}).length
+              ? Object.entries(v)
+                  .map(([vt, e]) => `${vt}: ${nameOf(e, names)}`)
+                  .join(', ')
+              : 'managers approve'
+          }`;
         const to = Array.isArray(v)
           ? v.length
             ? v.map((e) => nameOf(e, names)).join(', ')
@@ -849,9 +860,15 @@ async function processTab(out) {
             ? v.length
               ? v.length + ' people'
               : 'nobody'
-            : v
-              ? 'on'
-              : 'off';
+            : x.type === 'vertical_people'
+              ? Object.keys(v).length
+                ? Object.entries(v)
+                    .map(([k, e]) => `${k}: ${nameOf(e, names)}`)
+                    .join(', ')
+                : 'managers approve'
+              : v
+                ? 'on'
+                : 'off';
   // The control for one setting: a switch, a number, an hour, a time zone, or people (the directory picker).
   const control = (x) => {
     const dis = d.can_edit ? '' : 'disabled';
@@ -926,6 +943,39 @@ async function processTab(out) {
             : ''
         }
       </div>`;
+    if (x.type === 'vertical_people')
+      // Approver by vertical: one person per vertical (directory picker), or empty for manager approval.
+      return html`<ul class="process-people vertical-approvers" aria-labelledby="pl-${x.key}">
+        ${VERTICALS.map((vt) => {
+          const e = x.value[vt];
+          const id = `pv-${vt.replace(/\W+/g, '-').toLowerCase()}`;
+          return html`<li class="vertical-approver">
+            <p class="small"><strong>${vt}</strong></p>
+            ${
+              e
+                ? html`<div class="person-chip">
+                    ${person(e, names)}
+                    ${d.can_edit ? html`<button type="button" class="icon-btn sm" data-remove-vertical="${vt}" data-for="${x.key}" aria-label="Remove ${nameOf(e, names)} as the ${vt} approver" title="Remove">${icon('x', 16)}</button>` : ''}
+                  </div>`
+                : d.can_edit
+                  ? html`<form class="row add-person" data-add-vertical="${vt}" data-for="${x.key}">
+                      <label class="visually-hidden" for="${id}">Approver for ${vt} requests</label>
+                      <input
+                        class="input sm"
+                        id="${id}"
+                        name="email"
+                        type="email"
+                        data-people
+                        autocomplete="off"
+                        placeholder="Add someone (type a name)"
+                      />
+                      <button type="submit" class="btn sm">Add</button>
+                    </form>`
+                  : html`<p class="small muted">The requester’s manager approves.</p>`
+            }
+          </li>`;
+        })}
+      </ul>`;
     return html`<label class="switch"
       ><input
         type="checkbox"
@@ -948,7 +998,7 @@ async function processTab(out) {
             ${d.settings.map(
               (x, i) =>
                 html`${x.group && x.group !== d.settings[i - 1]?.group ? html`<li class="process-group"><h2 class="h3">${x.group}</h2></li>` : ''}
-                  <li class="process-item ${x.type === 'people' ? 'wide' : ''}">
+                  <li class="process-item ${x.type === 'people' || x.type === 'vertical_people' ? 'wide' : ''}">
                     <div class="process-text">
                       <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
                       <p class="small muted" id="ph-${x.key}">${x.help}</p>
@@ -988,8 +1038,20 @@ async function processTab(out) {
     const v = 'num' in e.target.dataset ? Number(e.target.value) : x?.type === 'timezone' ? e.target.value : e.target.checked;
     save(key, v, `[data-key="${key}"]`);
   });
-  // People settings (Final reviewers): add from the directory picker, remove with the ×.
+  // People settings (Final reviewers): add from the directory picker, remove with the ×. Approver by vertical: one
+  // person per vertical, the same way.
   out.addEventListener('submit', (e) => {
+    const fv = e.target.closest('[data-add-vertical]');
+    if (fv) {
+      e.preventDefault();
+      const email = String(fv.email.value || '')
+        .trim()
+        .toLowerCase();
+      if (!email) return;
+      const key = fv.dataset.for;
+      const x = d.settings.find((s) => s.key === key);
+      return save(key, { ...x.value, [fv.dataset.addVertical]: email }, `[data-remove-vertical="${fv.dataset.addVertical}"]`);
+    }
     const f = e.target.closest('[data-add-person]');
     if (!f) return;
     e.preventDefault();
@@ -1003,6 +1065,14 @@ async function processTab(out) {
     save(key, [...x.value, email], `#pp-${key}`);
   });
   out.addEventListener('click', (e) => {
+    const bv = e.target.closest('[data-remove-vertical]');
+    if (bv) {
+      const key = bv.dataset.for;
+      const x = d.settings.find((s) => s.key === key);
+      const next = { ...x.value };
+      delete next[bv.dataset.removeVertical];
+      return save(key, next, `#pv-${bv.dataset.removeVertical.replace(/\W+/g, '-').toLowerCase()}`);
+    }
     const b = e.target.closest('[data-remove-person]');
     if (!b) return;
     const key = b.dataset.for;

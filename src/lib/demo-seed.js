@@ -564,6 +564,40 @@ const FINAL_REVIEW_SAMPLES = [
   },
 ];
 
+// Approver by vertical (owner, 12 Dec 2026): with Cora named for Commercial and Ezra for Entertainment, these wait for
+// them instead of the requester's manager (Jo's Hospitality one-pager; Sam's deck for a TV production).
+const VERTICAL_SAMPLES = [
+  {
+    by: 'jo',
+    type: 'collateral',
+    title: 'Hotel partner one-pager',
+    due: 20,
+    to: 'pending_approval',
+    brief: {
+      ...base('Give hotel general managers one page on phone-free spaces for guests and staff.', ['Hospitality']),
+      piece: 'one_pager',
+      usage: ['Emailed as PDF'],
+      content_ready: 'partial',
+      key_message: 'Phone-free spaces your guests remember.',
+    },
+  },
+  {
+    by: 'sam',
+    type: 'presentation',
+    title: 'Pitch deck for a TV production',
+    due: 22,
+    to: 'pending_approval',
+    brief: {
+      ...base('Show a TV production team how pouches keep scripts and set photos off social media.', ['Productions (film & TV)']),
+      purpose: 'sales',
+      adapt_existing: 'no',
+      has_count: 'yes',
+      count: 10,
+      file_format: 'Google Slides',
+    },
+  },
+];
+
 async function advance(call, s, projectRefs, forms = {}) {
   const who = P[s.by];
   const { request } = await call(who, 'POST', '/api/requests', {
@@ -679,5 +713,12 @@ export async function seedDemo({ call, age = null, log = () => {}, parallel = fa
   // Final review on, with Riley as the final reviewer, then its two samples.
   await call(P.owner, 'PUT', '/api/admin/process', { final_reviewers: [P.riley] });
   for (const s of FINAL_REVIEW_SAMPLES) await one(s);
-  return { projects: projectRefs, requests: refs, count: SAMPLES.length + FINAL_REVIEW_SAMPLES.length };
+  // Approver by vertical: Cora approves Commercial requests and Ezra Entertainment ones, then their two samples.
+  await call(P.owner, 'PUT', '/api/admin/process', { vertical_approvers: { Commercial: P.cora, Entertainment: P.ezra } });
+  for (const s of VERTICAL_SAMPLES) await one(s);
+  return {
+    projects: projectRefs,
+    requests: refs,
+    count: SAMPLES.length + FINAL_REVIEW_SAMPLES.length + VERTICAL_SAMPLES.length,
+  };
 }

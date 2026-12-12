@@ -1,7 +1,7 @@
 // Admin: people and roles (admins), request-type settings and routing (leads and admins), audit log.
 
 import { TYPES, TYPE_BY_ID, VERTICALS } from '../../public/js/shared/catalog.js';
-import { PROCESS_SETTINGS, ROLES } from '../../public/js/shared/workflow.js';
+import { PROCESS_SETTINGS, ROLES, verticalPeople } from '../../public/js/shared/workflow.js';
 import { validTimezone } from '../../public/js/shared/final-review.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
@@ -167,7 +167,12 @@ export async function getProcess(env: Env, me: Me) {
   const meta = Object.fromEntries(results.map((r) => [r.key, r]));
   const people = Object.entries(PROCESS_SETTINGS)
     .filter(([, d]: [string, any]) => d.type === 'people')
-    .flatMap(([k]) => values[k] as string[]);
+    .flatMap(([k]) => values[k] as string[])
+    .concat(
+      Object.entries(PROCESS_SETTINGS)
+        .filter(([, d]: [string, any]) => d.type === 'vertical_people')
+        .flatMap(([k]) => Object.values(values[k] as Record<string, string>)),
+    );
   return json({
     names: await namesFor(env, [...people, ...results.map((r) => r.updated_by)]),
     settings: Object.entries(PROCESS_SETTINGS).map(([key, def]: [string, any]) => ({
@@ -192,7 +197,8 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
   // `note`: why (kept in the audit log), e.g. "Owner's request".
   const { note, ...b } = await body(request);
   const before = await processConfig(env);
-  const changes: Record<string, boolean | number | string | string[]> = {};
+  const changes: Record<string, boolean | number | string | string[] | Record<string, string>> = {};
+  const newApprovers: string[] = [];
   for (const [key, v] of Object.entries(b)) {
     const def = (PROCESS_SETTINGS as Record<string, any>)[key];
     if (!def) fail(400, 'Unknown setting.');
@@ -217,11 +223,40 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
       for (const e of list) await ensureUser(env, e, me.email);
       if (JSON.stringify(list) !== JSON.stringify(before[key])) changes[key] = list;
       continue;
+    } else if (def.type === 'vertical_people') {
+      // Approver by vertical: { Vertical: email or empty }, one Yondr person per vertical, chosen with the directory picker.
+      if (!v || typeof v !== 'object' || Array.isArray(v)) fail(400, 'Choose one approver per vertical.');
+      const next: Record<string, string> = {};
+      for (const [k, e] of Object.entries(v as Record<string, unknown>)) {
+        const vertical = VERTICALS.find((x: string) => x.toLowerCase() === k.toLowerCase());
+        if (!vertical) fail(400, `Choose one of Yondr’s verticals: ${VERTICALS.join(', ')}.`);
+        const email = String(e || '')
+          .trim()
+          .toLowerCase();
+        if (!email) continue;
+        if (!isEmail(email) || !allowedDomain(env, email)) fail(400, 'Choose Yondr colleagues (an @overyondr.com address).');
+        const u = await env.DB.prepare('SELECT active FROM users WHERE email = ?').bind(email).first<{ active: number }>();
+        if (u && u.active === 0 && !owners(env).includes(email)) fail(400, 'That person no longer uses the portal. Choose someone else.');
+        next[vertical] = email;
+      }
+      const clean = verticalPeople(next);
+      for (const e of new Set(Object.values(clean))) {
+        await ensureUser(env, e, me.email);
+        newApprovers.push(e);
+      }
+      if (JSON.stringify(clean) !== JSON.stringify(before[key])) changes[key] = clean;
+      continue;
     } else if (typeof v !== 'boolean') fail(400, 'Settings are on or off.');
     if (v !== before[key]) changes[key] = v as boolean | number | string;
   }
   const stored = (v: unknown) =>
-    Array.isArray(v) ? JSON.stringify(v) : typeof v === 'number' || typeof v === 'string' ? String(v) : v ? '1' : '0';
+    Array.isArray(v) || (v && typeof v === 'object')
+      ? JSON.stringify(v)
+      : typeof v === 'number' || typeof v === 'string'
+        ? String(v)
+        : v
+          ? '1'
+          : '0';
   for (const [key, v] of Object.entries(changes))
     await env.DB.prepare(
       `INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
@@ -231,5 +266,18 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
       .run();
   if (Object.keys(changes).length)
     await audit(env, me.email, 'process_updated', null, { ...changes, ...(str(note, 200) ? { note: str(note, 200) } : {}) });
+  // A vertical's approver must be able to approve: mark them as an approver (audited, like any person change).
+  if ('vertical_approvers' in changes)
+    for (const e of newApprovers) {
+      const u = await env.DB.prepare('SELECT is_approver FROM users WHERE email = ?').bind(e).first<{ is_approver: number }>();
+      if (u && !u.is_approver) {
+        await env.DB.prepare('UPDATE users SET is_approver = 1, updated_at = ? WHERE email = ?').bind(now(), e).run();
+        await audit(env, me.email, 'person_updated', e, {
+          is_approver: 1,
+          reason: 'Approver by vertical',
+          ...(str(note, 200) ? { note: str(note, 200) } : {}),
+        });
+      }
+    }
   return getProcess(env, me);
 }
