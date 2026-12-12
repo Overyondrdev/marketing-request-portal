@@ -32,6 +32,7 @@ import {
 import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
 import { trackerHtml, briefDoc, purposeText } from '../lib/brief-ui.js';
 import { tasksCard } from '../lib/tasks-ui.js';
+import { releaseSection, releaseChip } from '../lib/release-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
@@ -107,6 +108,21 @@ export default async function view(main, ctx) {
     );
     return;
   }
+  // Media release (README "Media releases"): the signed releases, the confirmation and the check.
+  const relUi = releaseSection({
+    ref,
+    get: () => d,
+    set: (nd) => {
+      d = nd;
+      loadTasks();
+      render();
+      ctx.refreshCounts?.();
+    },
+    names: () => names(),
+    me,
+    // Only while this page is on screen (the forms load in the background).
+    rerender: () => main.isConnected && main.querySelector('.page.rq') && render(),
+  });
   if (d.request.status === 'draft' && d.me.relation.requester) {
     ctx.navigate(`/requests/${ref}/edit`, { replace: true });
     return;
@@ -128,7 +144,7 @@ export default async function view(main, ctx) {
         ${header(r, type)} ${stepper(r)} ${banner(r)}
         <div class="rq-grid">
           <div class="rq-main">
-            ${actionBar(r)} ${briefCard(r, type)} ${deliverablesCard(r, type)} ${referencesCard(r)} ${conversationCard(r)}
+            ${actionBar(r)} ${briefCard(r, type)} ${releaseCard()} ${deliverablesCard(r, type)} ${referencesCard(r)} ${conversationCard(r)}
             ${activityCard(r)}
           </div>
           <aside class="rq-side" aria-label="Request details">
@@ -158,8 +174,10 @@ export default async function view(main, ctx) {
       </div>
       <div class="rq-badges">
         ${r.status === 'in_review' && !d.me.relation.requester ? html`<span class="badge t-review">With requester for review</span>` : statusBadge(r.status)}
-        ${r.overdue ? html`<span class="badge overdue">Overdue</span>` : ''} ${priorityLabel(r.priority)}
-        ${r.due_date ? dueLabel(r.due_date, open && r.status !== 'in_review') : ''} ${estimateLabel(r, { long: true })}
+        ${r.overdue ? html`<span class="badge overdue">Overdue</span>` : ''}
+        ${d.release?.state ? html`<a class="rel-chip-link" href="#media-release" data-act="goto-release">${releaseChip(d.release.state)}</a>` : ''}
+        ${priorityLabel(r.priority)} ${r.due_date ? dueLabel(r.due_date, open && r.status !== 'in_review') : ''}
+        ${estimateLabel(r, { long: true })}
         ${r.waiting_on ? html`<span class="waiting ${r.waiting_on === me().email ? 'you' : ''}">Waiting on <strong>${r.waiting_on === me().email ? 'you' : nm(r.waiting_on)}</strong></span>` : ''}
       </div>
     </header>`;
@@ -183,12 +201,17 @@ export default async function view(main, ctx) {
       text = '',
       buttons = '';
     const myQs = openQuestionsFor(me().email);
+    const rl = d.release || {};
 
     if (r.status === 'pending_approval' && acts.includes('approve')) {
       title = rel.approver ? `${name}, this needs your approval` : `Waiting on ${first(nm(r.approver_email))}’s approval`;
       text = rel.approver
         ? `${nm(r.requester_email)} asked marketing for ${aOrAn(r.type_name)}${r.due_date ? `, needed by ${fmtDate(r.due_date)}` : ''}. Approve it to send it to the marketing team.`
         : 'As a marketing lead you can approve or decline on their behalf.';
+      if (rl.needed && rl.none)
+        text += ` Flagged: the requester says no identifiable people or private locations appear (“${rl.none_reason || ''}”).`;
+      else if (rl.needed && rl.state === 'uploaded')
+        text += ' Signed media releases are attached; marketing checks them before work starts.';
       buttons = html`${btn('approve', html`${icon('check', 18)}Approve`, 'lime')}${btn('reject', 'Decline', 'ghost-light')}<button
           type="button"
           class="btn ghost-light"
@@ -259,6 +282,33 @@ ${replies[q.id] || ''}</textarea>
         ? `${first(nm(note.actor_email))}: “${note.detail.note}”`
         : 'Revise the brief and resubmit, or cancel the request.';
       buttons = html`${d.me.can_edit ? html`<a class="btn lime" href="/requests/${r.ref}/edit" data-link>${icon('edit', 18)}Revise the brief</a>` : ''}${btn('resubmit', 'Resubmit as is', 'ghost-light')}`;
+    } else if (
+      rl.needed &&
+      rl.blocks &&
+      rl.can_check &&
+      ['approved', 'in_progress', 'on_hold'].includes(r.status) &&
+      (rel.assignee || rel.lead)
+    ) {
+      // Work waits for the media release: the person who'd start it checks it first.
+      tone = rl.state === 'uploaded' ? 'you' : 'warn';
+      title = rl.state === 'uploaded' ? 'Check the media release before work starts' : 'Waiting for the right media release';
+      text =
+        rl.state === 'uploaded'
+          ? `${first(nm(r.requester_email))} added signed releases. Check they’re the right forms, signed for everyone who appears; then you can start.`
+          : `${first(nm(r.requester_email))} has been asked for ${rl.state === 'changes' ? 'a different' : 'the'} release. Work starts once it’s verified.`;
+      buttons = html`<button type="button" class="btn lime" data-act="goto-release">
+        ${icon('camera', 18)}${rl.state === 'uploaded' ? 'Check the release' : 'See the release'}
+      </button>`;
+    } else if (rl.needed && rel.requester && ['needed', 'changes'].includes(rl.state) && STATUSES[r.status]?.open && r.status !== 'draft') {
+      tone = 'warn';
+      title = rl.state === 'changes' ? 'A different media release is needed' : 'Add the media release';
+      text =
+        rl.state === 'changes'
+          ? `${first(nm(rl.review?.by))}: “${rl.review?.note || 'Please add the right release.'}”`
+          : rl.legacy
+            ? 'This request started before media releases were required, so work carries on. Please add the signed releases when you can.'
+            : 'Work starts once the signed releases are uploaded and checked.';
+      buttons = html`<button type="button" class="btn lime" data-act="goto-release">${icon('upload', 18)}Add the release</button>`;
     } else if (r.followup_open && (rel.assignee || (r.status === 'pending_approval' && rel.approver) || (!r.assignee_email && rel.lead))) {
       title = `${first(nm(r.requester_email))} asked for an update`;
       text = 'A short note in the conversation is enough. It answers the follow-up.';
@@ -1274,6 +1324,15 @@ ${composer.text}</textarea>
   }
 
   // ---------------------------------------------------------------- side
+  // The media release, for work that makes new photos or video (and in-flight requests flagged by the migration).
+  function releaseCard() {
+    const rl = d.release;
+    if (!rl || (!rl.needed && !rl.state)) return '';
+    return html`<section class="card rq-card rq-release">
+      <div class="card-body">${relUi.render({ heading: 'h2' })}</div>
+    </section>`;
+  }
+
   function detailsCard(r) {
     const mk = d.me.can_manage && STATUSES[r.status]?.open;
     const canAssign = d.me.actions.includes('assign');
@@ -1570,6 +1629,13 @@ ${composer.text}</textarea>
         el?.focus({ preventScroll: true });
         return;
       }
+      case 'goto-release': {
+        e.preventDefault();
+        const el = document.getElementById('media-release');
+        el?.scrollIntoView({ behavior: smooth(), block: 'start' });
+        el?.querySelector('input, button')?.focus({ preventScroll: true });
+        return;
+      }
       case 'goto-question': {
         const el = document.getElementById(`c-${b.dataset.id}`);
         el?.scrollIntoView({ behavior: smooth(), block: 'center' });
@@ -1809,6 +1875,7 @@ ${composer.text}</textarea>
   }
 
   render();
+  relUi.wire(main);
   main.addEventListener('click', onClick);
   main.addEventListener('input', onInput);
   main.addEventListener('change', onChange);

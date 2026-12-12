@@ -7,6 +7,13 @@ import { html, icon, fmtDate } from './ui.js';
 export function tasksCard(t, r, me) {
   if (!t || !t.linked) return '';
   const head = html`<div class="card-head"><h2 id="h-tasks">Yondr Tasks</h2></div>`;
+  if (t.state === 'held')
+    return html`<section class="card rq-card rq-tasks" aria-labelledby="h-tasks">
+      ${head}
+      <div class="card-body">
+        <p class="small muted">The project in Yondr Tasks is set up once the media release is verified.</p>
+      </div>
+    </section>`;
   if (t.state === 'pending')
     return html`<section class="card rq-card rq-tasks" aria-labelledby="h-tasks">
       ${head}

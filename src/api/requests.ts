@@ -25,8 +25,12 @@ import {
   FOLLOW_UP_STATUSES,
   statusSql,
   storedStatus,
+  RELEASE_GATED,
+  releaseBlocks,
 } from '../../public/js/shared/workflow.js';
 import { closesLabel, finalReviewConfig, FINAL_REVIEW_DEFAULTS, windowFor } from '../../public/js/shared/final-review.js';
+import { mediaReleaseNeeded } from '../../public/js/shared/catalog.js';
+import { refreshRelease, releaseCount, releaseInfo, type ReleaseRow } from '../lib/releases';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, parse, str, today, ymd } from '../lib/http';
 import { notify, type Note } from '../lib/notify';
@@ -74,7 +78,7 @@ export const TRACKING_COLUMNS = `project_id,
 export const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
   assignee_email, awaiting_email, department, due_date, estimated_date, brief_score, revision_count, rating, created_at, updated_at, submitted_at,
   approved_at, started_at, first_delivery_at, completed_at, closed_at, final_review, final_review_at, final_review_by,
-  final_review_closes_at, final_decided_at, veto_reason, ${TRACKING_COLUMNS}`;
+  final_review_closes_at, final_decided_at, veto_reason, release_state, release_required, ${TRACKING_COLUMNS}`;
 
 // Open questions addressed to the person asking (bound as the first parameter): their next action on a request.
 export const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
@@ -406,6 +410,8 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
         links: parse(r.links, []),
         approver_ok: approverOk,
       },
+      // The media release (README "Media releases"): the signed files only for people who may see them.
+      release: await releaseInfo(env, me, r as ReleaseRow),
       comments: comments.results,
       files: files.results,
       events: (events.results as any[]).map((e) => ({ ...e, detail: parse(e.detail, {}) })),
@@ -517,6 +523,8 @@ export async function patch(env: Env, me: Me, ref: string, request: Request) {
     .bind(...args, r.id)
     .run();
 
+  // The brief decides whether a media release is needed (catalog MEDIA_RELEASE_RULES).
+  if (changed.includes('brief')) await refreshRelease(env, r.id);
   if (r.status !== 'draft') {
     const keyChanges = changed.filter((c) => c !== 'brief' || r.status !== 'draft');
     if (keyChanges.length)
@@ -555,6 +563,10 @@ export async function removeDraft(env: Env, me: Me, ref: string, request: Reques
     .bind(r.id)
     .all<{ r2_key: string }>();
   if (results.length) await env.FILES.delete(results.map((f) => f.r2_key)); // library references have no copy here
+  const { results: rel } = await env.DB.prepare('SELECT r2_key FROM media_releases WHERE request_id = ? AND deleted_at IS NULL')
+    .bind(r.id)
+    .all<{ r2_key: string }>();
+  if (rel.length) await env.FILES.delete(rel.map((f) => f.r2_key)); // signed releases are personal data: they go too
   await env.DB.prepare('DELETE FROM requests WHERE id = ?').bind(r.id).run();
   return json({ ok: true });
 }
@@ -565,6 +577,15 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
   const def = (ACTIONS as Record<string, any>)[action];
   if (!def) fail(404, 'Unknown action.');
   const process = await processConfig(env);
+  // Media releases: say plainly why work can't start or be delivered yet (can() refuses it below as well).
+  if (RELEASE_GATED.includes(action) && def.from.includes(r.status) && releaseBlocks(r))
+    fail(
+      409,
+      action === 'start'
+        ? 'Work can’t start until the media release is verified. Check the release on this request first.'
+        : 'This can’t be delivered until the media release is verified. Check the release on this request first.',
+      { code: 'release_not_verified' },
+    );
   if (!can(me, r, action, process)) {
     fail(
       r.status === 'pending_approval' && (action === 'approve' || action === 'reject') && r.requester_email === me.email ? 403 : 409,
@@ -615,9 +636,23 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         const problem = await approverProblem(env, r.approver_email!);
         if (problem) errors.approver_email = problem;
       }
+      // Media release (owner, 11 Dec 2026): new photos or video need the signed releases, or "No identifiable people…".
+      const rel = r as ReleaseRow;
+      const releaseNeed = mediaReleaseNeeded(type, brief);
+      if (releaseNeed.needed && !rel.release_none) {
+        const files = await releaseCount(env, r.id);
+        if (rel.release_review === 'changes')
+          errors.media_release = 'The marketing team asked for a different media release. Upload the right one before you submit.';
+        else if (!files)
+          errors.media_release = 'Upload the signed media release, or choose “No identifiable people or private locations” and say why.';
+        else if (!rel.release_confirmed_at) errors.media_release = 'Confirm the releases are signed by everyone who appears.';
+      }
       if (Object.keys(errors).length) {
         return json({ error: 'A few answers are missing or need a look.', errors }, 422);
       }
+      // From now on, work waits for a verified release (workflow.js releaseBlocks).
+      const relNow = await refreshRelease(env, r.id, { required: true });
+      if (relNow) Object.assign(r, { release_state: relNow.release_state, release_required: relNow.release_required });
       const refs = await env.DB.prepare(
         "SELECT COUNT(*) AS n FROM files WHERE request_id = ? AND kind = 'reference' AND deleted_at IS NULL",
       )

@@ -16,6 +16,38 @@ const png = {
   ),
 };
 
+// A small, valid PDF with a few lines of text: the fictional sample release forms and signed releases (staging only).
+export function samplePdf(lines) {
+  const esc = (t) => String(t).replace(/[\\()]/g, (c) => '\\' + c);
+  const text = lines.map((l, i) => `BT /F1 ${i ? 12 : 18} Tf 56 ${740 - i * 26} Td (${esc(l)}) Tj ET`).join('\n');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  objs.forEach((o, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return { type: 'application/pdf', data: new TextEncoder().encode(out) };
+}
+// Fictional sample release forms (staging and local only; the owner uploads the real ones in production).
+const TEMPLATES = [
+  { key: 'adult', title: 'Adult release', note: 'For adults who appear in photos or video.' },
+  { key: 'minor', title: 'Minor / parent release', note: 'For children and students: a parent or guardian signs.' },
+  { key: 'location', title: 'Location release', note: 'For filming or photographing at a private place.' },
+  { key: 'venue', title: 'Venue / school release', note: 'For a school, venue or event organiser agreeing to the shoot.' },
+];
+const signed = (title) =>
+  samplePdf(['SAMPLE - fictional signed release', title, 'Staging demo data only. Not a real person or a real form.']);
+
 async function people(call) {
   for (const e of Object.values(P)) await call(e, 'GET', '/api/me');
   // Locally, P.owner is an admin because .dev.vars has OWNER_EMAILS="alex.owner@overyondr.com"; on staging the reset
@@ -32,6 +64,23 @@ async function people(call) {
     });
   }
   for (const [type, who] of Object.entries(TEST_ROUTING)) await call(P.owner, 'PUT', `/api/admin/types/${type}`, { default_assignee: who });
+}
+
+/** The sample release forms and the Operations contact. Returns { key: template id }. */
+async function releaseForms(call) {
+  const ids = {};
+  for (const t of TEMPLATES) {
+    const d = await call(
+      P.owner,
+      'PUT',
+      `/api/release-templates?title=${encodeURIComponent(t.title)}&note=${encodeURIComponent(t.note)}&name=${encodeURIComponent(`${t.key}-release-SAMPLE.pdf`)}`,
+      null,
+      samplePdf([`SAMPLE - ${t.title}`, t.note, 'Fictional form for the staging demo. Not for real use.']),
+    );
+    ids[t.key] = d.templates.find((x) => x.title === t.title)?.id;
+  }
+  await call(P.owner, 'PUT', '/api/admin/release-contact', { email: P.olive });
+  return ids;
 }
 
 const base = (objective, audience) => ({ objective, audience, region: ['United States'] });
@@ -98,6 +147,7 @@ const SAMPLES = [
       has_count: 'yes',
       count: 3,
       content_idea: 'A save-the-date, a speaker spotlight and a last-call reminder.',
+      new_media: 'no',
     },
   },
   {
@@ -194,6 +244,7 @@ const SAMPLES = [
       flight: { start: day(30), end: day(75) },
       budget: 15000,
       creative_ready: 'new',
+      new_media: 'no',
       landing_url: 'https://www.overyondr.com/spaces/music',
     },
     links: [{ label: 'Ads in the ad library', url: 'https://ads.overyondrdev.com/' }],
@@ -327,6 +378,70 @@ const SAMPLES = [
       footage_link: 'https://drive.google.com/example',
       where_shown: ['Website', 'Social'],
     },
+    // Media release: uploaded, confirmed and verified by Lee before work started.
+    release: {
+      files: ['Principal - adult release.pdf'],
+      templates: ['adult'],
+      check: 'verified',
+      note: 'Signed adult release, matches the footage.',
+    },
+  },
+  // Media releases in every state (README "Media releases"): uploaded and waiting for a check (Dana can't start yet)…
+  {
+    by: 'sam',
+    type: 'photography',
+    title: 'Classroom photos at a pilot school',
+    assignTo: 'dana',
+    due: 28,
+    to: 'approved',
+    brief: {
+      ...base('Real classroom photos for the website and the parent FAQ, showing a phone-free lesson.', [
+        'Schools (K-12)',
+        'Parents & families',
+      ]),
+      photo_kind: 'onsite',
+      location: 'A pilot school (fictional)',
+      shoot_date: day(20),
+      site_permission: 'yes',
+      shot_list: 'A teacher at the front, students working in groups, pouches on desks.',
+    },
+    release: { files: ['Teacher - adult release.pdf', 'Students - parent releases.pdf'], templates: ['adult', 'minor', 'venue'] },
+  },
+  // …"needs a different release" (back with Jo)…
+  {
+    by: 'jo',
+    type: 'photography',
+    title: 'Headshots for the sales team',
+    assignTo: 'dana',
+    due: 22,
+    to: 'approved',
+    brief: {
+      ...base('New headshots for the sales team’s email signatures and the website.', ['Yondr team (internal)']),
+      photo_kind: 'headshots',
+      location: 'The office (fictional)',
+      shoot_date: day(15),
+    },
+    release: {
+      files: ['Location release.pdf'],
+      templates: ['location'],
+      check: 'changes',
+      note: 'This is the location form. Each person photographed signs the adult release: download it from the release forms on this request.',
+    },
+  },
+  // …and "No identifiable people or private locations", flagged for the approver.
+  {
+    by: 'kai',
+    type: 'video',
+    title: 'Animated explainer: how the pouch locks',
+    due: 30,
+    to: 'pending_approval',
+    brief: {
+      ...base('Show partners how the pouch locks and unlocks, in a short animation.', ['Partners & distributors']),
+      video_kind: 'animation',
+      length: '30-60 seconds',
+      where_shown: ['Sales meetings', 'Website'],
+    },
+    release: { none: 'A pure animation: no people or real places appear.' },
   },
   {
     by: 'kai',
@@ -408,6 +523,7 @@ const SAMPLES = [
       has_count: 'yes',
       count: 2,
       content_idea: 'A booth teaser the week before, and a reminder on day one.',
+      new_media: 'no',
     },
   },
 ];
@@ -448,7 +564,7 @@ const FINAL_REVIEW_SAMPLES = [
   },
 ];
 
-async function advance(call, s, projectRefs) {
+async function advance(call, s, projectRefs, forms = {}) {
   const who = P[s.by];
   const { request } = await call(who, 'POST', '/api/requests', {
     type_id: s.type,
@@ -469,6 +585,16 @@ async function advance(call, s, projectRefs) {
       null,
       png,
     );
+  // The media release: signed copies (fictional sample PDFs) and the confirmation, or "no identifiable people".
+  if (s.release?.none) await call(who, 'PATCH', `/api/requests/${ref}/release`, { none: true, none_reason: s.release.none });
+  else if (s.release?.files) {
+    for (const name of s.release.files)
+      await call(who, 'PUT', `/api/requests/${ref}/releases?name=${encodeURIComponent(name)}`, null, signed(name));
+    await call(who, 'PATCH', `/api/requests/${ref}/release`, {
+      confirmed: true,
+      templates: (s.release.templates || []).map((k) => forms[k]).filter(Boolean),
+    });
+  }
   if (s.to === 'draft') return ref;
   await call(who, 'POST', `/api/requests/${ref}/actions/submit`, {});
   const approver = (await call(who, 'GET', `/api/requests/${ref}`)).request.approver_email || P.lead;
@@ -486,6 +612,9 @@ async function advance(call, s, projectRefs) {
     return ref;
   }
   if (s.assignTo) await call(P.lead, 'POST', `/api/requests/${ref}/actions/assign`, { assignee: P[s.assignTo] });
+  // Lee checks the release (verified, or "needs a different release") before anyone starts.
+  if (s.release?.check)
+    await call(P.lead, 'POST', `/api/requests/${ref}/release/check`, { decision: s.release.check, note: s.release.note || '' });
   if (s.to === 'approved') return ref;
   let d = await call(P.lead, 'GET', `/api/requests/${ref}`);
   const maker = d.request.assignee_email || P.dana;
@@ -520,6 +649,7 @@ async function advance(call, s, projectRefs) {
  */
 export async function seedDemo({ call, age = null, log = () => {}, parallel = false }) {
   await people(call);
+  const forms = await releaseForms(call);
   const projectRefs = {};
   for (const [key, p] of Object.entries(PROJECTS)) {
     const d = await call(P[p.by], 'POST', '/api/projects', {
@@ -534,7 +664,7 @@ export async function seedDemo({ call, age = null, log = () => {}, parallel = fa
   }
   const refs = {};
   const one = async (s) => {
-    const ref = await advance(call, s, projectRefs);
+    const ref = await advance(call, s, projectRefs, forms);
     refs[s.title] = ref;
     // Make some requests look older (quiet for a while, or overdue), then follow up on one.
     if (age && ref && (s.age || s.overdue)) await age(ref, { days: s.age || 3, ...(s.overdue ? { due_date: day(-2) } : {}) });
