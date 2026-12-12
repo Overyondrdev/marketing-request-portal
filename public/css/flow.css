@@ -2014,6 +2014,8 @@
   top: var(--top-h);
   z-index: 20;
   display: grid;
+  /* One column no wider than the page (with the sidebar beside it, the steps scroll inside it instead). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin: -12px 0 12px;
   padding: 10px 0 12px;
