@@ -8,7 +8,6 @@ import { BASE, P, day, pageAs, signInAs } from './helpers.mjs';
 test.describe.configure({ mode: 'serial' });
 const proxy = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const H = { 'x-requested-with': 'mrp' };
-const cont = (page) => page.getByRole('button', { name: /^Continue/ });
 const settle = (page) => expect(page.locator('main .page-loading, main .spinner')).toHaveCount(0);
 const DECK = (audience) => ({
   objective: 'Give general managers a short deck on phone-free spaces for guests and staff.',
@@ -65,11 +64,13 @@ test('a Commercial brief says the vertical approver approves; submitting sends i
   const ref = await draft(jo, 'E2E vertical: hotel deck', ['Hospitality']);
   await jo.goto(`/requests/${ref}/edit`);
   await settle(jo);
-  // Continue to the Timing step, where the brief says who approves.
-  for (let i = 0; i < 6 && !(await jo.getByText('When do you need this by?').isVisible()); i++) {
-    await cont(jo).click();
-    await settle(jo);
-  }
+  // A complete draft opens on the summary: it names the vertical approver. The Timing step says why.
+  await expect(jo.getByText('Cora Commercial approves it (they get an email)')).toBeVisible();
+  await jo
+    .getByRole('button', { name: /Timing/ })
+    .first()
+    .click();
+  await expect(jo.getByText('When do you need this by?')).toBeVisible();
   const info = jo.locator('[data-approver-vertical="Commercial"]');
   await expect(info).toContainText('Cora Commercial approves Commercial requests');
   await expect(jo.locator('#f-approver_email')).toHaveCount(0);
