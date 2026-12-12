@@ -84,7 +84,7 @@ describe('Yondr Tasks staging scope', () => {
     expect(seen.at(-1)).toMatchObject({ path: '/link/staging/requests-demo', scope: 'demo', body: { keep: [linkId] } });
   });
 
-  it("staging: the end-to-end tests' reset marks the database as theirs; Tasks is told, and no demo sync runs", async () => {
+  it("staging: the end-to-end tests' reset marks the database as theirs; Tasks' tests' database drops the earlier runs' projects", async () => {
     const { seen, fetcher } = recorder();
     const stg = { ...E, STAGING: '1', TASKS: fetcher } as unknown as Env;
     // A CI key, as the tests hold one.
@@ -110,10 +110,12 @@ describe('Yondr Tasks staging scope', () => {
       .run();
     const r = await ci();
     expect(r.status).toBe(200);
-    expect(((await r.json()) as any).scope).toBe('e2e');
+    const out = (await r.json()) as any;
+    expect(out.scope).toBe('e2e');
+    expect(out.tasks).toEqual({ synced: true, removed: 3 });
     expect(await tasksScope(stg)).toBe('e2e');
-    expect(await syncTasksDemo(stg)).toEqual({ synced: false });
-    expect(seen.length).toBe(0);
+    // Our database is empty now: Tasks' twin keeps none of the request projects in its tests' database (the e2e scope).
+    expect(seen).toEqual([{ path: '/link/staging/requests-demo', scope: 'e2e', body: { keep: [] } }]);
     // scripts/seed.mjs: { demo: true }.
     expect(((await (await ci({ demo: true })).json()) as any).scope).toBe('demo');
     expect(await tasksScope(stg)).toBe('demo');

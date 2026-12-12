@@ -4,7 +4,8 @@ import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { identify } from '../src/lib/access';
 import { notify } from '../src/lib/notify';
-import { mintTestSession, stagingRoute, stagingTestUser, TEST_COOKIE } from '../src/lib/staging';
+import { mintTestSession, STAGING_FEEDBACK, stagingRoute, stagingTestUser, TEST_COOKIE, withRibbon } from '../src/lib/staging';
+import { secure } from '../src/lib/http';
 import { parseJsonc, roleBarProblems, stagingProblems } from '../scripts/staging-rules.mjs';
 // @ts-expect-error vite raw import
 import wranglerText from '../wrangler.jsonc?raw';
@@ -84,9 +85,36 @@ describe('staging tools in production', () => {
     ).toBe(404);
   });
 
-  it('production pages have no staging ribbon', async () => {
-    const html = await (await worker.fetch(new Request('https://requests.example/', { headers: { 'x-dev-email': SAM } }))).text();
+  it('production pages have no staging ribbon, and load the live feedback tool', async () => {
+    const res = await worker.fetch(new Request('https://requests.example/', { headers: { 'x-dev-email': SAM } }));
+    const html = await res.text();
     expect(html).not.toContain('aria-label="Staging"');
+    expect(html).toContain('https://feedback.overyondrdev.com/widget.js');
+    expect(res.headers.get('content-security-policy')).toContain(
+      "script-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com;",
+    );
+    expect(res.headers.get('content-security-policy')).not.toContain('staging-feedback');
+    expect(res.headers.get('cache-control') || '').not.toContain('no-transform');
+  });
+
+  it("staging pages load the feedback tool's staging twin (allowed by the CSP) and are sent no-transform", async () => {
+    const res = secure(
+      await withRibbon(
+        new Response(
+          '<!doctype html><html><head><title>X</title><script src="https://feedback.overyondrdev.com/widget.js" data-project="requests" defer></script></head><body></body></html>',
+          { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } },
+        ),
+      ),
+      true,
+      STAGING_FEEDBACK,
+    );
+    const html = await res.text();
+    expect(html).toContain('https://staging-feedback.overyondrdev.com/widget.js');
+    expect(html).not.toContain('https://feedback.overyondrdev.com/widget.js');
+    const csp = res.headers.get('content-security-policy')!;
+    expect(csp).toContain('https://staging-feedback.overyondrdev.com');
+    expect(csp).not.toMatch(/https:\/\/feedback\.overyondrdev\.com/);
+    expect(res.headers.get('cache-control')).toBe('no-cache, no-transform');
   });
 });
 

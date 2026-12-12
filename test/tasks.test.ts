@@ -3,7 +3,7 @@
 // viewer; "ready to deliver" when the project is complete.
 import { env, exports } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { briefForTasks, cleanProgress, nextTry, resetTasksSweep, sweepTasks } from '../src/lib/tasks';
+import { briefForTasks, cleanProgress, nextTry, resetTasksSweep, sweepTasks, sweepTasksState, tasksStateFor } from '../src/lib/tasks';
 
 const worker = (exports as unknown as { default: { fetch(r: Request): Promise<Response> } }).default;
 const SAM = 'sam.requester@overyondr.com',
@@ -160,8 +160,58 @@ describe('Yondr Tasks', () => {
     await call(OWNER, 'PUT', '/api/admin/types/presentation', { default_assignee: DANA });
   });
 
+  it('delivered here tells Tasks (once), the page shows Delivered, not the task count; cancel and reopen follow', async () => {
+    const ref = await submitted('Open-house flyer');
+    await call(MGR, 'POST', `/api/requests/${ref}/actions/approve`, {});
+    const link = await linkOf(ref);
+    const projectOf = async () => (await tasks('/__test/state', 'GET')).projects.find((p: any) => p.link === link.link_id);
+    expect((await call(DANA, 'POST', `/api/requests/${ref}/actions/start`, { estimated_date: due(10) })).request.status).toBe(
+      'in_progress',
+    );
+    expect((await call(DANA, 'POST', `/api/requests/${ref}/actions/complete`, {})).request.status).toBe('completed');
+    expect((await projectOf()).states).toEqual(['delivered']);
+    expect((await linkOf(ref)).state_sent).toBe('delivered');
+    // The page: Delivered (closed), and the viewer who can see the project still gets "Open in Tasks".
+    const page = await call(SAM, 'GET', `/api/requests/${ref}/tasks`);
+    expect(page).toMatchObject({ linked: true, state: 'created', closed: 'delivered', ready_to_deliver: false });
+    expect(page.progress.url).toMatch(/^https:\/\/tasks\.overyondrdev\.com\/p\//);
+    // In step: neither the page nor the sweep sends it again.
+    await sweepTasksState(E);
+    expect((await projectOf()).states).toEqual(['delivered']);
+    const ev = await E.DB.prepare(
+      "SELECT COUNT(*) AS n FROM events e JOIN requests r ON r.id = e.request_id WHERE r.ref = ? AND e.action = 'tasks_state'",
+    )
+      .bind(ref)
+      .first<{ n: number }>();
+    expect(ev!.n).toBe(1);
+    // Reopened, then cancelled.
+    expect((await call(DANA, 'POST', `/api/requests/${ref}/actions/reopen`, { note: 'One more size' })).request.status).toBe('in_progress');
+    expect((await linkOf(ref)).state_sent).toBeNull();
+    expect((await call(SAM, 'POST', `/api/requests/${ref}/actions/cancel`, { note: 'Event moved' })).request.status).toBe('cancelled');
+    expect((await projectOf()).states).toEqual(['delivered', 'reopened', 'cancelled']);
+    expect((await call(SAM, 'GET', `/api/requests/${ref}/tasks`)).closed).toBe('cancelled');
+  });
+
+  it('requests delivered while Tasks was unreachable (or before this existed) are brought into step by the sweep', async () => {
+    const ref = await submitted('Principal FAQ');
+    await call(MGR, 'POST', `/api/requests/${ref}/actions/approve`, {});
+    const link = await linkOf(ref);
+    await call(DANA, 'POST', `/api/requests/${ref}/actions/start`, { estimated_date: due(10) });
+    await tasks('/__test/down');
+    expect((await call(DANA, 'POST', `/api/requests/${ref}/actions/complete`, {})).request.status).toBe('completed');
+    await tasks('/__test/up');
+    expect((await linkOf(ref)).state_sent).toBeNull();
+    // As a request delivered before this existed looks: delivered, nothing sent.
+    expect(await sweepTasksState(E)).toBeGreaterThanOrEqual(1);
+    expect((await linkOf(ref)).state_sent).toBe('delivered');
+    const pr = (await tasks('/__test/state', 'GET')).projects.find((p: any) => p.link === link.link_id);
+    expect(pr.states).toEqual(['delivered']);
+    expect(await sweepTasksState(E)).toBe(0);
+  });
+
   it("pure helpers: back-off, brief lines, progress cleaned to Tasks' own host", () => {
     expect(nextTry(1, 0)).toBe(new Date(60_000).toISOString());
+    expect([tasksStateFor('completed'), tasksStateFor('cancelled'), tasksStateFor('in_review')]).toEqual(['delivered', 'cancelled', null]);
     expect(nextTry(9, 0)).toBe(new Date(3_600_000).toISOString());
     expect(briefForTasks('nope', {})).toEqual([]);
     expect(briefForTasks('presentation', { objective: 'Win' }).find((l: any) => l.value === 'Win')).toBeTruthy();

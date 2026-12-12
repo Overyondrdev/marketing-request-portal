@@ -3,7 +3,7 @@
 // Worker, no session); GET /link/requests/:link/status answers { complete }; GET /api/integrations/requests/:link/progress
 // answers only for a forwarded session (yondr_session=fake-<email>) of someone on the project, else 404.
 // Test controls (only here): POST /__test/down, /__test/up, /__test/complete/:link, GET /__test/state.
-type Project = { id: string; body: any; creates: number; complete: boolean; people: Set<string> };
+type Project = { id: string; body: any; creates: number; complete: boolean; people: Set<string>; states: string[]; state: string | null };
 const projects = new Map<string, Project>();
 let down = false;
 let calls = 0;
@@ -29,7 +29,7 @@ export async function fakeTasks(request: Request): Promise<Response> {
     let pr = projects.get(b.link_id);
     const created = !pr;
     if (!pr) {
-      pr = { id: `p${projects.size + 1}`, body: b, creates: 1, complete: false, people: new Set() };
+      pr = { id: `p${projects.size + 1}`, body: b, creates: 1, complete: false, people: new Set(), states: [], state: null };
       projects.set(b.link_id, pr);
     } else pr.body = b;
     for (const e of [b.requester, b.approver, ...(b.assignees || [])]) if (e) pr.people.add(e);
@@ -41,6 +41,22 @@ export async function fakeTasks(request: Request): Promise<Response> {
     return pr
       ? Response.json({ project_id: pr.id, complete: pr.complete, percent: pr.complete ? 100 : 25 })
       : Response.json({ error: 'Not found' }, { status: 404 });
+  }
+  // The request's own state (tasks-portal setRequestState): delivered | accepted | closed | cancelled | reopened.
+  const sp = /^\/link\/requests\/([^/]+)\/state$/.exec(p);
+  if (sp && request.method === 'POST') {
+    if (request.headers.get('cookie')) return Response.json({ error: 'no sessions on the link' }, { status: 400 });
+    const pr = projects.get(decodeURIComponent(sp[1]));
+    if (!pr) return Response.json({ error: 'Not found' }, { status: 404 });
+    const b = (await request.json()) as any;
+    const next = ({ delivered: 'delivered', accepted: 'delivered', closed: 'delivered', cancelled: 'cancelled', reopened: null } as any)[
+      b.state
+    ];
+    if (next === undefined) return Response.json({ error: 'bad state' }, { status: 400 });
+    const changed = pr.state !== next;
+    pr.state = next;
+    pr.states.push(b.state);
+    return Response.json({ project_id: pr.id, state: next, changed });
   }
   const pg = /^\/api\/integrations\/requests\/([^/]+)\/progress$/.exec(p);
   if (pg) {

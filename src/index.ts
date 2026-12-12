@@ -38,9 +38,10 @@ import { inbox, markRead } from './lib/notify';
 import { serveStatic } from './lib/static';
 import { serveFont } from './lib/yondr-fonts.js';
 import { signIn, type Me } from './lib/users';
-import { isStaging, stagingRoute, withRibbon } from './lib/staging';
+import { isStaging, STAGING_FEEDBACK, stagingRoute, withRibbon } from './lib/staging';
 import { retry } from './lib/resilience';
 import { OPS_HEALTH_PATH, opsHealth } from './lib/ops-health';
+import { sweepTasksState } from './lib/tasks';
 
 type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL, params: string[]) => Promise<Response> | Response;
 const routes: [string, RegExp, Handler][] = [
@@ -207,7 +208,7 @@ export default {
       const res = await handle(request, env, ctx);
       const html = (res.headers.get('content-type') || '').includes('text/html');
       // Staging only: the "STAGING · test data" ribbon on every page.
-      return secure(isStaging(env) ? await withRibbon(res) : res, html);
+      return secure(isStaging(env) ? await withRibbon(res) : res, html, isStaging(env) ? STAGING_FEEDBACK : undefined);
     } catch (e) {
       if (e instanceof HttpError) return secure(json({ error: e.message, ...e.extra }, e.status));
       console.error('unhandled', url.pathname, e);
@@ -218,6 +219,9 @@ export default {
     // Hourly: final review (close the veto windows that are due, and send the daily email at the set local time).
     if (event.cron === FINAL_REVIEW_CRON) {
       await finalReviewRun(env, ctx).catch((e) => console.error('final review run failed', e));
+      // Also hourly: tell Yondr Tasks the state of requests delivered, cancelled or reopened that it hasn't confirmed yet
+      // (src/lib/tasks.ts; a no-op when everything is in step).
+      await sweepTasksState(env).catch((e) => console.error('tasks state sweep failed', e));
       return;
     }
     // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).

@@ -52,7 +52,7 @@ import {
   type Req,
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
-import { queueTasksProject, syncRequest, tasksPanel } from '../lib/tasks';
+import { queueTasksProject, syncRequest, syncTasksState, tasksPanel } from '../lib/tasks';
 import { isProjectMember, loadProject } from './projects';
 import { profileOf, snapshotOf } from '../lib/profile';
 import { approverProblem, audit, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, owners, type Me } from '../lib/users';
@@ -1132,6 +1132,8 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       .bind(r.id, me.email, `${def.label}: ${note}`, ts)
       .run();
   await touchFirstResponse(env, me, r);
+  // Delivered, cancelled or reopened: its Yondr Tasks project hears it (src/lib/tasks.ts pushTasksState; retried by the sweep).
+  if (['accept', 'complete', 'cancel', 'reopen'].includes(action)) after.push(() => syncTasksState(env, r.id, me.email));
   // Notifications and routing follow the saved change: they never fail it (src/lib/resilience.ts).
   for (const f of after) await quietly(`after ${action}`, f);
   return readBack(env, me, r.ref);

@@ -247,7 +247,8 @@ const SAMPLES = [
       new_media: 'no',
       landing_url: 'https://www.overyondr.com/spaces/music',
     },
-    links: [{ label: 'Ads in the ad library', url: 'https://ads.overyondrdev.com/' }],
+    // Sample data (staging and local only): the Ad Library's staging twin, never the live one.
+    links: [{ label: 'Ads in the ad library', url: 'https://staging-ads.overyondrdev.com/' }],
   },
   {
     by: 'sam',
