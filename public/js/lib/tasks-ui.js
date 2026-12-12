@@ -29,6 +29,19 @@ export function tasksCard(t, r, me) {
       </div>
     </section>`;
   const p = t.progress;
+  // Delivered or cancelled here: the request's own state, never the project's task count (the project is told too).
+  if (t.closed)
+    return html`<section class="card rq-card rq-tasks" aria-labelledby="h-tasks">
+      ${head}
+      <div class="card-body rq-tasks-body">
+        <p class="rq-tasks-status">
+          ${t.closed === 'delivered' ? html`${icon('check', 16)}<b>Delivered</b>` : html`<b>Cancelled</b>`}<span class="small muted"
+            >${t.closed === 'delivered' ? 'The work was delivered here; the project in Yondr Tasks is wrapped up.' : 'This request was cancelled; its project in Yondr Tasks is archived.'}</span
+          >
+        </p>
+        ${p ? html`<a class="btn sm" href="${p.url}" target="_blank" rel="noopener">${icon('external', 16)}Open in Tasks</a>` : ''}
+      </div>
+    </section>`;
   const ready =
     t.ready_to_deliver && r.assignee_email === me.email
       ? html`<p class="rq-tasks-ready" role="status">
