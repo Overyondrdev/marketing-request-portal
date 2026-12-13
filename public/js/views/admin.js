@@ -265,7 +265,11 @@ async function peopleTab(out, auditOnly) {
   const mgrPanel = out.querySelector('[data-mgr-panel]');
   if (mgrPanel) managerChanges(mgrPanel);
   const vPanel = out.querySelector('[data-v-panel]');
-  if (vPanel) verticalChanges(vPanel);
+  if (vPanel)
+    verticalChanges(vPanel, async () => {
+      d = await api.get('/api/admin/people');
+      rows();
+    });
   rulesPanel(out.querySelector('[data-rules]'), async () => {
     d = await api.get('/api/admin/people');
     rows();
@@ -675,7 +679,7 @@ function placeCell(p, f) {
 }
 
 // Vertical corrections people suggested (src/api/verticals.ts): admins approve or decline each one.
-async function verticalChanges(panel) {
+async function verticalChanges(panel, onDecided) {
   let d;
   try {
     d = await api.get('/api/admin/vertical-suggestions');
@@ -775,6 +779,7 @@ async function verticalChanges(panel) {
       d = await api.post(`/api/admin/vertical-suggestions/${id}`, { decision: b.dataset.vDecide, note });
       toast(b.dataset.vDecide === 'approve' ? 'Approved. Their requests now route by the new vertical.' : 'Declined. They’ve been told.');
       draw();
+      onDecided?.();
       panel.querySelector('[data-v-decide]')?.focus();
     } catch (err) {
       b.disabled = false;
