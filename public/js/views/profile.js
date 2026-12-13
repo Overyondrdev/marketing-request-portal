@@ -5,7 +5,14 @@
 import { api } from '../lib/api.js';
 import { store, loadPeople } from '../lib/store.js';
 import { html, icon, setTitle, toast, spinner, avatar } from '../lib/ui.js';
-import { profileFieldsHtml, readProfileFields, saveProfileFields, wireProfileFields, wireManagerSuggest } from '../lib/profile-ui.js';
+import {
+  profileFieldsHtml,
+  readProfileFields,
+  saveProfileFields,
+  wireProfileFields,
+  wireManagerSuggest,
+  wireVerticalSuggest,
+} from '../lib/profile-ui.js';
 
 export default async function profile(main) {
   setTitle('Your profile');
@@ -14,9 +21,10 @@ export default async function profile(main) {
   store.profile = d.profile;
   const names = Object.fromEntries(people.map((p) => [p.email, p.name]));
   let mgrOpen = false;
+  let vOpen = false;
   const draw = (focus) => {
     const p = store.profile;
-    const fromDir = ['name', 'title', 'vertical', 'department', 'region', 'manager_email'].some((k) => p[k].source === 'directory');
+    const fromDir = ['name', 'title', 'region', 'manager_email'].some((k) => p[k].source === 'directory');
     main.innerHTML = String(
       html`<div class="page narrow">
         <div class="page-head">
@@ -41,7 +49,7 @@ export default async function profile(main) {
               : ''
           }
           ${p.missing.length ? html`<p class="small pf-missing" role="status">${icon('info', 14)}Please fill in the empty details below.</p>` : ''}
-          ${profileFieldsHtml(p, { prefix: 'pr', names, mgrOpen })}
+          ${profileFieldsHtml(p, { prefix: 'pr', names, mgrOpen, vOpen })}
           <div class="btn-row">
             <button class="btn primary" type="submit">${icon('check')}Save profile</button>
             ${p.confirmed_at ? '' : html`<span class="small muted">Saving also confirms your details for your requests.</span>`}
@@ -55,6 +63,10 @@ export default async function profile(main) {
       mgrOpen = open;
       draw(f);
     });
+    wireVerticalSuggest(form, (open, f) => {
+      vOpen = open;
+      draw(f);
+    });
     if (focus) form.querySelector(focus)?.focus();
     // A picked person in the suggestion field remembers their name for the pending line.
     form.addEventListener('people:select', (e) => {
@@ -64,9 +76,9 @@ export default async function profile(main) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const v = readProfileFields(form);
-      if ('vertical' in v && 'department' in v && !v.vertical && !v.department) {
-        toast('Choose your vertical, or your department if you aren’t in one.', { error: true });
-        return form.querySelector('[name="vertical"]')?.focus();
+      if ('department' in v && !v.department) {
+        toast('Choose your department.', { error: true });
+        return form.querySelector('[name="department"]')?.focus();
       }
       if (v.manager_email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.manager_email)) {
         toast('Type your manager’s name and pick them from the list.', { error: true });

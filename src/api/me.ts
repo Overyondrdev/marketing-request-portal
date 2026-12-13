@@ -10,7 +10,9 @@ import { effective, processConfig, typeSettings } from '../lib/requests';
 import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
 import { usualDays } from './requests';
 import { profileOf } from '../lib/profile';
-import { VERTICALS } from '../../public/js/shared/catalog.js';
+import { DEPARTMENTS } from '../../public/js/shared/catalog.js';
+import { canonical } from '../../public/js/shared/departments.js';
+import { profileRules } from '../lib/placement';
 
 export async function whoami(env: Env, me: Me) {
   const counts = await env.DB.prepare(
@@ -48,12 +50,19 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   };
   if ('name' in b) set('name', str(b.name, 80) || nameFromEmail(me.email));
   if ('title' in b) set('title', str(b.title, 80) || null);
-  if ('department' in b) set('department', str(b.department, 80) || null);
-  // Profile details the directory doesn't have yet (src/lib/profile.ts); the directory still wins where it has a value.
-  if ('vertical' in b) {
-    const v = str(b.vertical, 40);
-    if (v && !VERTICALS.includes(v)) fail(400, `Choose one of: ${VERTICALS.join(', ')}.`);
-    set('vertical', v || null);
+  // Department: the person's selection from the list (or one of its other names). Saved as theirs only when it differs
+  // from what they have, so confirming a pre-filled value from the directory makes it theirs, and an admin's value
+  // stays the admin's until the person changes it. The vertical isn't theirs to set (src/lib/profile.ts): a `vertical`
+  // sent by an older page is ignored; a correction is a suggestion (POST /api/me/vertical-suggestion).
+  if ('department' in b) {
+    const raw = str(b.department, 80);
+    const dept = raw ? canonical((await profileRules(env)).departments, raw) : '';
+    if (raw && !dept) fail(400, `Choose your department from the list: ${DEPARTMENTS.join(', ')}.`);
+    const cur = (await profileOf(env, me)).department;
+    if (dept !== cur.value || cur.source === 'directory') {
+      set('department', dept || null);
+      set('department_source', dept ? 'you' : null);
+    }
   }
   if ('region' in b) set('region', str(b.region, 60) || null);
   if (b.profile_confirmed === true) set('profile_confirmed_at', now());
@@ -82,7 +91,7 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
 /** Everyone who has used the portal or was added, for pickers. Approvers and marketing are flagged. */
 export async function directory(env: Env) {
   const { results } = await env.DB.prepare(
-    'SELECT email, name, title, department, role, is_approver FROM users WHERE active = 1 ORDER BY COALESCE(name, email)',
+    'SELECT email, name, title, department, vertical, role, is_approver FROM users WHERE active = 1 ORDER BY COALESCE(name, email)',
   ).all<any>();
   const own = owners(env);
   return json({

@@ -69,7 +69,16 @@ describe('parsing', () => {
   it('reads a header row in any order, tabs or CSV with quotes', () => {
     const rows = parseRows('Manager,Email,Title\n"Boss, Bea",x@overyondr.com,"AE, East"\n');
     expect(rows).toEqual([
-      { line: 2, person: 'x@overyondr.com', manager: 'Boss, Bea', vertical: '', region: '', title: 'AE, East', territory: '' },
+      {
+        line: 2,
+        person: 'x@overyondr.com',
+        manager: 'Boss, Bea',
+        vertical: '',
+        region: '',
+        title: 'AE, East',
+        territory: '',
+        department: '',
+      },
     ]);
     expect(parseRows('A B\tC D')[0]).toMatchObject({ person: 'A B', manager: 'C D' });
   });

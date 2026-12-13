@@ -1,5 +1,6 @@
 // People & routing (marketing leads and admins):
-//   People   roles (admins only; owners locked), approvers, managers, departments, active
+//   People   roles (admins only; owners locked), approvers, managers, vertical and department, active; vertical
+//            corrections people suggested; the vertical and department rules (public/js/shared/departments.js)
 //   Routing  per request type: on/off, who gets approved work, whether approval is needed
 //   Process  process settings (PROCESS_SETTINGS in shared/workflow.js): admins change them, leads see them
 //   Media release forms  the official release templates and the Operations contact (admins change them; README
@@ -28,6 +29,7 @@ import {
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
 import { TIMEZONES, hourLabel } from '../shared/final-review.js';
 import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, VERTICALS, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
+import { PERSON_VERTICALS } from '../shared/departments.js';
 import { releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 
 const TABS = [
@@ -206,14 +208,19 @@ async function peopleTab(out, auditOnly) {
   const names = Object.fromEntries(d.people.map((p) => [p.email, p.name]));
 
   out.innerHTML = String(
-    html`${d.can_edit_roles ? html`<div data-mgr-panel></div>` : ''}
+    html`${
+        d.can_edit_roles
+          ? html`<div data-mgr-panel></div>
+              <div data-v-panel></div>`
+          : ''
+      }
       <div class="filters">
         <div class="filter-search">
           <label class="visually-hidden" for="pq">Search people</label>${icon('search', 18)}<input
             class="input"
             id="pq"
             type="search"
-            placeholder="Search name, email or department"
+            placeholder="Search name, email, vertical or department"
             autocomplete="off"
           />
         </div>
@@ -238,6 +245,7 @@ async function peopleTab(out, auditOnly) {
           <thead>
             <tr>
               <th scope="col">Person</th>
+              <th scope="col">Vertical</th>
               <th scope="col">Department</th>
               <th scope="col">Manager</th>
               <th scope="col">Role</th>
@@ -250,17 +258,29 @@ async function peopleTab(out, auditOnly) {
           </thead>
           <tbody data-rows></tbody>
         </table>
-      </div>`,
+      </div>
+      <div data-rules></div>`,
   );
 
   const mgrPanel = out.querySelector('[data-mgr-panel]');
   if (mgrPanel) managerChanges(mgrPanel);
+  const vPanel = out.querySelector('[data-v-panel]');
+  if (vPanel)
+    verticalChanges(vPanel, async () => {
+      d = await api.get('/api/admin/people');
+      rows();
+    });
+  rulesPanel(out.querySelector('[data-rules]'), async () => {
+    d = await api.get('/api/admin/people');
+    rows();
+  });
   const tbody = out.querySelector('[data-rows]');
   function rows() {
     const ql = q.toLowerCase();
     const list = d.people.filter(
       (p) =>
-        (!ql || [p.name, p.email, p.department, p.title].join(' ').toLowerCase().includes(ql)) &&
+        (!ql ||
+          [p.name, p.email, p.department, p.department_auto, p.vertical, p.vertical_auto, p.title].join(' ').toLowerCase().includes(ql)) &&
         (!roleFilter || (roleFilter === 'approver' ? p.is_approver : p.role === roleFilter)),
     );
     out.querySelector('[data-count]').textContent = `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
@@ -280,7 +300,8 @@ async function peopleTab(out, auditOnly) {
                     ></span
                   >
                 </th>
-                <td class="nowrap">${p.department || html`<span class="muted">—</span>`}</td>
+                <td class="nowrap">${placeCell(p, 'vertical')}</td>
+                <td class="nowrap">${placeCell(p, 'department')}</td>
                 <td class="nowrap">
                   ${p.manager_email ? person(p.manager_email, names, { size: 'xs' }) : html`<span class="muted">—</span>`}
                 </td>
@@ -326,7 +347,7 @@ async function peopleTab(out, auditOnly) {
               </tr>`;
             })
           : html`<tr>
-              <td colspan="9">${empty('No one matches', 'Try another search, or add the person.', { art: 'search' })}</td>
+              <td colspan="10">${empty('No one matches', 'Try another search, or add the person.', { art: 'search' })}</td>
             </tr>`
       }`,
     );
@@ -409,6 +430,7 @@ const FIELD_LABEL = {
   name: 'name',
   manager_email: 'manager',
   vertical: 'vertical',
+  department: 'department',
   region: 'region',
   title: 'title',
   territory: 'territory',
@@ -427,7 +449,8 @@ async function importLines() {
           ><textarea class="textarea mono" id="rl-text" name="text" rows="10" required autofocus spellcheck="false">${text}</textarea
           ><span class="hint"
             >Columns, with or without a header row: <strong>name or email</strong>, <strong>manager</strong> (name or email), vertical,
-            region, title, territory. Blank cells change nothing. A person’s manager approves their requests.</span
+            region, title, territory, department. Blank cells change nothing; a vertical or department someone chose stays. A person’s
+            manager approves their requests.</span
           >
         </div>
         <div class="field">
@@ -510,6 +533,7 @@ async function importLines() {
                         <span class="tiny muted">${r.person.email}${r.is_new ? ' · new to the portal' : ''}</span>
                         <ul>
                           ${Object.entries(r.changes).map(([k, c]) => change(k, c))}
+                          ${(r.kept || []).map((k) => html`<li class="muted">${k}</li>`)}
                         </ul>
                       </li>`,
                   )}
@@ -568,18 +592,22 @@ function personDialog(p, d) {
         ><input class="input" id="pd-title" name="title" value="${p?.title || ''}" maxlength="80" />
       </div>
       <div class="field">
-        <label class="label" for="pd-dept">Department</label
-        ><select class="select" id="pd-dept" name="department">
-          <option value="">—</option>
-          ${DEPARTMENTS.map((x) => html`<option ${p?.department === x ? 'selected' : ''}>${x}</option>`)}
+        <label class="label" for="pd-vertical">Vertical</label
+        ><select class="select" id="pd-vertical" name="vertical" aria-describedby="pd-vertical-h">
+          <option value="">Automatic${auto(p, 'vertical') ? ` (${auto(p, 'vertical')})` : ''}</option>
+          ${PERSON_VERTICALS.map((x) => html`<option ${chosen(p, 'vertical') === x ? 'selected' : ''}>${x}</option>`)}
         </select>
+        <span class="hint" id="pd-vertical-h">Worked out from the staff directory. Choose one only to override it.</span>
       </div>
       <div class="field">
-        <label class="label" for="pd-vertical">Vertical</label
-        ><select class="select" id="pd-vertical" name="vertical">
-          <option value="">—</option>
-          ${VERTICALS.map((x) => html`<option ${p?.vertical === x ? 'selected' : ''}>${x}</option>`)}
+        <label class="label" for="pd-dept">Department</label
+        ><select class="select" id="pd-dept" name="department" aria-describedby="pd-dept-h">
+          <option value="">${auto(p, 'department') ? `Automatic (${auto(p, 'department')})` : '—'}</option>
+          ${DEPARTMENTS.map((x) => html`<option ${chosen(p, 'department') === x ? 'selected' : ''}>${x}</option>`)}
         </select>
+        <span class="hint" id="pd-dept-h"
+          >${chosen(p, 'department') && p?.department_source === 'you' ? 'They chose this themselves.' : 'Pre-filled from the staff directory until someone chooses.'}</span
+        >
       </div>
       <div class="field">
         <label class="label" for="pd-region">Region</label
@@ -638,6 +666,271 @@ function personDialog(p, d) {
   });
 }
 
+// ------------------------------------------------------------------ vertical and department
+// A person's vertical is worked out automatically, their department is their selection; both are pre-filled from the
+// staff directory (public/js/shared/departments.js). "Automatic" = nothing decided, so what the directory says shows.
+const chosen = (p, f) => (p && p[f] && p[`${f}_source`] !== 'directory' ? p[f] : '');
+const auto = (p, f) => (p ? p[`${f}_auto`] || (p[`${f}_source`] === 'directory' ? p[f] : '') || '' : '');
+function placeCell(p, f) {
+  const c = chosen(p, f);
+  if (c) return html`${c}`;
+  const a = auto(p, f);
+  return a ? html`<span class="muted" title="From the staff directory">${a}</span>` : html`<span class="muted">—</span>`;
+}
+
+// Vertical corrections people suggested (src/api/verticals.ts): admins approve or decline each one.
+async function verticalChanges(panel, onDecided) {
+  let d;
+  try {
+    d = await api.get('/api/admin/vertical-suggestions');
+  } catch {
+    panel.innerHTML = '';
+    return;
+  }
+  const n = (e) => nameOf(e, d.names);
+  const draw = () => {
+    if (!d.pending.length && !d.decided.length) return (panel.innerHTML = '');
+    panel.innerHTML = String(
+      html`<section class="card pad mgr-changes" id="verticals" aria-labelledby="v-changes-h">
+        <div class="card-head">
+          <h2 id="v-changes-h">Vertical corrections</h2>
+          <span class="small muted">${d.pending.length ? `${d.pending.length} waiting for you` : 'Nothing waiting'}</span>
+        </div>
+        <p class="small muted">
+          Verticals are worked out from the staff directory. When one is wrong, the person tells us here. Requests route by vertical, so the
+          change waits for an admin.
+        </p>
+        ${
+          d.pending.length
+            ? html`<ul class="mgr-list">
+                ${d.pending.map(
+                  (x) =>
+                    html`<li class="mgr-item" data-v-id="${x.id}">
+                      <div>
+                        <strong>${person(x.email, d.names)}</strong>
+                        <span class="small mgr-move"
+                          >${x.current_vertical ? `${x.current_vertical} → ` : ''}<strong>${x.suggested_vertical}</strong></span
+                        >
+                        <span class="tiny muted">${ago(x.created_at)}${x.note ? html` · “${x.note}”` : ''}</span>
+                      </div>
+                      <div class="btn-row">
+                        <button
+                          type="button"
+                          class="btn sm primary"
+                          data-v-decide="approve"
+                          aria-label="Approve ${x.suggested_vertical} for ${n(x.email)}"
+                        >
+                          ${icon('check', 16)}Approve
+                        </button>
+                        <button
+                          type="button"
+                          class="btn sm ghost"
+                          data-v-decide="decline"
+                          aria-label="Decline ${x.suggested_vertical} for ${n(x.email)}"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </li>`,
+                )}
+              </ul>`
+            : ''
+        }
+        ${
+          d.decided.length
+            ? html`<details class="mgr-done">
+                <summary class="small">Recently decided (${d.decided.length})</summary>
+                <ul class="small">
+                  ${d.decided.map(
+                    (x) =>
+                      html`<li>
+                        ${n(x.email)} → ${x.suggested_vertical}: <strong>${x.status === 'approved' ? 'approved' : 'declined'}</strong> by
+                        ${n(x.decided_by)} ${ago(x.decided_at)}
+                      </li>`,
+                  )}
+                </ul>
+              </details>`
+            : ''
+        }
+      </section>`,
+    );
+  };
+  draw();
+  if (location.hash === '#verticals') panel.querySelector('#verticals')?.scrollIntoView();
+  panel.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-v-decide]');
+    if (!b) return;
+    const id = b.closest('[data-v-id]').dataset.vId;
+    let note = '';
+    if (b.dataset.vDecide === 'decline') {
+      const v = await dialog({
+        title: 'Decline this vertical correction?',
+        text: 'Their vertical stays as it is. Tell them why, so they know what to do next.',
+        body: html`<label class="label" for="v-why">Note <span class="opt">Optional</span></label
+          ><textarea class="textarea" id="v-why" name="note" rows="3" maxlength="300"></textarea>`,
+        confirm: 'Decline',
+        tone: 'danger',
+      });
+      if (v === null) return;
+      note = v.note || '';
+    }
+    b.disabled = true;
+    try {
+      d = await api.post(`/api/admin/vertical-suggestions/${id}`, { decision: b.dataset.vDecide, note });
+      toast(b.dataset.vDecide === 'approve' ? 'Approved. Their requests now route by the new vertical.' : 'Declined. They’ve been told.');
+      draw();
+      onDecided?.();
+      panel.querySelector('[data-v-decide]')?.focus();
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, { error: true });
+    }
+  });
+}
+
+// The rules that work out vertical and department (owners and admins change them; leads see them). Stored as data
+// (setting `profile_rules`, audited), so a change from HR needs no code.
+async function rulesPanel(box, onSynced) {
+  if (!box) return;
+  let d;
+  try {
+    d = await api.get('/api/admin/profile-rules');
+  } catch {
+    box.innerHTML = '';
+    return;
+  }
+  const list = (a) => (a || []).join(', ');
+  const counts = (o) =>
+    Object.entries(o || {})
+      .filter(([, n]) => n)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => `${k} ${n}`)
+      .join(' · ');
+  const group = (g, names, title, hint) =>
+    html`<fieldset class="rules-group">
+      <legend>${title}</legend>
+      <p class="small muted">${hint}</p>
+      <div class="table-wrap">
+        <table class="table rules-table">
+          <thead>
+            <tr>
+              <th scope="col">${g === 'verticals' ? 'Vertical' : 'Department'}</th>
+              <th scope="col">Words in a job title</th>
+              <th scope="col">Other names (directory team, org chart)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${names.map((name) => {
+              const r = d.rules[g][name] || { titles: [], aliases: [] };
+              const k = `${g}-${name}`.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+              return html`<tr data-rule="${g}" data-name="${name}">
+                <th scope="row">${name}</th>
+                <td>
+                  <label class="visually-hidden" for="rt-${k}">Words in a job title for ${name}</label
+                  ><input
+                    class="input sm"
+                    id="rt-${k}"
+                    data-titles
+                    value="${list(r.titles)}"
+                    placeholder="Words in a job title"
+                    ${d.can_edit ? '' : 'readonly'}
+                  />
+                </td>
+                <td>
+                  <label class="visually-hidden" for="ra-${k}">Other names for ${name}</label
+                  ><input
+                    class="input sm"
+                    id="ra-${k}"
+                    data-aliases
+                    value="${list(r.aliases)}"
+                    placeholder="Other names"
+                    ${d.can_edit ? '' : 'readonly'}
+                  />
+                </td>
+              </tr>`;
+            })}
+          </tbody>
+        </table>
+      </div>
+    </fieldset>`;
+  const draw = () => {
+    const pv = d.preview;
+    box.innerHTML = String(
+      html`<section class="card pad rules-card" id="rules" aria-labelledby="rules-h">
+        <div class="card-head">
+          <h2 id="rules-h">Vertical and department rules</h2>
+          <span class="small muted"
+            >${d.updated_at ? `Changed by ${nameOf(d.updated_by)} ${ago(d.updated_at)}` : 'The standard rules'}</span
+          >
+        </div>
+        <p class="small muted">
+          Everyone’s vertical is worked out automatically, and their department is pre-filled, from the staff directory: its team column,
+          then their job title, then their manager’s. Anyone who fits none of the four verticals is Inside Team. What a person, an admin or
+          an imported org chart chose is never replaced. Separate words with commas; the longest matching word wins, and a tie fills in
+          nothing. “=President” matches only that exact title.
+        </p>
+        <p class="small"><strong>Today:</strong> ${counts(pv.totals.vertical)}.</p>
+        <p class="small">
+          <strong>Departments:</strong>
+          ${counts(pv.totals.department) || 'none yet'}${pv.department.unknown ? ` · not known ${pv.department.unknown}` : ''}.
+        </p>
+        <form data-rules-form>
+          ${group('verticals', d.verticals, 'Verticals', 'Inside Team is for anyone who fits none of the four. Requests route by vertical (Process → Approver by vertical); Inside Team goes to the manager.')}
+          ${group('departments', d.departments, 'Departments', 'The list people choose from. Only the words and other names change here.')}
+          ${
+            d.can_edit
+              ? html`<div class="btn-row">
+                  <button type="submit" class="btn primary">${icon('check', 18)}Save rules</button>
+                  <button type="button" class="btn" data-rules-sync>${icon('refresh', 18)}Fill in from the directory now</button>
+                  <span class="small muted"
+                    >${pv.changed ? `${pv.changed} ${pv.changed === 1 ? 'person' : 'people'} would be updated.` : 'Everyone is up to date.'}</span
+                  >
+                </div>`
+              : html`<p class="small muted">Only admins can change the rules.</p>`
+          }
+        </form>
+      </section>`,
+    );
+  };
+  draw();
+  box.addEventListener('submit', async (e) => {
+    if (!e.target.matches('[data-rules-form]')) return;
+    e.preventDefault();
+    const rules = { verticals: {}, departments: {} };
+    for (const tr of box.querySelectorAll('[data-rule]'))
+      rules[tr.dataset.rule][tr.dataset.name] = {
+        titles: tr.querySelector('[data-titles]').value.split(','),
+        aliases: tr.querySelector('[data-aliases]').value.split(','),
+      };
+    try {
+      d = await api.put('/api/admin/profile-rules', { rules });
+      draw();
+      toast('Rules saved. Pre-filled values follow them from now on.');
+    } catch (err) {
+      toast(err.message, { error: true });
+    }
+  });
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rules-sync]');
+    if (!b) return;
+    b.disabled = true;
+    try {
+      const r = await api.post('/api/admin/profile-rules/sync', {});
+      toast(
+        r.changed
+          ? `Updated ${r.changed} ${r.changed === 1 ? 'person' : 'people'} from the staff directory.`
+          : 'Everyone is already up to date.',
+      );
+      d = await api.get('/api/admin/profile-rules');
+      draw();
+      onSynced?.();
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, { error: true });
+    }
+  });
+}
+
 function auditTab(out, audit, people) {
   const names = Object.fromEntries(people.map((p) => [p.email, p.name]));
   const typeName = (id) => TYPE_BY_ID[id]?.name || id;
@@ -649,24 +942,37 @@ function auditTab(out, audit, people) {
     if (a.action === 'person_updated') {
       const { source, via, reason, note, ...rest } = det;
       const why = [source, reason, note].filter(Boolean).join(', ');
-      const parts = Object.entries(rest).map(([k, v]) =>
-        k === 'role'
-          ? `role → ${ROLE_LABELS[v] || v}`
-          : k === 'is_approver'
-            ? v
-              ? 'made an approver'
-              : 'removed as approver'
-            : k === 'active'
+      const parts = Object.entries(rest)
+        .map(([k, v]) =>
+          k === 'role'
+            ? `role → ${ROLE_LABELS[v] || v}`
+            : k === 'is_approver'
               ? v
-                ? 'reactivated'
-                : 'deactivated'
-              : k === 'manager_email'
-                ? `manager → ${v ? nameOf(v, names) : 'none'}`
-                : `${k.replace('_', ' ')} → ${v ?? '—'}`,
-      );
+                ? 'made an approver'
+                : 'removed as approver'
+              : k === 'active'
+                ? v
+                  ? 'reactivated'
+                  : 'deactivated'
+                : k === 'manager_email'
+                  ? `manager → ${v ? nameOf(v, names) : 'none'}`
+                  : k.endsWith('_source')
+                    ? ''
+                    : `${k.replace('_', ' ')} → ${v ?? (k === 'vertical' ? 'automatic' : '—')}`,
+        )
+        .filter(Boolean);
       return html`updated <strong>${nameOf(a.target, names)}</strong>:
         ${parts.join(', ')}${why ? html` <span class="muted">(${why})</span>` : ''}`;
     }
+    if (a.action === 'vertical.approved' || a.action === 'vertical.declined')
+      return html`${a.action === 'vertical.approved' ? 'approved' : 'declined'} <strong>${nameOf(a.target, names)}</strong>’s vertical
+        correction: ${det.from || '—'} → ${det.to}`;
+    if (a.action === 'profile_rules_updated')
+      return html`changed the vertical and department rules:
+      ${Object.keys(det.changed || {}).join(', ') || 'no change'}${det.note ? html` <span class="muted">(${det.note})</span>` : ''}`;
+    if (a.action === 'profiles_synced')
+      return html`filled in vertical and department from the staff directory for ${det.changed ?? 0}
+      ${det.changed === 1 ? 'person' : 'people'}${det.reason ? html` <span class="muted">(${det.reason})</span>` : ''}`;
     if (a.action === 'reporting_lines_imported') {
       return html`imported reporting lines${det.source ? html` (${det.source})` : ''}: ${det.updated ?? 0}
       updated${det.new_approvers ? `, ${det.new_approvers} new approvers` : ''}${det.unresolved ? `, ${det.unresolved} unresolved` : ''}`;
