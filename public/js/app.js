@@ -8,7 +8,9 @@ import { store, loadMe, isMarketing, isLead } from './lib/store.js';
 import { html, raw, icon, avatar, ago, toast, esc, setTitle, empty } from './lib/ui.js';
 import { ROLE_LABELS } from './shared/workflow.js';
 import { renderWork, invalidateWork, waitingCount } from './lib/work.js';
-// The UI kit (unchanged copies of overyondr-website-v1 scripts/shared): the sidebar shell; avatars come in via ui.js.
+// The UI kit (unchanged copies of overyondr-website-v1 scripts/shared): the portal icon map (the sidebar header's tile)
+// and the sidebar shell; avatars come in via ui.js.
+import './lib/yondr-icons.js';
 import './lib/yondr-shell.js';
 
 const ROUTES = [
@@ -178,6 +180,7 @@ function shellConfig(path) {
   return {
     ...SB,
     tool: 'Requests',
+    toolIcon: 'requests',
     home: '/',
     user: me.email,
     search: { label: 'Search', kbd: '/', onClick: (e) => (e?.preventDefault(), openSearch()) },

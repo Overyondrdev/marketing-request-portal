@@ -1716,23 +1716,3 @@ details.faq p {
   padding-bottom: 24px;
   margin-bottom: 28px;
 }
-
-/* Workaround for a known UI kit bug (until the canonical fix lands in overyondr-website-v1 scripts/shared; never edit
-   the copy): on phones, with the rail choice saved, the kit leaves the drawer's list unscrollable and clips the group
-   labels. In the drawer the list scrolls and the labels show in full. Remove once yondr-ui.css has the fix. */
-@media (max-width: 720px) {
-  :root.y-rail .y-sb-nav {
-    overflow-x: hidden;
-    overflow-y: auto;
-  }
-  :root.y-rail .y-sb-h {
-    height: auto;
-    margin: 0;
-    padding: 18px 12px 8px;
-    overflow: visible;
-    background: none;
-    font-size: 11px;
-    line-height: 1.2;
-    color: var(--y-sub);
-  }
-}

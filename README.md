@@ -483,8 +483,9 @@ to a 64 px rail with the button or `[` (remembered per person; it starts collaps
 drawer from the menu button, and the phone bar also has Your work and the bell. The sidebar only hides: the Worker
 checks every permission. Dark mode is off for now (`data-theme="light"` on `<html>`) until the screens' own CSS uses
 the kit's `light-dark()` tokens. `public/css/yondr-ui.css`, `public/js/lib/yondr-shell.js` and
-`public/js/lib/yondr-avatar.js` are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them;
-Prettier leaves them alone): change them there first.
+`public/js/lib/yondr-avatar.js`, with the portal icon map `public/js/lib/yondr-icons.js` and `public/css/yondr-icons.css`,
+are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them; Prettier leaves them alone): change
+them there first. The sidebar header shows the Requests tile (the brief; `toolIcon`, handbook 13 "Portal icons").
 
 **Brand type** (owner, 11 Dec 2026; overyondr-website-v1 handbook 13 "Brand type"). The app is set in Exposure and
 Milling from 205TF, soft (UI kit): page titles Exposure [-20], everything else Milling Triplex 1mm, regular, with 600
