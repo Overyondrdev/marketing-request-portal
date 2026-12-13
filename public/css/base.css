@@ -311,8 +311,10 @@ svg.i {
 .y-app main {
   flex: 1;
   padding: 28px var(--gutter) 64px;
-  /* Right: the gutter, or more where the page (max 1240 px, centred) comes close enough for the feedback tab to cover it. */
-  padding-right: max(var(--gutter), calc(var(--tab-room) - max(0px, (100% - 1240px) / 2 - var(--gutter))));
+  /* Right: always clear of the feedback tab's strip. (It used to shrink where a centred 1240 px page left room, but
+     wider pages such as the brief, Reports and People reached under the tab once the UI kit's sidebar became the
+     64 px rail by default, 13 Dec 2026.) */
+  padding-right: max(var(--gutter), var(--tab-room));
   min-width: 0;
 }
 /* Focus moves to <main> after each navigation (for screen readers); no ring around the whole page. */

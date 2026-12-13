@@ -1593,9 +1593,7 @@
 /* ================================================================ round 4: full-width brief, profile, groups, people */
 /* The brief takes the full width (no side column, no dead space on the right); "Your work" is a drawer here. */
 .wiz-page {
-  /* Wider than the 1240 px page the main padding is worked out for, so it keeps the feedback tab's strip clear itself
-     (the UI kit's sidebar is the 64 px rail by default, which gives the brief more width). */
-  max-width: min(1320px, calc(100% - 2 * max(0px, var(--tab-room) - var(--gutter))));
+  max-width: 1320px;
 }
 .wiz-page .wiz {
   grid-template-columns: minmax(0, 1fr);
