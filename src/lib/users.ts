@@ -25,6 +25,8 @@ export interface Me {
   manager_approved_at?: string | null;
   title: string | null;
   vertical: string | null;
+  vertical_source?: string | null;
+  department_source?: string | null;
   region: string | null;
   territory?: string | null;
   profile_confirmed_at: string | null;
@@ -102,6 +104,8 @@ function toMe(env: Env, row: any): Me {
     manager_approved_at: row.manager_approved_at ?? null,
     title: row.title,
     vertical: row.vertical ?? null,
+    vertical_source: row.vertical_source ?? null,
+    department_source: row.department_source ?? null,
     region: row.region ?? null,
     territory: row.territory ?? null,
     profile_confirmed_at: row.profile_confirmed_at ?? null,

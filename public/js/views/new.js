@@ -58,6 +58,7 @@ import {
   wireProfileFields,
   managerSuggestHtml,
   wireManagerSuggest,
+  wireVerticalSuggest,
 } from '../lib/profile-ui.js';
 import { trackerHtml } from '../lib/brief-ui.js';
 
@@ -382,6 +383,7 @@ async function wizard(main, ctx, ref) {
   // The "Your details" box on the goal step: open the first time (to confirm), a one-line summary after that.
   s.pcOpen = !!store.profile?.needs_confirm;
   s.mgrOpen = false;
+  s.vOpen = false;
   const typeIds = new Set(type.fields.map((f) => f.id));
   const allFields = [...BASE_FIELDS, ...type.fields];
   const deps = new Set(allFields.filter((f) => f.showIf).map((f) => f.showIf.field));
@@ -509,6 +511,11 @@ async function wizard(main, ctx, ref) {
   wireProfileFields(form);
   wireManagerSuggest(form, (open, focus) => {
     s.mgrOpen = open;
+    rerenderKeepFocus();
+    if (focus) form.querySelector(focus)?.focus();
+  });
+  wireVerticalSuggest(form, (open, focus) => {
+    s.vOpen = open;
     rerenderKeepFocus();
     if (focus) form.querySelector(focus)?.focus();
   });
@@ -1079,7 +1086,8 @@ ${v ?? ''}</textarea>
     const bits = [
       p.name.value,
       p.title.value,
-      p.vertical.value || p.department.value,
+      p.vertical.value ? `Vertical: ${p.vertical.value}` : '',
+      p.department.value,
       p.needs_region ? p.region.value : '',
       p.manager_email.value ? `Manager: ${nameOf(p.manager_email.value, names)}` : '',
     ].filter(Boolean);
@@ -1108,11 +1116,11 @@ ${v ?? ''}</textarea>
             ? html`<p class="small muted">
                   Every request shows who asked and where you work, so marketing can pitch it right and your manager approves it.
                 </p>
-                ${profileFieldsHtml(p, { prefix: 'pc', names, mgrOpen: s.mgrOpen })}
+                ${profileFieldsHtml(p, { prefix: 'pc', names, mgrOpen: s.mgrOpen, vOpen: s.vOpen })}
                 <div class="btn-row">
                   <button type="button" class="btn primary sm" data-profile-confirm>${icon('check', 16)}These are right</button>
                 </div>`
-            : html`${profileFieldsHtml(p, { prefix: 'pc', names, mgrOpen: s.mgrOpen, readOnly: true })}
+            : html`${profileFieldsHtml(p, { prefix: 'pc', names, mgrOpen: s.mgrOpen, vOpen: s.vOpen, readOnly: true })}
                 <p class="small muted">Change the rest any time on <a href="/profile" data-link target="_blank">My account</a>.</p>`
         }
       </div>
@@ -1121,9 +1129,9 @@ ${v ?? ''}</textarea>
   async function confirmProfile(btn) {
     const card = form.querySelector('[data-profile-card]');
     const v = readProfileFields(card);
-    if ('vertical' in v && 'department' in v && !v.vertical && !v.department) {
-      toast('Choose your vertical, or your department if you aren’t in one.', { error: true });
-      return card.querySelector('[name="vertical"]')?.focus();
+    if ('department' in v && !v.department) {
+      toast('Choose your department.', { error: true });
+      return card.querySelector('[name="department"]')?.focus();
     }
     if (v.manager_email && !EMAIL_RE.test(v.manager_email)) {
       toast('Type your manager’s name and pick them from the list.', { error: true });

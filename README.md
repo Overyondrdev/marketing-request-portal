@@ -65,8 +65,9 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   place. After submitting: what happens next, who acts, and a link to track it (`/requests/:ref/submitted`).
   Keyboard: Enter continues from a text field, Ctrl/Cmd+Enter from anywhere, Alt+← goes back, Esc closes panels.
 - **Requester profile** (`src/lib/profile.ts`, `/profile`, migration `0006_profiles_members_files.sql`): name, email,
-  role or title, vertical (Education, Entertainment, Commercial, Special Events) or operational department, region
-  (only in Sales and Account Relations) and direct manager. The company people directory (yondr-auth's read-only KV
+  role or title, vertical, department, region (only in Sales and Account Relations) and direct manager. **Vertical and
+  department** (owner, 13 Dec 2026; see _Vertical and department_ below): the vertical is worked out automatically and
+  shown read-only; the department is the person's selection, pre-filled. The company people directory (yondr-auth's read-only KV
   `DIRECTORY`, handbook 05) wins wherever it has a value and is shown read-only, marked _From the company directory_;
   the person fills in the rest on **Your profile** (menu), and confirms their details once, on their first request
   (_Confirm your details_; `users.profile_confirmed_at`). After that the box on the brief's first step is one line
@@ -78,11 +79,13 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   directory) and moves the person's drafts to the new manager, _Decline_ keeps the old one (with an optional note).
   `GET/POST /api/admin/manager-suggestions[/:id]`, `src/api/managers.ts`, table `manager_suggestions` (migration
   `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way.
-  People also sets a person's vertical, region and **territory** (`users.territory`, migration `0010_territory.sql`: the
+  People also sets (overrides) a person's vertical and department, region and **territory** (`users.territory`, migration `0010_territory.sql`: the
   states or area within the region, e.g. `CA/HI`; the directory has none).
 - **Import reporting lines** (admins; People & routing → People → _Import reporting lines_; `src/api/reporting-lines.ts`):
   paste an org chart from a spreadsheet (tab-separated) or a CSV, one person per row: name or email, manager (name or
-  email), and optionally vertical, region, title, territory, with or without a header row. Blank cells change nothing.
+  email), and optionally vertical, department, region, title, territory, with or without a header row. Blank cells change
+  nothing. A vertical or department from an import counts as `import`: it replaces what the directory filled in, never
+  what a person or an admin chose (the preview lists those as kept).
   `POST /api/admin/reporting-lines/preview { text }` matches each name to **exactly one** person in the people directory
   (or the portal's own named people) and returns the plan without writing; a name that matches no one or several people
   is _unresolved_ (with the closest names offered, never picked) and nothing is written for its row; so is a person
@@ -95,6 +98,40 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   (`REGION_DEFAULTS`/`regionsFor` in `public/js/shared/catalog.js`; "South/Central US", "Western US" → United States),
   and from their territory when the region alone doesn't say: a territory made only of US states (upper-case codes such
   as `MI/IL`, `North TX/OK`, `So CA`, or full names such as `Colorado/Utah`) counts as the United States.
+- **Vertical and department** (owner, 13 Dec 2026: "We should know what vertical someone is in automatically and it's
+  not a selection … Keep the current selection for departments the same and make it auto populate";
+  `public/js/shared/departments.js`, `src/lib/placement.ts`, `src/api/verticals.ts`, migration
+  `0014_vertical_department_sources.sql`).
+  - **Vertical** (`users.vertical`): Education, Entertainment, Commercial, Special Events, or **Inside Team** for anyone
+    none of the four fits confidently. Not the person's choice: My account and the brief's _Your details_ show it
+    read-only (_Vertical: Education_, _From the staff directory_) with a quiet **Not right? Let us know**, which sends a
+    correction that portal admins approve or decline, like a manager change (`POST/DELETE /api/me/vertical-suggestion`,
+    `GET/POST /api/admin/vertical-suggestions[/:id]`, table `vertical_suggestions`, bell/email to admins, _Vertical
+    corrections_ at the top of People & routing; approving sets it as an admin's). Leads and admins also set it in the
+    People edit dialog (_Automatic (…)_ hands it back to the rules). Routing is unchanged (_Approver by vertical_):
+    Inside Team is not a vertical there, so its requests go to the manager.
+  - **Department** (`users.department`): the same selection as before (Sales, Account Relations, Partnerships, Customer
+    Success, Operations, Product, Policy & Government Affairs, People, Finance, Executive, Marketing, Other), asked of
+    everyone (vertical people too: an Education Account Executive's department is Sales), pre-filled with _From the
+    staff directory_ until the person chooses; required to confirm the profile.
+  - **How they're worked out** (`inferAll()`), strongest first: a value a person (department only), an admin or an import
+    chose; the directory's Team (and, once it has one, Vertical) column through each name's _other names_; the job
+    title (the longest matching word wins, a tie fills in nothing; e.g. Show Operations and Tours & Talent →
+    Entertainment, Private Events → Special Events, Partner Success → Customer Success); the reporting line (the
+    nearest manager whose value is known; Executive and Other don't pass down); the vertical falls back to Inside Team.
+  - **Who chose it** (`users.vertical_source`, `users.department_source`): `you` | `admin` | `import` | `directory`.
+    Precedence: the person's own choice and an admin's (the latest of the two wins) > an import > the directory; the
+    directory never replaces any of the others. Values stored before Dec 2026 count as `import` (vertical) and `you`
+    (department).
+  - **The rules are data**: People & routing → _Vertical and department rules_ (leads see, owners and admins change;
+    setting `profile_rules`, audited `profile_rules_updated`): words in a job title and other names per vertical and
+    department; the names themselves are fixed. `GET/PUT /api/admin/profile-rules`. The card shows what the rules give
+    today.
+  - **Filled in automatically**: the hourly cron writes what is worked out into `users` where nothing is stored or the
+    stored value came from the directory (`syncPlacements()`; source `directory`; each change audited `person_updated`
+    with `via: 'directory'`, plus one `profiles_synced` with the counts). Its first run after the Dec 2026 deploy was the
+    one-time backfill. Admins can run it now with _Fill in from the directory now_ (`POST /api/admin/profile-rules/sync`,
+    `{ dry_run: true }` to preview).
 - At submit each request keeps a snapshot
   (`requester_name`, `_title`, `_vertical`, `_department`, `_region`, `_manager`), shown as _Requested by_ on the brief.
   Staging uses the fictional `TEST_DIRECTORY` (`src/lib/test-people.js`), never the real directory.
@@ -259,7 +296,7 @@ of the requester's manager. Education and the other verticals keep manager appro
   when they all point to one vertical (`AUDIENCES_BY_VERTICAL` in `catalog.js`: e.g. Workplaces, Hospitality or Courts
   & government → Commercial; Productions (film & TV) → Entertainment; audiences of no vertical, like Investors, don't
   count; audiences shared by two verticals or mixed across verticals don't decide); otherwise the requester's own
-  vertical on their profile (the directory's first).
+  vertical (worked out automatically: _Vertical and department_ above; Inside Team → the manager).
 - **Who approves** (`routeApprover()`): a vertical with a named approver → that person, whoever was on the draft. If the
   requester _is_ that approver: their manager, or an owner (`OWNER_EMAILS`) when they have none. Any other vertical:
   the manager. The Worker decides when the request is submitted (and again on resubmit, so a brief that changed vertical

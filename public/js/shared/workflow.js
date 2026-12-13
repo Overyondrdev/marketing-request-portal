@@ -185,7 +185,7 @@ export const PROCESS_SETTINGS = {
     label: 'Approver by vertical',
     help:
       'A request in a vertical with someone named here goes to them for approval instead of the requester’s manager. ' +
-      'Which vertical a request belongs to: the audiences picked in its brief, when they all point to one vertical; otherwise the requester’s own vertical on their profile. ' +
+      'Which vertical a request belongs to: the audiences picked in its brief, when they all point to one vertical; otherwise the requester’s own vertical (worked out from the staff directory; Inside Team is none of these, so the manager approves). ' +
       'If the requester is that vertical’s approver, their manager approves it (or an owner, if they have no manager). ' +
       'Leave a vertical empty and its requests go to the requester’s manager, as before. Final review still follows the approval.',
     type: 'vertical_people',

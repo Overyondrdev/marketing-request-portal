@@ -25,8 +25,8 @@ export default async function settings(main) {
         <section class="card pad" aria-labelledby="p-h">
           <h2 id="p-h" class="h3">Profile</h2>
           <p class="small muted" style="margin:4px 0 12px">
-            Your role, vertical or department, region and manager are on <a href="/profile" data-link>Your profile</a>. They’re shown on
-            your requests, and your manager approves them.
+            Your role, vertical, department, region and manager are on <a href="/profile" data-link>Your profile</a>. They’re shown on your
+            requests, and your manager approves them.
           </p>
           <a class="btn sm" href="/profile" data-link>${icon('user', 16)}Open your profile</a>
         </section>

@@ -188,8 +188,10 @@ export async function resetStaging(env: Env, { scope = 'demo' }: { scope?: 'demo
   await env.DB.batch([
     ...Object.values(TEST_PEOPLE).map((p) =>
       env.DB.prepare(
-        `INSERT INTO users (email, name, title, department, manager_email, role, is_approver, added_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'staging-reset', ?, ?)`,
+        // The fictional people's departments stand in for what the staff directory says (department_source
+        // 'directory'): pre-filled, still each person's to change (public/js/shared/departments.js).
+        `INSERT INTO users (email, name, title, department, department_source, manager_email, role, is_approver, added_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'directory', ?, ?, ?, 'staging-reset', ?, ?)`,
       ).bind(p.email, p.name, p.title, p.department, p.manager || null, p.role, p.is_approver ? 1 : 0, ts, ts),
     ),
     ...Object.entries(TEST_ROUTING).map(([type, who]) =>

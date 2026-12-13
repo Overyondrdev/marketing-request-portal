@@ -1,18 +1,24 @@
 // The requester profile form, shared by the "Your profile" page and the one-time "Confirm your details" card on a
 // new request. Values from the company directory are shown read-only ("From the company directory"): the directory
-// wins (src/lib/profile.ts). The rest the person fills in. Nothing is guessed.
+// wins (src/lib/profile.ts). The vertical is worked out automatically and shown read-only, with "Not right? Let us
+// know" (a correction an admin approves). The department is the person's selection, pre-filled from the staff
+// directory when they haven't chosen one ("From the staff directory"). The rest the person fills in.
 
 import { api } from './api.js';
 import { store } from './store.js';
 import { html, icon, nameOf, fmtDate, toast, person } from './ui.js';
-import { VERTICALS, DEPARTMENTS, REGION_DEPARTMENTS } from '../shared/catalog.js';
+import { DEPARTMENTS, REGION_DEPARTMENTS } from '../shared/catalog.js';
+import { PERSON_VERTICALS } from '../shared/departments.js';
 
 const FROM_DIR = html`<span class="src-tag">${icon('lock', 12)}From the company directory</span>`;
 const TAGS = {
   directory: FROM_DIR,
   approved: html`<span class="src-tag">${icon('checkCircle', 12)}Approved by marketing</span>`,
   you: html`<span class="src-tag">${icon('user', 12)}Added by you</span>`,
+  admin: html`<span class="src-tag">${icon('checkCircle', 12)}Set by marketing</span>`,
+  import: html`<span class="src-tag">${icon('checkCircle', 12)}From the org chart</span>`,
 };
+const FROM_STAFF = html`<span class="src-tag">${icon('info', 12)}From the staff directory</span>`;
 
 /**
  * One row: read-only when the directory has it, an input otherwise. The manager is read-only once known (whoever set
@@ -24,7 +30,10 @@ function row(p, key, label, control, shown, names, mgrOpen = false, readOnly = f
   if (f?.source === 'directory' || (key === 'manager_email' && f?.value) || (readOnly && f?.value))
     return html`<div class="pf-row" data-pf="${key}">
       <span class="pf-k small muted">${label}</span>
-      <span class="pf-v"><strong>${shown ? shown(f.value, names) : f.value}</strong>${TAGS[f.source] || ''}</span>
+      <span class="pf-v"
+        ><strong>${shown ? shown(f.value, names) : f.value}</strong
+        >${key === 'department' && f.source === 'directory' ? FROM_STAFF : TAGS[f.source] || ''}</span
+      >
       ${key === 'manager_email' ? managerSuggestHtml(p, names, { open: mgrOpen }) : ''}
     </div>`;
   return html`<div class="field pf-row" data-pf="${key}">${control}</div>`;
@@ -34,7 +43,7 @@ function row(p, key, label, control, shown, names, mgrOpen = false, readOnly = f
  * The profile fields. `prefix` keeps ids unique; `names` maps emails to names for the manager.
  * @param {any} p  store.profile
  */
-export function profileFieldsHtml(p, { prefix = 'pf', names = {}, mgrOpen = false, readOnly = false } = {}) {
+export function profileFieldsHtml(p, { prefix = 'pf', names = {}, mgrOpen = false, vOpen = false, readOnly = false } = {}) {
   const ro = readOnly;
   const id = (k) => `${prefix}-${k}`;
   const rowR = (p2, key, label, control, shown, nm) => row(p2, key, label, control, shown, nm || names, mgrOpen, ro);
@@ -66,29 +75,21 @@ export function profileFieldsHtml(p, { prefix = 'pf', names = {}, mgrOpen = fals
           placeholder="e.g. Account Executive"
         />`,
     )}
-    ${rowR(
-      p,
-      'vertical',
-      'Vertical',
-      html`<label class="label" for="${id('vertical')}">Vertical</label>
-        <select class="select" id="${id('vertical')}" name="vertical" aria-describedby="${id('vertical')}-h">
-          <option value="">Not in a vertical</option>
-          ${VERTICALS.map((v) => html`<option ${v === p.vertical.value ? 'selected' : ''}>${v}</option>`)}
-        </select>
-        <span class="hint" id="${id('vertical')}-h"
-          >${p.department.source === 'directory' ? 'Leave it if you don’t work in one of these verticals.' : 'If you don’t work in a vertical, choose your department.'}</span
-        >`,
-    )}
-    ${rowR(
-      p,
-      'department',
-      'Department',
-      html`<label class="label" for="${id('department')}">Department</label>
-        <select class="select" id="${id('department')}" name="department" data-pf-dept>
-          <option value="">Choose…</option>
-          ${DEPARTMENTS.map((d) => html`<option ${d === dept ? 'selected' : ''}>${d}</option>`)}
-        </select>`,
-    )}
+    ${verticalRowHtml(p, { vOpen })}
+    ${
+      ro
+        ? rowR(p, 'department', 'Department', '')
+        : html`<div class="field pf-row" data-pf="department">
+            <label class="label" for="${id('department')}">Department</label>
+            <select class="select" id="${id('department')}" name="department" data-pf-dept aria-describedby="${id('department')}-h">
+              <option value="">Choose…</option>
+              ${DEPARTMENTS.map((d) => html`<option ${d === dept ? 'selected' : ''}>${d}</option>`)}
+            </select>
+            <span class="hint" id="${id('department')}-h"
+              >${p.department.source === 'directory' && dept ? html`${FROM_STAFF} Change it if it isn’t right.` : 'The team you work in.'}</span
+            >
+          </div>`
+    }
     <div data-pf-region-wrap ${regionShown || p.region.source === 'directory' ? '' : 'hidden'}>
       ${rowR(
         p,
@@ -140,7 +141,7 @@ export function wireProfileFields(root) {
 /** What the person typed (only the fields the directory doesn't have), ready for PATCH /api/me. */
 export function readProfileFields(root) {
   const out = {};
-  for (const name of ['name', 'title', 'vertical', 'department', 'region', 'manager_email']) {
+  for (const name of ['name', 'title', 'department', 'region', 'manager_email']) {
     const el = root.querySelector(`[name="${name}"]`);
     if (!el) continue;
     if (name === 'region' && el.closest('[data-pf-region-wrap]')?.hidden) continue;
@@ -156,6 +157,96 @@ export async function saveProfileFields(values, { confirm = false } = {}) {
   Object.assign(store.me, d.me);
   store.profile = d.profile;
   return d.profile;
+}
+
+// ------------------------------------------------------------------ the vertical (automatic) and its corrections
+// The vertical isn't the person's choice: it comes from the staff directory (their title, team and reporting line), an
+// imported org chart or an admin. "Not right? Let us know" sends a correction that a marketing admin approves
+// (src/api/verticals.ts); until then requests route by the vertical shown.
+
+const VTAG = {
+  directory: FROM_STAFF,
+  admin: TAGS.admin,
+  import: TAGS.import,
+};
+
+/** "Vertical: Education" with where it comes from, and the correction link or the pending correction. */
+export function verticalRowHtml(p, { vOpen = false } = {}) {
+  const v = p.vertical || { value: '', source: '' };
+  if (!v.value) return '';
+  const s = p.vertical_suggestion;
+  let extra = '';
+  if (s)
+    extra = html`<div class="mgr-suggest pending" data-v-suggest role="status">
+      ${icon('clock', 14)}<span
+        >You said your vertical is <strong>${s.suggested_vertical}</strong> on ${fmtDate(s.created_at)}. A marketing admin will check
+        it.</span
+      >
+      <button type="button" class="link-btn small" data-v-withdraw>Withdraw</button>
+    </div>`;
+  else if (!vOpen)
+    extra = html`<div class="mgr-suggest" data-v-suggest>
+      <button type="button" class="link-btn small quiet" data-v-open aria-expanded="false">Not right? Let us know</button>
+    </div>`;
+  else
+    extra = html`<div class="mgr-suggest open" data-v-suggest role="group" aria-labelledby="v-h">
+      <p class="small" id="v-h">
+        <strong>Which vertical are you in?</strong> A marketing admin checks it, because requests route by vertical.
+      </p>
+      <div class="mgr-fields">
+        <div class="sub">
+          <label class="small" for="v-new">Vertical</label>
+          <select class="select sm" id="v-new">
+            ${PERSON_VERTICALS.filter((x) => x !== v.value).map((x) => html`<option>${x}</option>`)}
+          </select>
+        </div>
+        <div class="sub grow">
+          <label class="small" for="v-note">Note <span class="opt">Optional</span></label>
+          <input class="input sm" id="v-note" maxlength="300" placeholder="e.g. I moved to the Commercial team in November" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn sm primary" data-v-send>${icon('check', 16)}Send</button>
+        <button type="button" class="btn sm ghost" data-v-cancel>Cancel</button>
+      </div>
+    </div>`;
+  return html`<div class="pf-row" data-pf="vertical">
+    <span class="pf-k small muted">Vertical</span>
+    <span class="pf-v"><strong>${v.value}</strong>${VTAG[v.source] || ''}</span>
+    ${extra}
+  </div>`;
+}
+
+/** Wire the correction link: open/cancel redraw through `redraw(open, focusSelector)`; send and withdraw save. */
+export function wireVerticalSuggest(root, redraw) {
+  root.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-v-open],[data-v-cancel],[data-v-send],[data-v-withdraw]');
+    if (!t) return;
+    if (t.matches('[data-v-open]')) return redraw(true, '#v-new');
+    if (t.matches('[data-v-cancel]')) return redraw(false, '[data-v-open]');
+    t.disabled = true;
+    try {
+      const d = t.matches('[data-v-send]')
+        ? await api.post('/api/me/vertical-suggestion', {
+            vertical: root.querySelector('#v-new').value,
+            note: root.querySelector('#v-note').value.trim(),
+          })
+        : await api.del('/api/me/vertical-suggestion');
+      store.profile = d.profile;
+      toast(t.matches('[data-v-send]') ? 'Thanks. A marketing admin will check it.' : 'Withdrawn.');
+      redraw(false, t.matches('[data-v-send]') ? '[data-v-withdraw]' : '[data-v-open]');
+    } catch (err) {
+      t.disabled = false;
+      toast(err.message, { error: true });
+    }
+  });
+  // Enter in the correction's note must not submit the surrounding form.
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.closest?.('[data-v-suggest].open')) {
+      e.preventDefault();
+      root.querySelector('[data-v-send]')?.click();
+    }
+  });
 }
 
 // ------------------------------------------------------------------ suggesting a different manager

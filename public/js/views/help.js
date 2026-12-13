@@ -12,7 +12,11 @@ const FAQ = [
   ],
   [
     'Why is someone other than my manager approving my request?',
-    'Some verticals have one approver for all their requests, set by the marketing admins in People & routing → Process → Approver by vertical; their requests go to that person instead of your manager. Which vertical a request belongs to: the audiences you pick in the brief, when they all point to one vertical (for example Workplaces or Hospitality for Commercial, Productions for Entertainment); otherwise your own vertical on your profile. The brief shows who will approve before you submit. If you are that vertical’s approver, your manager approves your request. Verticals without a named approver keep manager approval.',
+    'Some verticals have one approver for all their requests, set by the marketing admins in People & routing → Process → Approver by vertical; their requests go to that person instead of your manager. Which vertical a request belongs to: the audiences you pick in the brief, when they all point to one vertical (for example Workplaces or Hospitality for Commercial, Productions for Entertainment); otherwise your own vertical, shown under “Your details” (worked out from the staff directory; Inside Team means none of the four verticals, so your manager approves). The brief shows who will approve before you submit. If you are that vertical’s approver, your manager approves your request. Verticals without a named approver keep manager approval.',
+  ],
+  [
+    'Where do my vertical and department come from?',
+    'From the staff directory: your job title, your team and who you report to. Your vertical is Education, Entertainment, Commercial, Special Events, or Inside Team if you work in none of those, and it decides who approves some requests, so you can’t change it yourself: if it’s wrong, choose “Not right? Let us know” under “Your details” and a marketing admin checks it. Your department is filled in for you the same way; change it on My account if it isn’t right.',
   ],
   [
     'What if an option doesn’t fit?',

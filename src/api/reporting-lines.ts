@@ -1,6 +1,6 @@
 // Import reporting lines (People & routing → People → "Import reporting lines"; admins only).
 // An admin pastes an org chart as rows (CSV, or tab-separated straight from a spreadsheet): who, their manager, and
-// optionally vertical, region, title and territory. The portal matches each name or email to one person in the Yondr
+// optionally vertical, department, region, title and territory. The portal matches each name or email to one person in the Yondr
 // people directory (or the portal's own people), shows a preview (matches, unresolved names, every change), and
 // applies it only after the admin confirms. A manager set this way counts as decided, like one set in People or an
 // approved suggestion (users.manager_approved_at): it wins over the directory. Managers named here who can't approve
@@ -11,7 +11,9 @@
 // Names are never guessed: a name that matches no one, or more than one person, is listed as unresolved (with the
 // closest names to choose from) and nothing is written for that row. Blank cells change nothing.
 
-import { VERTICALS } from '../../public/js/shared/catalog.js';
+import { DEPARTMENTS } from '../../public/js/shared/catalog.js';
+import { PERSON_VERTICALS, canonical, mayReplace } from '../../public/js/shared/departments.js';
+import { profileRules } from '../lib/placement';
 import { atLeast } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
@@ -19,7 +21,7 @@ import { directoryPeople } from '../lib/profile';
 import { audit, ensureUser, isAdmin, nameFromEmail, owners, type Me } from '../lib/users';
 
 const MAX_ROWS = 500;
-const FIELDS = ['person', 'manager', 'vertical', 'region', 'title', 'territory'] as const;
+const FIELDS = ['person', 'manager', 'vertical', 'region', 'title', 'territory', 'department'] as const;
 type Field = (typeof FIELDS)[number];
 const HEADERS: Record<string, Field> = {
   name: 'person',
@@ -35,6 +37,9 @@ const HEADERS: Record<string, Field> = {
   'reports to': 'manager',
   approver: 'manager',
   vertical: 'vertical',
+  department: 'department',
+  dept: 'department',
+  team: 'department',
   region: 'region',
   title: 'title',
   'job title': 'title',
@@ -76,7 +81,7 @@ const headerKey = (s: string) =>
     .trim();
 
 /** The pasted text as rows. A first row of known column names sets the order; otherwise the columns are, in order,
- * person, manager, vertical, region, title, territory. */
+ * person, manager, vertical, region, title, territory, department. */
 export function parseRows(text: string): InputRow[] {
   const lines = String(text || '')
     .replace(/\r\n?/g, '\n')
@@ -96,7 +101,7 @@ export function parseRows(text: string): InputRow[] {
     lines.shift();
   }
   return lines.map(({ l, n }) => {
-    const row = { line: n, person: '', manager: '', vertical: '', region: '', title: '', territory: '' } as InputRow;
+    const row = { line: n, person: '', manager: '', vertical: '', region: '', title: '', territory: '', department: '' } as InputRow;
     cells(l, sep).forEach((v, i) => {
       const f = order[i];
       if (f && !row[f]) row[f] = v;
@@ -174,6 +179,7 @@ export type PlanRow = {
   candidates: Known[];
   is_new: boolean;
   changes: Record<string, Change>;
+  kept: string[]; // values the import leaves alone because a person or an admin chose them
 };
 
 async function plan(env: Env, me: Me, text: string) {
@@ -192,6 +198,7 @@ async function plan(env: Env, me: Me, text: string) {
   for (const u of users)
     if (!dirBy.has(u.email) && u.name && norm(u.name) !== norm(nameFromEmail(u.email))) known.push({ email: u.email, name: u.name });
   const resolve = resolver(env, known);
+  const rules = await profileRules(env);
   const own = owners(env);
   const canApprove = (e: string) => {
     const u = userBy.get(e);
@@ -218,11 +225,14 @@ async function plan(env: Env, me: Me, text: string) {
     if (email && mgr && email === mgr) problems.push('Someone can’t be their own manager.');
     if (email && email === me.email && mgr && !me.owner) problems.push('Someone else needs to change your own manager.');
     if (mgr && userBy.get(mgr)?.active === 0) problems.push(`${m.match!.name} no longer uses the portal, so they can’t approve requests.`);
-    const vertical = r.vertical.trim() ? VERTICALS.find((v: string) => v.toLowerCase() === r.vertical.trim().toLowerCase()) : undefined;
-    if (r.vertical.trim() && !vertical) problems.push(`“${r.vertical}” isn’t one of Yondr’s verticals (${VERTICALS.join(', ')}).`);
+    const vertical = r.vertical.trim() ? canonical(rules.verticals, r.vertical) : '';
+    if (r.vertical.trim() && !vertical) problems.push(`“${r.vertical}” isn’t one of: ${PERSON_VERTICALS.join(', ')}.`);
+    const department = r.department.trim() ? canonical(rules.departments, r.department) : '';
+    if (r.department.trim() && !department) problems.push(`“${r.department}” isn’t in the Department list (${DEPARTMENTS.join(', ')}).`);
 
     const cur = email ? userBy.get(email) : null;
     const changes: Record<string, Change> = {};
+    const kept: string[] = [];
     const want = (col: string, v: string | null | undefined) => {
       if (!v) return; // blank cells change nothing
       const from = cur?.[col] ?? null;
@@ -233,7 +243,19 @@ async function plan(env: Env, me: Me, text: string) {
         changes.name = { from: null, to: dirBy.get(email)?.name || (r.person.includes('@') ? nameFromEmail(email) : r.person.trim()) };
       if (mgr && !(cur?.manager_email === mgr && cur?.manager_approved_at))
         changes.manager_email = { from: cur?.manager_email ?? null, to: mgr };
-      want('vertical', vertical);
+      // Vertical and department from an org chart count as 'import': they replace the directory's, never what a
+      // person or an admin chose (kept, and said so in the preview).
+      for (const [col, v] of [
+        ['vertical', vertical],
+        ['department', department],
+      ] as const) {
+        if (!v) continue;
+        if (mayReplace('import', cur?.[col], cur?.[`${col}_source`])) want(col, v);
+        else if (cur?.[col] !== v)
+          kept.push(
+            `${col === 'vertical' ? 'Vertical' : 'Department'} stays ${cur?.[col]} (set by ${cur?.[`${col}_source`] === 'you' ? 'them' : 'an admin'}).`,
+          );
+      }
       want('region', str(r.region, 60));
       want('title', str(r.title, 80));
       want('territory', str(r.territory, 80));
@@ -249,6 +271,7 @@ async function plan(env: Env, me: Me, text: string) {
       candidates: [...new Map(candidates.map((c) => [c.email, c])).values()].slice(0, 5),
       is_new: !!email && !cur,
       changes,
+      kept,
     });
   }
   const approverList = [...approvers].map(([email, name]) => ({ email, name, is_new: !userBy.has(email) }));
@@ -301,6 +324,7 @@ export async function applyLines(env: Env, me: Me, request: Request) {
     for (const [col, c] of Object.entries(r.changes)) {
       sets.push(`${col} = ?`);
       args.push(c.to);
+      if (col === 'vertical' || col === 'department') sets.push(`${col}_source = 'import'`);
     }
     if (r.changes.manager_email) {
       sets.push('manager_approved_at = ?');

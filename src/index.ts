@@ -21,6 +21,16 @@ import {
   uploadRelease,
 } from './api/releases';
 import { decideSuggestion, listSuggestions, suggestManager, withdrawSuggestion } from './api/managers';
+import {
+  decideVertical,
+  getProfileRules,
+  listVerticalSuggestions,
+  runProfileSync,
+  saveProfileRules,
+  suggestVertical,
+  withdrawVertical,
+} from './api/verticals';
+import { syncPlacements } from './lib/placement';
 import { exportCsv, report } from './api/reports';
 import { getProcess, people, saveProcess, savePerson, saveType, types } from './api/admin';
 import { applyLines, previewLines } from './api/reporting-lines';
@@ -52,6 +62,13 @@ const routes: [string, RegExp, Handler][] = [
   ['DELETE', /^\/api\/me\/manager-suggestion$/, (env, _c, me) => withdrawSuggestion(env, me)],
   ['GET', /^\/api\/admin\/manager-suggestions$/, (env, _c, me) => listSuggestions(env, me)],
   ['POST', /^\/api\/admin\/manager-suggestions\/(\d+)$/, (env, ctx, me, req, _u, [id]) => decideSuggestion(env, ctx, me, Number(id), req)],
+  ['POST', /^\/api\/me\/vertical-suggestion$/, (env, ctx, me, req) => suggestVertical(env, ctx, me, req)],
+  ['DELETE', /^\/api\/me\/vertical-suggestion$/, (env, _c, me) => withdrawVertical(env, me)],
+  ['GET', /^\/api\/admin\/vertical-suggestions$/, (env, _c, me) => listVerticalSuggestions(env, me)],
+  ['POST', /^\/api\/admin\/vertical-suggestions\/(\d+)$/, (env, ctx, me, req, _u, [id]) => decideVertical(env, ctx, me, Number(id), req)],
+  ['GET', /^\/api\/admin\/profile-rules$/, (env, _c, me) => getProfileRules(env, me)],
+  ['PUT', /^\/api\/admin\/profile-rules$/, (env, _c, me, req) => saveProfileRules(env, me, req)],
+  ['POST', /^\/api\/admin\/profile-rules\/sync$/, (env, _c, me, req) => runProfileSync(env, me, req)],
   ['GET', /^\/api\/people$/, (env) => directory(env)],
   ['GET', /^\/api\/catalog$/, (env) => catalogSettings(env)],
   ['GET', /^\/api\/home$/, (env, _c, me) => home(env, me)],
@@ -235,6 +252,9 @@ export default {
       // Also hourly: tell Yondr Tasks the state of requests delivered, cancelled or reopened that it hasn't confirmed yet
       // (src/lib/tasks.ts; a no-op when everything is in step).
       await sweepTasksState(env).catch((e) => console.error('tasks state sweep failed', e));
+      // Also hourly: fill in vertical and department from the staff directory where nobody chose them (the first run
+      // after the Dec 2026 deploy is the one-time backfill; audited; never over a person's, an admin's or an import's).
+      await syncPlacements(env).catch((e) => console.error('vertical/department sync failed', e));
       return;
     }
     // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).
