@@ -669,3 +669,22 @@ See [CLAUDE.md](CLAUDE.md) for the conventions. Security: [SECURITY.md](SECURITY
 
 © Yondr, Inc. Internal software, all rights reserved. Fraunces and Inter Tight fonts are under the SIL Open Font License
 (`public/brand/fonts/OFL-*.txt`).
+
+## Tour
+
+The portal's tutorial (owner, 13 Dec 2026; handbook 13 "Tours"): the UI kit's `public/js/lib/yondr-tour.js` and `public/css/yondr-tour.css` (unchanged copies, CI compares), replacing the "How it works" toggle (`users.tour_done_at` stays, unused; the welcome card for people with no requests yet is content and stays). Shown **once, on a person's first visit**, tracked by login in D1 (`tour_progress`, migration 0015; `GET`/`POST /api/tour`, `src/api/tour.ts`); Skip and Escape count as seen; **Tour** in the sidebar and **Replay the tour** in Settings replay it. Steps: `TOUR_STEPS` in `public/js/app.js`, by role. The staging Walkthrough (the owner's role-by-role demo) is a test tool and stays.
+
+| #   | Who            | Title                | Text                                                                  |
+| --- | -------------- | -------------------- | --------------------------------------------------------------------- |
+| 1   | everyone       | Start a request      | Tell us what you need in a few short questions, about 3–5 minutes.    |
+| 2   | everyone       | Track it here        | My requests shows where each one stands and who is on it.             |
+| 3   | requesters     | Reviews and delivery | Questions, reviews and finished work that need you land in Your work. |
+| 4   | approvers      | Approve requests     | Requests from your team wait here. Approve or decline in one click.   |
+| 5   | marketing team | Pick up new work     | New requests land in the Work queue. Assign them, or take one.        |
+| 6   | leads, admins  | People and routing   | Choose who handles each request type, and who approves.               |
+
+A new feature: a step with `since: TOUR_VERSION + 1` and a bumped `TOUR_VERSION` (people who saw the tour get a mini
+tour of only the new steps, once); `major: false` keeps it out of the full tour (put its text in Help). Staging resets
+empty `tour_progress`, so test people start fresh; the tour's end-to-end spec covers the first visit, Skip, replay, the
+mini tour after a version bump, a role step and the phone bottom card; other specs switch it off
+(`localStorage['yondr-tour.off'] = '1'`).
