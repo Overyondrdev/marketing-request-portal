@@ -32,13 +32,15 @@ import {
 import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
 import { trackerHtml, briefDoc, purposeText } from '../lib/brief-ui.js';
 import { tasksCard } from '../lib/tasks-ui.js';
+import { adLibraryBase } from '../lib/peers.js';
 import { releaseSection, releaseChip } from '../lib/release-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
 
 const PAUSABLE = ['pending_approval', 'approved', 'in_progress', 'on_hold'];
 const EDIT_STATUSES = ['draft', 'pending_approval', 'needs_info', 'rejected', 'vetoed'];
 const IMG = /^image\/(png|jpeg|gif|webp|avif)$/;
-const AD_LIBRARY = 'https://ads.overyondrdev.com';
+// The Ad Library of this environment: the staging twin's on staging, so a staging review never lands on the live one.
+const AD_LIBRARY = adLibraryBase(location.hostname);
 // Order of buttons in the action bar; the first available one is the primary action.
 const ORDER = [
   'approve',
@@ -900,7 +902,8 @@ ${replies[q.id] || ''}</textarea>
                 ${icon('megaphone', 18)}
                 <div>
                   <strong>Creative is reviewed in the ad library.</strong> The ads for this request are previewed, commented on and approved
-                  at <a href="${AD_LIBRARY}" target="_blank" rel="noopener">ads.overyondrdev.com</a>; this page tracks the request.
+                  at <a href="${AD_LIBRARY}" target="_blank" rel="noopener">${AD_LIBRARY.replace('https://', '')}</a>; this page tracks the
+                  request.
                 </div>
               </div>`
             : ''

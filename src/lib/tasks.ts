@@ -19,6 +19,12 @@
 //      "Is it complete?" (GET /link/requests/<link_id>/status) is Worker to Worker again (no titles, no people): the cron
 //      and page views use it to mark the request "ready to deliver" for the assignee to confirm.
 //
+//   3. The request's own state, the other way (POST /link/requests/<link_id>/state): delivered (accepted or marked
+//      delivered), cancelled or reopened here, Tasks completes the Deliver task and shows "Delivered", archives the
+//      project, or restores it (pushTasksState). Sent at once after the change, and by every sweep (cron, the hourly
+//      run, page views) for any link whose state Tasks hasn't confirmed: that also brought the requests delivered before
+//      this existed into step. Each confirmed change is an event on the request ('tasks_state').
+//
 // Media releases (README "Media releases"): a request that waits for its signed releases to be verified gets its
 // project only once they are ('held' until then; src/lib/releases.ts releases it). Tasks never gets the releases or
 // anything in them: only "Media release: Verified ✓" as a line of the brief, and `media_release: 'verified'`.
@@ -53,7 +59,14 @@ export type TasksLink = {
   synced_at: string | null;
   tasks_done_at: string | null;
   ready_notified_at: string | null;
+  state_sent?: string | null;
+  state_sent_at?: string | null;
 };
+
+/** What Tasks should know about a request in this status: 'delivered', 'cancelled', or null (open). Pure. */
+export function tasksStateFor(status: string): 'delivered' | 'cancelled' | null {
+  return status === 'completed' ? 'delivered' : status === 'cancelled' ? 'cancelled' : null;
+}
 
 const binding = (env: Env) => (env as any).TASKS as Fetcher | undefined;
 export const tasksBase = (env: Env) => String((env as any).TASKS_URL || 'https://tasks.overyondrdev.com').replace(/\/+$/, '');
@@ -221,11 +234,12 @@ export async function releaseTasksHold(env: Env, requestId: number) {
 }
 
 /**
- * Staging only, after the demo is seeded again: send Tasks' twin the link ids we have, so it drops the projects of
- * earlier seeds (its demo keeps one project per request). Not while we hold the tests' data. Never throws.
+ * Staging only: send Tasks' twin the link ids we have, so it drops the request projects we no longer have. After the
+ * demo is seeded again, in its demo (one project per demo request); after an end-to-end reset (our database is empty),
+ * in its tests' database (the scope header picks it), so earlier runs' "E2E …" projects don't pile up there. Never throws.
  */
 export async function syncTasksDemo(env: Env): Promise<{ synced: boolean; removed?: number }> {
-  if (!isStaging(env) || (await tasksScope(env)) !== 'demo' || !binding(env)) return { synced: false };
+  if (!isStaging(env) || !binding(env)) return { synced: false };
   try {
     const { results } = await env.DB.prepare('SELECT link_id FROM tasks_links').all<{ link_id: string }>();
     const res = await callLink(env, '/link/staging/requests-demo', {
@@ -249,6 +263,62 @@ export async function syncRequest(env: Env, ctx: ExecutionContext | undefined, r
   await quietly('tasks sync', () => pushRequest(env, requestId));
 }
 
+/**
+ * Tell Tasks the request's state if it hasn't confirmed it yet (delivered, cancelled, or reopened). Idempotent on both
+ * sides; a failure leaves it for the next sweep. Returns the state Tasks now has, or undefined when nothing was sent.
+ */
+export async function pushTasksState(env: Env, requestId: number, by: string | null = null) {
+  const row = await env.DB.prepare(
+    `SELECT t.link_id, t.state_sent, r.status, r.ref FROM tasks_links t JOIN requests r ON r.id = t.request_id
+     WHERE t.request_id = ? AND t.state = 'created'`,
+  )
+    .bind(requestId)
+    .first<{ link_id: string; state_sent: string | null; status: string; ref: string }>();
+  if (!row) return undefined;
+  const want = tasksStateFor(row.status);
+  if ((row.state_sent || null) === want) return undefined;
+  const state = want || 'reopened';
+  const res = await callLink(env, `/link/requests/${encodeURIComponent(row.link_id)}/state`, {
+    method: 'POST',
+    body: JSON.stringify({ state, at: now(), ...(by ? { by } : {}) }),
+  });
+  const b = (await res.json().catch(() => null)) as any;
+  // 404 no_link: Tasks no longer has the project (a staging reset); nothing more to say about it. Any other failure
+  // (an older Tasks without this route answers a plain 404) is tried again by the next sweep.
+  const gone = res.status === 404 && b?.code === 'no_link';
+  if (!res.ok && !gone) throw new Error(`Tasks answered ${res.status}: ${String(b?.error || '').slice(0, 200)}`);
+  const ts = now();
+  const claim = await env.DB.prepare(
+    'UPDATE tasks_links SET state_sent = ?, state_sent_at = ?, updated_at = ? WHERE request_id = ? AND state_sent IS ?',
+  )
+    .bind(want, ts, ts, requestId, row.state_sent || null)
+    .run();
+  if (claim.meta.changes)
+    await env.DB.prepare(
+      "INSERT INTO events (request_id, actor_email, action, from_status, to_status, detail, created_at) VALUES (?, 'system', 'tasks_state', ?, ?, ?, ?)",
+    )
+      .bind(requestId, row.status, row.status, JSON.stringify({ state, changed: !!b?.changed, found: res.ok }), ts)
+      .run()
+      .catch(() => {});
+  return want;
+}
+
+/** After a request is delivered, cancelled or reopened: tell Tasks now (the sweep retries if it can't). Never throws. */
+export async function syncTasksState(env: Env, requestId: number, by: string | null = null) {
+  await quietly('tasks state', () => pushTasksState(env, requestId, by));
+}
+
+/** Links whose state Tasks hasn't confirmed (at most 25 a run): the sweep sends them. */
+export async function sweepTasksState(env: Env) {
+  const { results } = await env.DB.prepare(
+    `SELECT t.request_id FROM tasks_links t JOIN requests r ON r.id = t.request_id WHERE t.state = 'created' AND (
+       (r.status = 'completed' AND t.state_sent IS NOT 'delivered') OR (r.status = 'cancelled' AND t.state_sent IS NOT 'cancelled')
+       OR (r.status NOT IN ('completed', 'cancelled') AND t.state_sent IS NOT NULL)) ORDER BY t.request_id LIMIT 25`,
+  ).all<{ request_id: number }>();
+  for (const x of results) await quietly('tasks state', () => pushTasksState(env, x.request_id));
+  return results.length;
+}
+
 /** Retry what is due (queued projects) and check completed projects. Cron, and at most once a minute after page views. */
 export async function sweepTasks(env: Env, nowMs = Date.now()) {
   const ts = new Date(nowMs).toISOString();
@@ -263,7 +333,8 @@ export async function sweepTasks(env: Env, nowMs = Date.now()) {
      WHERE t.state = 'created' AND r.status IN ('approved', 'in_progress', 'on_hold') ORDER BY t.synced_at LIMIT 25`,
   ).all<{ request_id: number }>();
   for (const o of open) await quietly('tasks status', () => checkComplete(env, undefined, o.request_id));
-  return { retried: due.length, checked: open.length };
+  const states = await quietly('tasks state', () => sweepTasksState(env), 0);
+  return { retried: due.length, checked: open.length, states };
 }
 export function maybeSweep(env: Env, ctx: ExecutionContext | undefined) {
   if (Date.now() - lastSweep < RETRY_EVERY_MS || !binding(env)) return;
@@ -333,6 +404,10 @@ export async function tasksPanel(env: Env, ctx: ExecutionContext | undefined, re
     link = (await quietly('tasks retry', () => pushRequest(env, r.id), link)) || link;
   if (link.state !== 'created')
     return { linked: true, state: link.state, attempts: link.attempts, held_for_release: link.state === 'held' };
+  // Delivered or cancelled here: the page shows the request's own state, never the project's task count (`closed`;
+  // Tasks is told too, pushTasksState). Someone who can see the project there still gets "Open in Tasks".
+  const closed = tasksStateFor(r.status);
+  if (closed && (link.state_sent || null) !== closed) await quietly('tasks state', () => pushTasksState(env, r.id));
   let progress: any = null;
   const cookie = forwardCookie(request.headers.get('cookie'), isStaging(env));
   if (cookie) {
@@ -343,7 +418,7 @@ export async function tasksPanel(env: Env, ctx: ExecutionContext | undefined, re
       console.error('Yondr Tasks progress unavailable', (e as Error)?.message);
     }
   }
-  if (progress && typeof progress.complete === 'boolean' && progress.complete !== !!link.tasks_done_at)
+  if (!closed && progress && typeof progress.complete === 'boolean' && progress.complete !== !!link.tasks_done_at)
     await quietly('tasks complete', () => checkComplete(env, ctx, r.id));
   const fresh = await env.DB.prepare('SELECT tasks_done_at FROM tasks_links WHERE request_id = ?')
     .bind(r.id)
@@ -353,6 +428,7 @@ export async function tasksPanel(env: Env, ctx: ExecutionContext | undefined, re
     state: 'created',
     // Only when the viewer can see the project in Tasks: otherwise null (the page shows the request's own status).
     progress: progress && typeof progress.percent === 'number' ? cleanProgress(env, progress, link) : null,
+    closed,
     ready_to_deliver: !!fresh?.tasks_done_at && ['approved', 'in_progress', 'on_hold'].includes(r.status),
   };
 }

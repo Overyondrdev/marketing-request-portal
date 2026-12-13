@@ -50,8 +50,9 @@ export const parse = <T>(s: string | null | undefined, fallback: T): T => {
 };
 
 /** Security headers for every response. Scripts only from this origin, the sign-in host (people picker) and the
- * Yondr feedback tool (its widget, API, logo, fonts and screenshots); nothing may frame the portal. */
-export function secure(res: Response, html = false): Response {
+ * Yondr feedback tool (its widget, API, logo, fonts and screenshots; on staging its staging twin, `feedback`); nothing
+ * may frame the portal. */
+export function secure(res: Response, html = false, feedback = 'https://feedback.overyondrdev.com'): Response {
   const r = new Response(res.body, res);
   const h = r.headers;
   h.set('x-content-type-options', 'nosniff');
@@ -66,9 +67,9 @@ export function secure(res: Response, html = false): Response {
   if (html && !h.has('content-security-policy')) {
     h.set(
       'content-security-policy',
-      "default-src 'self'; script-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com; style-src 'self' 'unsafe-inline'; " +
-        "img-src 'self' data: blob: https://feedback.overyondrdev.com https://lh3.googleusercontent.com; font-src 'self' https://feedback.overyondrdev.com; " +
-        "connect-src 'self' https://auth.overyondrdev.com https://feedback.overyondrdev.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+      `default-src 'self'; script-src 'self' https://auth.overyondrdev.com ${feedback}; style-src 'self' 'unsafe-inline'; ` +
+        `img-src 'self' data: blob: ${feedback} https://lh3.googleusercontent.com; font-src 'self' ${feedback}; ` +
+        `connect-src 'self' https://auth.overyondrdev.com ${feedback}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`,
     );
   }
   return r;

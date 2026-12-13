@@ -257,3 +257,12 @@ describe('workflow', () => {
     expect(stageOf(req('needs_info', { prior_status: 'in_progress' }))).toBe('production');
   });
 });
+
+describe('peer portals per environment (public/js/lib/peers.js)', () => {
+  it('links the Ad Library of the same environment', async () => {
+    const { adLibraryBase } = await import('../public/js/lib/peers.js');
+    expect(adLibraryBase('requests.overyondrdev.com')).toBe('https://ads.overyondrdev.com');
+    expect(adLibraryBase('staging-requests.overyondrdev.com')).toBe('https://staging-ads.overyondrdev.com');
+    expect(adLibraryBase('localhost')).toBe('https://ads.overyondrdev.com');
+  });
+});

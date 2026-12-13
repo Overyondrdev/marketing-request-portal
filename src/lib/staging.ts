@@ -300,13 +300,16 @@ code.key{display:block;padding:12px;background:#F4F9D1;border-radius:8px;font-si
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 form{margin:0}
 </style></head><body>${RIBBON}<main><p class="muted"><a href="/">← Marketing requests (staging)</a> · <a href="/__staging/">Staging tools</a> · <a href="/__staging/outbox">Outbox</a></p>${body}</main></body></html>`,
-    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers } },
+    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store, no-transform', ...headers } },
   );
 }
 
 /** The ribbon on every staging page, so nobody mistakes it for the live portal. */
 export const RIBBON =
   '<div role="note" aria-label="Staging" style="position:fixed;z-index:2147483646;left:50%;bottom:10px;transform:translateX(-50%);max-width:calc(100% - 24px);box-sizing:border-box;background:#B3261E;color:#fff;font:700 13px/1.3 Arial,sans-serif;letter-spacing:.04em;padding:7px 14px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.25);text-align:center">STAGING · test data, not the live portal · <a href="/__staging/outbox" style="color:#fff">Outbox</a> · <a href="/__staging/" style="color:#fff">Staging tools</a></div>';
+
+/** The feedback tool's staging twin: staging pages load its widget, so nothing from staging reaches live feedback. */
+export const STAGING_FEEDBACK = 'https://staging-feedback.overyondrdev.com';
 
 /** Add the ribbon to an HTML response (staging only). */
 export async function withRibbon(res: Response): Promise<Response> {
@@ -317,10 +320,16 @@ export async function withRibbon(res: Response): Promise<Response> {
   const out = html
     .replace(/<title>/i, '<title>[STAGING] ')
     .replace(/<body([^>]*)>/i, (m) => m + RIBBON)
-    .replace(/<\/head>/i, '<script type="module" src="/__staging/rolebar.js"></script></head>');
+    .replace(/<\/head>/i, '<script type="module" src="/__staging/rolebar.js"></script></head>')
+    // The feedback widget from the feedback tool's staging twin (the CSP allows it on staging: secure() in lib/http.ts).
+    .replace('https://feedback.overyondrdev.com/widget.js', `${STAGING_FEEDBACK}/widget.js`);
   const headers = new Headers(res.headers);
   headers.delete('etag');
   headers.delete('content-length');
+  // no-transform: Cloudflare then leaves the page as it is and doesn't add its Web Analytics beacon (a zone setting for
+  // overyondrdev.com), which the CSP blocks: one console error on every staging page, nothing measured.
+  const cc = headers.get('cache-control');
+  headers.set('cache-control', cc ? (/no-transform/i.test(cc) ? cc : `${cc}, no-transform`) : 'no-cache, no-transform');
   return new Response(out, { status: res.status, headers });
 }
 
@@ -372,7 +381,10 @@ export async function stagingRoute(
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
     // The end-to-end tests' reset (no body) vs the demo seed's ({ demo: true }, scripts/seed.mjs): see tasksScope.
     const b: any = await request.json().catch(() => ({}));
-    return json({ ok: true, ...(await resetStaging(env, { scope: b?.demo === true ? 'demo' : 'e2e' })) });
+    const out = await resetStaging(env, { scope: b?.demo === true ? 'demo' : 'e2e' });
+    // The tests' reset: Yondr Tasks' twin drops the previous runs' projects from its tests' database too (syncTasksDemo).
+    const tasks = out.scope === 'e2e' ? await syncTasksDemo(env) : undefined;
+    return json({ ok: true, ...out, ...(tasks ? { tasks } : {}) });
   }
   // After `npm run seed:staging`: Yondr Tasks' twin keeps the projects of the requests we have, and drops the rest.
   if (path === '/__staging/tasks-sync' && method === 'POST') {

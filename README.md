@@ -162,7 +162,8 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   Your review → Delivered) with dates, and _Waiting on_ naming who has the next move. Notifications at every step;
   reminders for approvals, questions and reviews that wait, and for work due soon or overdue.
 - **Review and close.** Deliverables are versioned by round. Requesters accept (with a 1–5 rating) or ask for changes.
-  Ad creative is reviewed in the [ad library](https://ads.overyondrdev.com); ad requests link to it.
+  Ad creative is reviewed in the [ad library](https://ads.overyondrdev.com); ad requests link to it (on staging, the
+  links and the "Add a link" suggestion point to its staging twin, `staging-ads.overyondrdev.com`: `public/js/lib/peers.js`).
 - **Work queue and reports for marketing.** Board, list and calendar views; workload per person; reports on volume,
   approval time, first response, turnaround, on-time delivery, estimates hit or slipped, first-time-right, ratings, by type, department and
   person; CSV export.
@@ -361,6 +362,14 @@ in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`s
   assignee is told (in-app and email, action needed). It does not move by itself: delivery here needs the work (files
   or a link) and the requester's acceptance, which a finished task list doesn't carry, so the assignee confirms with
   **Send for review** or **Mark delivered** as usual. If the project reopens, the mark is cleared.
+- **Delivered back to Tasks** (`pushTasksState`, migration 0013): when a request is accepted or marked delivered,
+  cancelled, or reopened, its project hears it (`POST /link/requests/<link_id>/state` over the same binding). Tasks
+  completes the Deliver task and shows _Delivered_ (open tasks are put to the project's admin, never closed), archives a
+  cancelled request's project, and restores it on reopen. Sent right after the change; anything Tasks hasn't confirmed
+  (`tasks_links.state_sent`) is sent again by every sweep (the twice-daily cron, the **hourly** run and page views),
+  which also brought the requests delivered before this existed into step. Each confirmed change is a `tasks_state`
+  event on the request. After delivery or cancellation the _Yondr Tasks_ card says **Delivered** or **Cancelled**, never
+  the task count (**Open in Tasks** stays for people who can see the project there).
 - Production: Tasks (`yondr-tasks`) must be deployed before this binding reaches production, or the deploy fails.
 
 ## Media releases
@@ -538,6 +547,10 @@ are for everyone); Home already lists `typesFor({})`, so a per-department home i
 which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.ts`):
 
 - a red **STAGING · test data** ribbon on every page;
+- **the feedback tool's staging twin**: pages load `https://staging-feedback.overyondrdev.com/widget.js` instead of the
+  live widget (rewritten in `withRibbon`; the CSP allows that host instead of the live one, `secure()` in
+  `src/lib/http.ts`), so feedback tried on staging never lands in live feedback. Pages are sent with
+  `Cache-Control: … no-transform`, so Cloudflare doesn't add the zone's Web Analytics beacon, which the CSP would block;
 - **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders;
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
@@ -547,7 +560,8 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
   their projects land in Tasks' tests' database, never its demo. `{ demo: true }` (`npm run seed:staging`) and **Reset
   the demo** mark it as the demo again; after seeding, the link ids we have go to Tasks' twin
   (`POST /__staging/tasks-sync`, CI key; `syncTasksDemo` in `src/lib/tasks.ts`), which drops the projects of earlier
-  seeds, so its demo keeps one project per request. Production sends neither;
+  seeds, so its demo keeps one project per request. The tests' reset does the same in the e2e scope (with no link ids:
+  our database is empty), so Tasks' tests' database never piles up earlier runs' projects. Production sends neither;
 - **the owner's role bar and walkthrough** (`src/lib/staging-roles.ts`): signed in with their own Yondr account, an
   owner (`OWNER_EMAILS` on the staging Worker) sees a bar at the very top of every page with **Requester · Approver ·
   Worker**, "You're viewing as …", **Back to me** and **Walkthrough**. One click switches the whole app to Sam Requester,
