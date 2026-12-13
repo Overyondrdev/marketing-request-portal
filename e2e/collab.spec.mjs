@@ -31,7 +31,9 @@ async function submitted(page, title, project) {
   return request.ref;
 }
 
-test('Your profile: the directory’s details are read-only; the rest you fill in, and region only for Sales', async ({ browser }) => {
+test('Your profile: the directory’s details and the vertical are read-only; the department is pre-filled, and region only for Sales', async ({
+  browser,
+}) => {
   const kai = await pageAs(browser, P.kai);
   await kai.goto('/profile');
   await settle(kai);
@@ -40,13 +42,30 @@ test('Your profile: the directory’s details are read-only; the rest you fill i
   await expect(title).toContainText('Partnerships Manager');
   await expect(title).toContainText('From the company directory');
   await expect(title.locator('input')).toHaveCount(0);
-  // Kai isn't in a vertical (the directory has no vertical for Kai): Kai chooses; no region in Partnerships.
+  // Kai's vertical is worked out, read-only: none of the four fits, so Inside Team. A correction waits for an admin.
+  const vertical = kai.locator('[data-pf="vertical"]');
+  await expect(vertical).toContainText('Inside Team');
+  await expect(vertical).toContainText('From the staff directory');
+  await expect(vertical.locator('select, input')).toHaveCount(0);
+  await vertical.getByRole('button', { name: 'Not right? Let us know' }).click();
+  await kai.locator('#v-new').selectOption('Entertainment');
+  await kai.locator('#v-note').fill('I joined the tours team');
+  await kai.locator('[data-v-send]').click();
+  await expect(kai.locator('[data-pf="vertical"]')).toContainText('You said your vertical is Entertainment');
+  let me = await (await kai.context().request.get('/api/me')).json();
+  expect(me.profile.vertical.value).toBe('Inside Team');
+  expect(me.profile.vertical_suggestion).toMatchObject({ suggested_vertical: 'Entertainment' });
+  await kai.locator('[data-v-withdraw]').click();
+  await expect(kai.locator('[data-pf="vertical"]').getByRole('button', { name: 'Not right? Let us know' })).toBeVisible();
+  // Department: still Kai's selection, from the same list, pre-filled from the staff directory; no region in Partnerships.
+  const dept = kai.getByLabel('Department');
+  await expect(dept).toHaveValue('Partnerships');
+  await expect(kai.locator('[data-pf="department"]')).toContainText('From the staff directory');
   await expect(kai.locator('[data-pf-region-wrap]')).toBeHidden();
-  await kai.getByLabel('Vertical').selectOption('Entertainment');
   await kai.getByRole('button', { name: 'Save profile' }).click();
   await expect(kai.getByText('Profile saved.')).toBeVisible();
-  const me = await (await kai.context().request.get('/api/me')).json();
-  expect(me.profile.vertical).toEqual({ value: 'Entertainment', source: 'you' });
+  me = await (await kai.context().request.get('/api/me')).json();
+  expect(me.profile.department).toEqual({ value: 'Partnerships', source: 'you' });
   expect(me.profile.needs_confirm).toBe(false);
   // Reached from the menu too.
   await kai.locator('.y-sb-me').click(); // the person at the foot of the sidebar

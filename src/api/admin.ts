@@ -1,6 +1,8 @@
 // Admin: people and roles (admins), request-type settings and routing (leads and admins), audit log.
 
-import { TYPES, TYPE_BY_ID, VERTICALS } from '../../public/js/shared/catalog.js';
+import { DEPARTMENTS, TYPES, TYPE_BY_ID, VERTICALS } from '../../public/js/shared/catalog.js';
+import { PERSON_VERTICALS, canonical, inferAll } from '../../public/js/shared/departments.js';
+import { knownPeople, profileRules } from '../lib/placement';
 import { PROCESS_SETTINGS, ROLES, verticalPeople } from '../../public/js/shared/workflow.js';
 import { validTimezone } from '../../public/js/shared/final-review.js';
 import { allowedDomain } from '../lib/access';
@@ -27,8 +29,13 @@ export async function people(env: Env, me: Me) {
     ),
     env.DB.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 60'),
   ]);
+  // What the directory says for anyone without a decided vertical or department (shown as "automatic").
+  const [rules, known] = await Promise.all([profileRules(env), knownPeople(env)]);
+  const inf = inferAll(rules, known);
   const list = (users.results as any[]).map((u) => ({
     ...u,
+    vertical_auto: inf.vertical.get(u.email)?.value || null,
+    department_auto: inf.department.get(u.email)?.value || null,
     owner: own.includes(u.email),
     role: own.includes(u.email) ? 'admin' : u.role,
     is_approver: own.includes(u.email) ? 1 : u.is_approver,
@@ -67,12 +74,28 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
   if ('is_approver' in b) set('is_approver', b.is_approver ? 1 : 0);
   if ('name' in b) set('name', str(b.name, 80) || null);
   if ('title' in b) set('title', str(b.title, 80) || null);
-  if ('department' in b) set('department', str(b.department, 80) || null);
+  // Vertical and department (public/js/shared/departments.js): what a lead or admin sets here is theirs ('admin'),
+  // audited, and never replaced by what the directory says. An empty vertical means "work it out again".
+  const rules = 'department' in b || 'vertical' in b ? await profileRules(env) : null;
+  if ('department' in b) {
+    const raw = str(b.department, 80);
+    const dept = raw ? canonical(rules!.departments, raw) : '';
+    if (raw && !dept) fail(400, `Choose a department from the list: ${DEPARTMENTS.join(', ')}.`);
+    const decidedNow = before.department_source !== 'directory' ? before.department || '' : '';
+    if (dept !== decidedNow) {
+      set('department', dept || null);
+      set('department_source', dept ? 'admin' : null);
+    }
+  }
   if ('vertical' in b) {
-    const v = str(b.vertical, 40);
-    const known = VERTICALS.find((x: string) => x.toLowerCase() === v.toLowerCase());
-    if (v && !known) fail(400, `Choose one of Yondr’s verticals: ${VERTICALS.join(', ')}.`);
-    set('vertical', known || null);
+    const raw = str(b.vertical, 40);
+    const v = raw ? canonical(rules!.verticals, raw) : '';
+    if (raw && !v) fail(400, `Choose one of: ${PERSON_VERTICALS.join(', ')}.`);
+    const decidedNow = before.vertical_source !== 'directory' ? before.vertical || '' : '';
+    if (v !== decidedNow) {
+      set('vertical', v || null);
+      set('vertical_source', v ? 'admin' : null);
+    }
   }
   if ('region' in b) set('region', str(b.region, 60) || null);
   if ('territory' in b) set('territory', str(b.territory, 80) || null);

@@ -60,22 +60,26 @@ beforeAll(async () => {
 describe('requester profile', () => {
   it('takes what the directory has, read-only, and asks once to confirm', async () => {
     const { profile } = await call(SAM, 'GET', '/api/me');
-    expect(profile.vertical).toEqual({ value: 'Education', source: 'directory' });
+    expect(profile.vertical).toMatchObject({ value: 'Education', source: 'directory' });
+    // Department: pre-filled from the directory's team, still the person's to change.
+    expect(profile.department).toMatchObject({ value: 'Sales', source: 'directory' });
     expect(profile.region).toEqual({ value: 'West', source: 'directory' });
     expect(profile.manager_email).toEqual({ value: MGR, source: 'directory' });
     expect(profile.needs_region).toBe(true);
     expect(profile.missing).toEqual([]);
     expect(profile.needs_confirm).toBe(true);
-    // The directory wins: a different vertical typed by the person doesn't replace it.
+    // The vertical isn't the person's to set: a vertical sent by an (older) page is ignored.
     const d = await call(SAM, 'PATCH', '/api/me', { vertical: 'Commercial', profile_confirmed: true });
     expect(d.profile.vertical.value).toBe('Education');
     expect(d.profile.needs_confirm).toBe(false);
   });
-  it('asks for what the directory doesn’t have, never guesses it, and validates the vertical', async () => {
+  it('asks for what the directory doesn’t have, never guesses it, and validates the department', async () => {
     const { profile } = await call(KAI, 'GET', '/api/me');
-    expect(profile.vertical).toEqual({ value: '', source: '' });
-    expect(profile.missing).toEqual(expect.arrayContaining(['title', 'vertical', 'manager_email']));
-    expect((await call(KAI, 'PATCH', '/api/me', { vertical: 'Pets' })).status).toBe(400);
+    // Nothing known: Inside Team (none of the four verticals), and the department is asked.
+    expect(profile.vertical).toMatchObject({ value: 'Inside Team', source: 'directory', via: 'default' });
+    expect(profile.department).toEqual({ value: '', source: '' });
+    expect(profile.missing).toEqual(expect.arrayContaining(['title', 'department', 'manager_email']));
+    expect((await call(KAI, 'PATCH', '/api/me', { department: 'Pets' })).status).toBe(400);
     const d = await call(KAI, 'PATCH', '/api/me', {
       title: 'Partnerships Manager',
       vertical: '',
