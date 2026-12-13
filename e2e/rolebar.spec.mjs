@@ -3,7 +3,7 @@
 // role may see it, every walkthrough link, a non-owner never seeing the bar, and the layout with the bar at 375 and
 // 1280. The tests stand in for an owner signed in with their own account with a CI-key-only owner cookie.
 import { expect, test } from '@playwright/test';
-import { BASE, KEY, P } from './helpers.mjs';
+import { BASE, KEY, P, noTour } from './helpers.mjs';
 import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
 
 test.describe.configure({ mode: 'serial' });
@@ -22,6 +22,7 @@ async function ownerPage(browser, viewport = { width: 1280, height: 900 }) {
   await context.route('https://feedback.overyondrdev.com/api/**', (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: '{"items":[],"enabled":false}' }),
   );
+  await noTour(context);
   return context.newPage();
 }
 const bar = (page) => page.getByRole('region', { name: 'Staging: view as a role' });
@@ -143,6 +144,7 @@ test('every walkthrough step lands on the right screen as the right person', asy
 test('a non-owner never sees the bar, and can’t switch roles or open the walkthrough', async ({ browser }) => {
   const context = await browser.newContext({ baseURL: BASE, ...proxy });
   await context.request.post('/__staging/test-login', { headers: { 'x-staging-key': KEY }, data: { as: P.sam } });
+  await noTour(context);
   const page = await context.newPage();
   await page.goto('/');
   await expect(page.locator('main .page-loading')).toHaveCount(0);

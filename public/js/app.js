@@ -12,6 +12,7 @@ import { renderWork, invalidateWork, waitingCount } from './lib/work.js';
 // and the sidebar shell; avatars come in via ui.js.
 import './lib/yondr-icons.js';
 import './lib/yondr-shell.js';
+import './lib/yondr-tour.js';
 
 const ROUTES = [
   [/^\/$/, 'home'],
@@ -107,7 +108,7 @@ async function render() {
 // ------------------------------------------------------------------ navigation (the UI kit's sidebar)
 // Same destinations and role rules as before (the Worker enforces them; the sidebar only hides): Home, My requests,
 // Projects, Approvals (approvers and final reviewers), "Your work"; Marketing team: Work queue, Reports, People &
-// routing, Media release forms (leads and admins); Help. Foot: Tour ("How it works" on Home), Notifications, the
+// routing, Media release forms (leads and admins); Help. Foot: Tour (replays the tour), Notifications, the
 // signed-in person (opens the account menu: profile, settings, help, sign out).
 const SB = { logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' } };
 let shell = null;
@@ -267,12 +268,87 @@ function paintPhoneButtons() {
   }
 }
 
-async function replayTour() {
-  try {
-    await api.patch('/api/me', { tour_done: false });
-    store.me.tour_done_at = null;
-  } catch {}
-  navigate('/');
+// ------------------------------------------------------------------ the tour (the UI kit's yondr-tour.js; handbook 13 "Tours")
+// Once on a person's first visit, tracked by login (/api/tour); Tour in the sidebar and "Replay the tour" in Settings
+// replay it. Steps for the person's role: requester (start, track, your work), approvers (Approvals), the marketing
+// team (Work queue), leads (People & routing). A new feature: a step with since: TOUR_VERSION + 1, then bump
+// TOUR_VERSION (people who saw the tour get a mini tour of the new steps, once); major: false keeps it out of the full
+// tour (its text then goes in Help).
+const TOUR_VERSION = 1;
+const TOUR_STEPS = [
+  {
+    id: 'new',
+    target: '.y-sb-action',
+    title: 'Start a request',
+    body: 'Tell us what you need in a few short questions, about 3–5 minutes.',
+    since: 1,
+  },
+  {
+    id: 'mine',
+    target: '[data-y-id="mine"]',
+    title: 'Track it here',
+    body: 'My requests shows where each one stands and who is on it.',
+    since: 1,
+  },
+  {
+    id: 'work',
+    target: '[data-y-id="work"], [data-open-work]',
+    roles: ['requester'],
+    title: 'Reviews and delivery',
+    body: 'Questions, reviews and finished work that need you land in Your work.',
+    since: 1,
+  },
+  {
+    id: 'approvals',
+    target: '[data-y-id="approvals"]',
+    roles: ['approver'],
+    title: 'Approve requests',
+    body: 'Requests from your team wait here. Approve or decline in one click.',
+    since: 1,
+  },
+  {
+    id: 'queue',
+    target: '[data-y-id="queue"]',
+    roles: ['marketing'],
+    title: 'Pick up new work',
+    body: 'New requests land in the Work queue. Assign them, or take one.',
+    since: 1,
+  },
+  {
+    id: 'routing',
+    target: '[data-y-id="routing"]',
+    roles: ['lead'],
+    title: 'People and routing',
+    body: 'Choose who handles each request type, and who approves.',
+    since: 1,
+  },
+];
+let tour = null;
+function tourRoles(me) {
+  const r = [me.role];
+  if (isMarketing()) r.push('marketing');
+  if (isLead()) r.push('lead');
+  if (me.is_approver || me.final_reviewer) r.push('approver');
+  return r;
+}
+function startTour() {
+  if (tour || !globalThis.YondrTour || !store.me) return;
+  tour = globalThis.YondrTour.create({
+    id: 'requests',
+    version: TOUR_VERSION,
+    steps: TOUR_STEPS,
+    user: store.me.email,
+    roles: tourRoles(store.me),
+    api: '/api/tour',
+    headers: { 'x-requested-with': 'mrp' },
+  });
+  tour.auto();
+}
+document.addEventListener('yondr:tour', () => replayTour());
+function replayTour() {
+  if (!tour) startTour();
+  shell?.closeDrawer();
+  tour?.start();
 }
 
 export async function refreshCounts() {
@@ -547,6 +623,7 @@ async function boot() {
     return;
   }
   await render();
+  startTour();
   // People's Google photos (and directory names) for avatars, in the background once the first screen is up: avatars
   // already drawn get them when they arrive, later ones are drawn with them (the UI kit's yondr-avatar.js).
   globalThis.YondrAvatar.load();

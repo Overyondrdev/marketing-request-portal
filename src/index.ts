@@ -26,6 +26,7 @@ import { getProcess, people, saveProcess, savePerson, saveType, types } from './
 import { applyLines, previewLines } from './api/reporting-lines';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
+import { tourGet, tourSave } from './api/tour';
 import { assistBrief, assistStatus } from './api/assist';
 import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
@@ -45,9 +46,17 @@ import { sweepTasksState } from './lib/tasks';
 import { HUB_PREFIX, hubFetch } from './lib/hub';
 
 type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL, params: string[]) => Promise<Response> | Response;
+const tourResponse = (r: { status: number; body: unknown }) => json(r.body, r.status);
 const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/me$/, (env, _c, me) => whoami(env, me)],
   ['PATCH', /^\/api\/me$/, (env, _c, me, req) => saveProfile(env, me, req)],
+  // The tour (src/api/tour.ts): which version this person has seen.
+  ['GET', /^\/api\/tour$/, async (env, _c, me, _r, url) => tourResponse(await tourGet(env.DB, me.email, url))],
+  [
+    'POST',
+    /^\/api\/tour$/,
+    async (env, _c, me, req) => tourResponse(await tourSave(env.DB, me.email, (await req.json().catch(() => null)) as never)),
+  ],
   ['POST', /^\/api\/me\/manager-suggestion$/, (env, ctx, me, req) => suggestManager(env, ctx, me, req)],
   ['DELETE', /^\/api\/me\/manager-suggestion$/, (env, _c, me) => withdrawSuggestion(env, me)],
   ['GET', /^\/api\/admin\/manager-suggestions$/, (env, _c, me) => listSuggestions(env, me)],

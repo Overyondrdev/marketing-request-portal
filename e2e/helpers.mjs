@@ -21,12 +21,22 @@ export async function signInAs(context, email) {
   expect(res.status(), `test sign-in as ${email}`).toBe(200);
 }
 
-/** A new page signed in as this person, with the first-visit tour already dismissed. */
-export async function pageAs(browser, email) {
+/** Keep the first-visit tour (yondr-tour.js) away: staging resets give test people a fresh start (e2e/tour.spec.mjs). */
+export const noTour = (context) =>
+  context.addInitScript(() => {
+    try {
+      localStorage.setItem('yondr-tour.off', '1');
+    } catch {
+      /* ignore */
+    }
+  });
+
+/** A new page signed in as this person, with the first-visit tour kept away (unless `tour: true`). */
+export async function pageAs(browser, email, { tour = false, viewport = { width: 1280, height: 900 }, ...opts } = {}) {
   // Contexts made by hand don't get the config's `use` options, so pass them here.
-  const context = await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 900 }, ...proxy });
+  const context = await browser.newContext({ baseURL: BASE, viewport, ...proxy, ...opts });
+  if (!tour) await noTour(context);
   await signInAs(context, email);
-  await context.request.patch('/api/me', { headers: { 'x-requested-with': 'mrp' }, data: { tour_done: true } });
   return context.newPage();
 }
 

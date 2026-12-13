@@ -12,3 +12,5 @@ public/js/lib/yondr-shell.js
 public/js/lib/yondr-avatar.js
 public/js/lib/yondr-icons.js
 public/css/yondr-icons.css
+public/js/lib/yondr-tour.js
+public/css/yondr-tour.css
