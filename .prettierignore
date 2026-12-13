@@ -10,3 +10,5 @@ public/css/yondr-type.css
 public/css/yondr-ui.css
 public/js/lib/yondr-shell.js
 public/js/lib/yondr-avatar.js
+public/js/lib/yondr-icons.js
+public/css/yondr-icons.css

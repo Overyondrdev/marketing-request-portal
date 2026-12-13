@@ -45,6 +45,8 @@ for (const [f, src] of [
   ['public/css/yondr-ui.css', 'yondr-ui.css'],
   ['public/js/lib/yondr-shell.js', 'yondr-shell.js'],
   ['public/js/lib/yondr-avatar.js', 'yondr-avatar.js'],
+  ['public/js/lib/yondr-icons.js', 'yondr-icons.js'],
+  ['public/css/yondr-icons.css', 'yondr-icons.css'],
 ]) {
   if (!readFileSync(f, 'utf8').includes(`Source of truth: overyondr-website-v1/scripts/shared/${src}`)) {
     failed++;
