@@ -184,7 +184,7 @@ for (const width of [1280, 375]) {
     // The queue: requester and assignee on every card.
     await page.goto('/queue');
     await settle(page);
-    const photo = page.locator('.qcard .avatar.has-photo img.av-img').first();
+    const photo = page.locator('.qcard .avatar.has-photo img.y-av-img').first();
     await expect(photo).toBeVisible();
     await expect(photo).toHaveAttribute('referrerpolicy', 'no-referrer');
     await expect(photo).toHaveAttribute('alt', '');
@@ -199,10 +199,10 @@ for (const width of [1280, 375]) {
     await expect(page.locator('.person .avatar.has-photo').first()).toBeVisible();
     await expect(page.locator('.msg .avatar.has-photo').first()).toBeVisible();
     // Jo's image fails: the initials come back.
-    const jo = page.locator(`.rq-watchers .avatar[data-av="${P.jo}"]`);
+    const jo = page.locator(`.rq-watchers .avatar[data-y-av="${P.jo}"]`);
     await jo.scrollIntoViewIfNeeded(); // images load lazily, as they scroll into view
     await expect(jo.locator('img')).toHaveCount(0);
-    await expect(jo.locator('.av-ini')).toBeVisible();
+    await expect(jo.locator('.y-av-ini')).toBeVisible();
     await expect(jo).toHaveText('JS');
     // Who's in the loop: requester, approver, assignee and the follower, each named.
     await expect(page.locator('.loop-stack li')).toHaveCount(4);

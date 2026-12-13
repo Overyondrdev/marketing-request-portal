@@ -1,13 +1,15 @@
-// The app shell: router, navigation, notifications and the account menu.
+// The app shell: router, navigation (the UI kit's sidebar, js/lib/yondr-shell.js; handbook 13 "UI kit"),
+// notifications, search and the account menu.
 // Each screen is a module in js/views/ exporting `default async function (main, ctx)`. It renders into `main` and may
 // return a cleanup function. ctx = { params, query, path, navigate(url, {replace}), refreshCounts() }.
 
 import { api } from './lib/api.js';
 import { store, loadMe, isMarketing, isLead } from './lib/store.js';
-import { html, icon, avatar, ago, toast, esc, setTitle, empty } from './lib/ui.js';
+import { html, raw, icon, avatar, ago, toast, esc, setTitle, empty } from './lib/ui.js';
 import { ROLE_LABELS } from './shared/workflow.js';
 import { renderWork, invalidateWork, waitingCount } from './lib/work.js';
-import { loadPhotos } from './lib/photos.js';
+// The UI kit (unchanged copies of overyondr-website-v1 scripts/shared): the sidebar shell; avatars come in via ui.js.
+import './lib/yondr-shell.js';
 
 const ROUTES = [
   [/^\/$/, 'home'],
@@ -55,6 +57,7 @@ async function render() {
   const id = ++renderId;
   closeNav();
   closePopovers();
+  closeSearch();
   if (typeof cleanup === 'function')
     try {
       cleanup();
@@ -99,49 +102,174 @@ async function render() {
   }
 }
 
-// ------------------------------------------------------------------ navigation
-function navItems() {
+// ------------------------------------------------------------------ navigation (the UI kit's sidebar)
+// Same destinations and role rules as before (the Worker enforces them; the sidebar only hides): Home, My requests,
+// Projects, Approvals (approvers and final reviewers), "Your work"; Marketing team: Work queue, Reports, People &
+// routing, Media release forms (leads and admins); Help. Foot: Tour ("How it works" on Home), Notifications, the
+// signed-in person (opens the account menu: profile, settings, help, sign out).
+const SB = { logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' } };
+let shell = null;
+let shellSig = '';
+
+function navGroups() {
   const c = store.counts;
+  const me = store.me;
   const items = [
-    { href: '/', label: 'Home', icon: 'home' },
-    { href: '/requests', label: 'My requests', icon: 'inbox' },
-    { href: '/projects', label: 'Projects', icon: 'board' },
+    { id: 'home', href: '/', label: 'Home', icon: 'home' },
+    { id: 'mine', href: '/requests', label: 'My requests', icon: 'inbox' },
+    { id: 'projects', href: '/projects', label: 'Projects', icon: 'board' },
   ];
   // Final reviewers (the daily veto) see Approvals too: its "In final review" queue.
-  if (store.me.is_approver || store.me.final_reviewer || c.approvals)
+  if (me.is_approver || me.final_reviewer || c.approvals) {
+    const n = (c.approvals || 0) + (c.final_review || 0);
     items.push({
-      href: store.me.final_reviewer && !store.me.is_approver && !c.approvals ? '/approvals?view=final' : '/approvals',
+      id: 'approvals',
+      href: me.final_reviewer && !me.is_approver && !c.approvals ? '/approvals?view=final' : '/approvals',
       label: 'Approvals',
-      icon: 'checkCircle',
-      count: (c.approvals || 0) + (c.final_review || 0),
+      icon: 'approve',
+      count: n,
+      countLabel: `${n} to decide`,
     });
+  }
+  const w = waitingCount();
+  items.push({ id: 'work', label: 'Your work', icon: 'list', count: w, countLabel: `${w} waiting on you` });
   const team = [];
   if (isMarketing()) {
-    team.push({ href: '/queue', label: 'Work queue', icon: 'board', count: c.unassigned });
-    team.push({ href: '/reports', label: 'Reports', icon: 'chart' });
+    team.push({
+      id: 'queue',
+      href: '/queue',
+      label: 'Work queue',
+      icon: 'queue',
+      count: c.unassigned,
+      countLabel: `${c.unassigned} unassigned`,
+    });
+    team.push({ id: 'reports', href: '/reports', label: 'Reports', icon: 'chart' });
   }
-  if (isLead()) team.push({ href: '/admin', label: 'People & routing', icon: 'users' });
-  return { items, team };
+  if (isLead()) {
+    team.push({ id: 'routing', href: '/admin', label: 'People & routing', icon: 'route' });
+    team.push({ id: 'releases', href: '/admin/releases', label: 'Media release forms', icon: 'file' });
+  }
+  const groups = [{ items }];
+  if (team.length) groups.push({ label: 'Marketing team', items: team });
+  groups.push({ items: [{ id: 'help', href: '/help', label: 'Help', icon: 'help' }] });
+  return groups;
 }
 
+/** Which sidebar entry a path belongs to (the same rule as before: a request page sits under My requests). */
+function activeId(path) {
+  if (path === '/') return 'home';
+  if (path === '/admin/releases') return 'releases';
+  const map = [
+    ['/requests', 'mine'],
+    ['/projects', 'projects'],
+    ['/approvals', 'approvals'],
+    ['/queue', 'queue'],
+    ['/reports', 'reports'],
+    ['/admin', 'routing'],
+    ['/help', 'help'],
+  ];
+  for (const [base, id] of map) if (path === base || path.startsWith(base + '/')) return id;
+  return null;
+}
+
+function shellConfig(path) {
+  const me = store.me;
+  const n = store.counts.unread || 0;
+  return {
+    ...SB,
+    tool: 'Requests',
+    home: '/',
+    user: me.email,
+    search: { label: 'Search', kbd: '/', onClick: (e) => (e?.preventDefault(), openSearch()) },
+    action: { label: 'New request', icon: 'plus', href: '/new' },
+    groups: navGroups(),
+    foot: [
+      { id: 'tour', label: 'Tour', icon: 'sparkle' },
+      { id: 'notifications', label: 'Notifications', icon: 'bell', count: n > 99 ? '99+' : n, countLabel: `${n} unread` },
+    ],
+    me: { email: me.email, name: me.name, role: ROLE_LABELS[me.role] + (me.is_approver ? ' · Approver' : ''), href: '/profile' },
+    active: activeId(path),
+    onSelect: (it, e) => {
+      if (it.id === 'work') return void (e.preventDefault(), openWork());
+      if (it.id === 'notifications') return void (e.preventDefault(), toggleInbox(e.target.closest('button')));
+      if (it.id === 'tour') return void (e.preventDefault(), replayTour());
+    },
+  };
+}
+
+/** Draw (or redraw) the sidebar; counts change in place, a change of entries redraws it. */
 function updateNav(path) {
   if (!store.me) return;
-  const { items, team } = navItems();
-  const link = (it) => {
-    const base = it.href.split('?')[0];
-    const current = base === '/' ? path === '/' : path === base || path.startsWith(base + '/');
-    return html`<a href="${it.href}" data-link ${current ? html`aria-current="page"` : ''}
-      >${icon(it.icon)}<span>${it.label}</span>${it.count ? html`<span class="count" aria-label="${it.count} waiting">${it.count}</span>` : ''}</a
-    >`;
-  };
-  document.querySelector('[data-nav]').innerHTML = String(
-    html`${items.map(link)}${
-      team.length
-        ? html`<p class="nav-label">Marketing</p>
-            ${team.map(link)}`
-        : ''
-    }`,
+  const cfg = shellConfig(path);
+  const sig = JSON.stringify(cfg.groups.map((g) => g.items.map((i) => [i.id, i.href])));
+  if (!shell || sig !== shellSig) {
+    if (shell && document.documentElement.classList.contains('y-drawer-open')) shell.closeDrawer();
+    shell?.destroy();
+    shell = globalThis.YondrShell.mount(cfg);
+    shellSig = sig;
+    document.querySelector('.y-sb-me')?.setAttribute('aria-haspopup', 'menu');
+    addPhoneButtons();
+  } else {
+    shell.setActive(cfg.active);
+    for (const g of [...cfg.groups, { items: cfg.foot }]) for (const it of g.items) if ('count' in it) shell.setCount(it.id, it.count);
+  }
+  paintPhoneButtons();
+}
+
+// On phones the sidebar is a drawer: "Your work" and the bell sit in the phone bar too, one tap away.
+function addPhoneButtons() {
+  const end = document.querySelector('.y-mbar .y-mbar-end');
+  if (!end || end.querySelector('[data-open-work]')) return;
+  end.innerHTML = String(
+    html`<button
+        type="button"
+        class="y-btn y-btn--icon y-btn--sm mbar-btn"
+        data-open-work
+        aria-controls="rail"
+        aria-expanded="false"
+        aria-label="Your work"
+      >
+        ${raw(globalThis.YondrShell.icon('list', 'y-i--sm'))}<span class="dot-count" data-work-count hidden></span></button
+      ><button
+        type="button"
+        class="y-btn y-btn--icon y-btn--sm mbar-btn"
+        data-bell
+        aria-haspopup="dialog"
+        aria-expanded="false"
+        aria-label="Notifications"
+      >
+        ${raw(globalThis.YondrShell.icon('bell', 'y-i--sm'))}<span class="dot-count" data-bell-count hidden></span>
+      </button>`,
   );
+  end.querySelector('[data-open-work]').addEventListener('click', () => (rail.classList.contains('open') ? closeWork(true) : openWork()));
+  end.querySelector('[data-bell]').addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleInbox(e.currentTarget);
+  });
+}
+function paintPhoneButtons() {
+  const n = store.counts.unread || 0;
+  const b = document.querySelector('[data-bell-count]');
+  if (b) {
+    b.hidden = !n;
+    b.textContent = n > 99 ? '99+' : String(n);
+    document.querySelector('[data-bell]').setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
+  }
+  const w = waitingCount();
+  const wb = document.querySelector('[data-work-count]');
+  if (wb) {
+    wb.hidden = !w;
+    wb.textContent = String(w);
+    document.querySelector('[data-open-work]').setAttribute('aria-label', w ? `Your work, ${w} waiting on you` : 'Your work');
+  }
+}
+
+async function replayTour() {
+  try {
+    await api.patch('/api/me', { tour_done: false });
+    store.me.tour_done_at = null;
+  } catch {}
+  navigate('/');
 }
 
 export async function refreshCounts() {
@@ -152,35 +280,31 @@ export async function refreshCounts() {
     store.me = d.me;
     store.counts = d.counts;
     store.profile = d.profile || store.profile;
-    setBell(d.counts.unread);
     updateNav(location.pathname.replace(/\/+$/, '') || '/');
   } catch {}
 }
 
 function setBell(n) {
-  const b = document.querySelector('[data-bell-count]');
-  b.hidden = !n;
-  b.textContent = n > 99 ? '99+' : String(n);
-  document.querySelector('[data-bell]').setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
+  store.counts.unread = n;
+  updateNav(location.pathname.replace(/\/+$/, '') || '/');
 }
 
 // ------------------------------------------------------------------ "Your work" (rail on wide screens, sheet below)
-const workBtn = document.querySelector('[data-open-work]');
 const workScrim = document.querySelector('.work-scrim');
+let workOpener = null;
+const workBtns = () => document.querySelectorAll('[data-open-work], .y-sb [data-y-id="work"]');
 async function drawWork(force = false) {
   await renderWork(rail, store.me, { force });
-  const n = waitingCount();
-  const badge = document.querySelector('[data-work-count]');
-  badge.hidden = !n;
-  badge.textContent = String(n);
-  workBtn.setAttribute('aria-label', n ? `Your work, ${n} waiting on you` : 'Your work');
+  updateNav(location.pathname.replace(/\/+$/, '') || '/');
 }
 function openWork() {
+  workOpener = document.activeElement;
+  shell?.closeDrawer();
   rail.classList.add('open');
   rail.setAttribute('role', 'dialog');
   rail.setAttribute('aria-modal', 'true');
   workScrim.hidden = false;
-  workBtn.setAttribute('aria-expanded', 'true');
+  workBtns().forEach((b) => b.setAttribute('aria-expanded', 'true'));
   drawWork().then(() => rail.querySelector('a, button')?.focus());
   rail.querySelector('a, button')?.focus();
 }
@@ -190,52 +314,62 @@ function closeWork(focusBtn = false) {
   rail.removeAttribute('role');
   rail.removeAttribute('aria-modal');
   workScrim.hidden = true;
-  workBtn.setAttribute('aria-expanded', 'false');
-  if (focusBtn) workBtn.focus();
+  workBtns().forEach((b) => b.setAttribute('aria-expanded', 'false'));
+  if (focusBtn) (workOpener?.isConnected && workOpener !== document.body ? workOpener : main).focus();
 }
-workBtn.addEventListener('click', () => (rail.classList.contains('open') ? closeWork(true) : openWork()));
 workScrim.addEventListener('click', () => closeWork(true));
 rail.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-work]')) closeWork(true);
   if (e.target.closest('[data-work-retry]')) drawWork(true);
 });
 
-// Mobile drawer
-const side = document.getElementById('side');
-const scrim = document.querySelector('.scrim');
-const menuBtn = document.querySelector('[data-open-nav]');
-function openNav() {
-  side.classList.add('open');
-  scrim.hidden = false;
-  menuBtn.setAttribute('aria-expanded', 'true');
-  side.querySelector('a, button')?.focus();
-}
+// The phone drawer belongs to the kit's shell (Escape, scrim, focus); a navigation closes it.
 function closeNav() {
-  if (!side.classList.contains('open')) return;
-  side.classList.remove('open');
-  scrim.hidden = true;
-  menuBtn.setAttribute('aria-expanded', 'false');
+  shell?.closeDrawer();
 }
-menuBtn.addEventListener('click', openNav);
-document.querySelectorAll('[data-close-nav]').forEach((el) => el.addEventListener('click', closeNav));
+
+// ------------------------------------------------------------------ search (the sidebar's Search, or "/")
+const searchPop = document.querySelector('[data-search-pop]');
+let searchOpener = null;
+function openSearch() {
+  closePopovers();
+  shell?.closeDrawer();
+  searchOpener = document.activeElement;
+  searchPop.hidden = false;
+  document.getElementById('q').focus();
+}
+function closeSearch(focusBack = false) {
+  if (searchPop.hidden) return;
+  searchPop.hidden = true;
+  if (focusBack && searchOpener?.isConnected) searchOpener.focus();
+}
 
 // ------------------------------------------------------------------ notifications popover
 const inboxEl = document.querySelector('[data-inbox]');
-const bellBtn = document.querySelector('[data-bell]');
 const meMenu = document.querySelector('[data-me-menu]');
-const meBtn = document.querySelector('[data-me-btn]');
+// Who opened the bell or the account menu (sidebar entry or phone bar button): focus goes back there.
+let bellBtn = null;
+let meBtn = null;
+const bellBtns = () => document.querySelectorAll('[data-bell], .y-sb [data-y-id="notifications"]');
 
 function closePopovers() {
   inboxEl.hidden = true;
   meMenu.hidden = true;
-  bellBtn.setAttribute('aria-expanded', 'false');
-  meBtn.setAttribute('aria-expanded', 'false');
+  bellBtns().forEach((b) => b.setAttribute('aria-expanded', 'false'));
+  document.querySelector('.y-sb-me')?.setAttribute('aria-expanded', 'false');
+}
+function toggleInbox(from) {
+  if (!inboxEl.hidden) return closePopovers();
+  bellBtn = from || document.activeElement;
+  openInbox();
 }
 
 async function openInbox() {
   closePopovers();
+  closeSearch();
+  shell?.closeDrawer();
   inboxEl.hidden = false;
-  bellBtn.setAttribute('aria-expanded', 'true');
+  bellBtns().forEach((b) => b.setAttribute('aria-expanded', 'true'));
   inboxEl.innerHTML = String(
     html`<div class="inbox-head"><h2>Notifications</h2></div>
       <div class="page-loading" style="min-height:120px"><span class="spinner"></span></div>`,
@@ -286,10 +420,6 @@ async function openInbox() {
     );
   }
 }
-bellBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  inboxEl.hidden ? openInbox() : closePopovers();
-});
 inboxEl.addEventListener('click', (e) => {
   const n = e.target.closest('[data-note]');
   if (n)
@@ -320,32 +450,44 @@ function renderMeMenu() {
       >`,
   );
 }
-meBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!meMenu.hidden) return closePopovers();
-  closePopovers();
-  renderMeMenu();
-  meMenu.hidden = false;
-  meBtn.setAttribute('aria-expanded', 'true');
-  meMenu.querySelector('a')?.focus();
-});
+// The signed-in person at the foot of the sidebar opens the account menu (its link, /profile, works without script).
+document.addEventListener(
+  'click',
+  (e) => {
+    const me = e.target.closest?.('.y-sb .y-sb-me');
+    if (!me || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!meMenu.hidden) return closePopovers();
+    closePopovers();
+    closeSearch();
+    shell?.closeDrawer();
+    meBtn = me;
+    renderMeMenu();
+    meMenu.hidden = false;
+    me.setAttribute('aria-expanded', 'true');
+    meMenu.querySelector('a')?.focus();
+  },
+  true,
+);
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('[data-inbox], [data-me-menu]')) closePopovers();
+  if (!e.target.closest('[data-inbox], [data-me-menu], [data-bell], .y-sb [data-y-id="notifications"]')) closePopovers();
+  if (!e.target.closest('[data-search-pop], .y-sb-search')) closeSearch();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (rail.classList.contains('open')) return closeWork(true);
+    if (!searchPop.hidden) return closeSearch(true);
     if (!inboxEl.hidden || !meMenu.hidden) {
       const opener = !inboxEl.hidden ? bellBtn : meBtn;
       closePopovers();
-      opener.focus();
+      if (opener?.isConnected) opener.focus();
     }
-    closeNav();
   }
-  // "/" focuses search (unless typing somewhere).
+  // "/" opens the search (unless typing somewhere).
   if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !document.activeElement?.isContentEditable) {
     e.preventDefault();
-    document.getElementById('q').focus();
+    openSearch();
   }
 });
 
@@ -354,6 +496,8 @@ document.querySelector('[data-search]').addEventListener('submit', (e) => {
   e.preventDefault();
   const q = e.target.q.value.trim();
   if (!q) return;
+  closeSearch();
+  e.target.q.value = '';
   if (/^mr-?\d+$/i.test(q)) return navigate(`/requests/MR-${q.replace(/\D/g, '')}`);
   navigate(`/requests?scope=${isMarketing() ? 'all' : 'involved'}&q=${encodeURIComponent(q)}`);
 });
@@ -399,14 +543,10 @@ async function boot() {
     );
     return;
   }
-  const me = store.me;
-  document.querySelector('[data-me-avatar]').outerHTML = String(avatar(me.email, me.name));
-  document.querySelector('[data-me-name]').textContent = me.name;
-  setBell(store.counts.unread);
   await render();
-  // People's Google photos for avatars, in the background once the first screen is up: avatars already drawn get
-  // them when they arrive, later ones are drawn with them (lib/photos.js).
-  loadPhotos();
+  // People's Google photos (and directory names) for avatars, in the background once the first screen is up: avatars
+  // already drawn get them when they arrive, later ones are drawn with them (the UI kit's yondr-avatar.js).
+  globalThis.YondrAvatar.load();
   // Keep counts fresh while the tab is visible.
   setInterval(() => document.visibilityState === 'visible' && refreshCounts(), 60_000);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshCounts());

@@ -40,7 +40,7 @@
     border-color 0.15s,
     box-shadow 0.15s;
 }
-.picker-search input:focus {
+.y-app .picker-search input:focus {
   outline: none;
   border-color: var(--forest);
   box-shadow:
@@ -200,7 +200,7 @@
   margin-top: 6px;
   font-size: 12.5px;
   color: var(--muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 .type-meta span {
   display: inline-flex;
@@ -229,7 +229,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 600;
+  font-weight: 400;
   text-decoration: none;
 }
 .wiz-crumbs a:hover {
@@ -244,7 +244,7 @@
   gap: 6px;
   font-size: 13px;
   color: var(--muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 .ss.ok {
   color: var(--moss);
@@ -303,7 +303,7 @@
   background: var(--white);
   cursor: pointer;
   text-align: left;
-  font-weight: 600;
+  font-weight: 400;
   font-size: 14px;
   color: var(--muted);
   transition:
@@ -324,7 +324,7 @@
   background: var(--mist);
   color: var(--forest);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   flex: none;
 }
 .step-l {
@@ -383,7 +383,7 @@
 .step-intro .eyebrow {
   margin-bottom: 6px;
 }
-.step-intro h2 {
+.y-app .step-intro h2 {
   outline: none;
 }
 .step-intro p.muted {
@@ -431,7 +431,7 @@ fieldset.fgroup > .choices {
 .input-lg {
   min-height: 54px;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 400;
 }
 .field.has-error .input,
 .field.has-error .select,
@@ -459,7 +459,7 @@ fieldset.fgroup > .choices {
   border-radius: var(--r);
   background: var(--bad-bg);
   color: var(--bad);
-  font-weight: 600;
+  font-weight: 400;
 }
 .bad-text {
   color: var(--bad);
@@ -511,7 +511,7 @@ fieldset.fgroup > .choices {
   border-color: var(--forest);
 }
 .choice-label {
-  font-weight: 700;
+  font-weight: 400;
   font-size: 15px;
   color: var(--ink);
 }
@@ -634,7 +634,7 @@ fieldset.fgroup > .choices {
   left: 14px;
   top: 50%;
   transform: translateY(-50%);
-  font-weight: 700;
+  font-weight: 400;
   color: var(--moss);
 }
 .money .input {
@@ -739,7 +739,7 @@ fieldset.fgroup > .choices {
   border-radius: var(--pill);
   background: var(--white);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 400;
 }
 .watcher .icon-btn {
   width: 30px;
@@ -818,7 +818,7 @@ fieldset.fgroup > .choices {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: 400;
 }
 .up-bar,
 .strength .bar,
@@ -867,7 +867,7 @@ fieldset.fgroup > .choices {
   display: grid;
 }
 .file-txt a {
-  font-weight: 600;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -905,7 +905,7 @@ fieldset.fgroup > .choices {
   color: var(--lichen);
 }
 .meter-n small {
-  font: 600 14px/1 var(--font-text);
+  font: 400 14px/1 var(--font-text);
   color: var(--sage);
 }
 .meter-card.low .meter-n {
@@ -991,7 +991,7 @@ fieldset.fgroup > .choices {
   background: var(--mist);
   color: var(--forest);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   flex: none;
   position: relative;
 }
@@ -1082,7 +1082,7 @@ fieldset.fgroup > .choices {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--moss);

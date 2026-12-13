@@ -216,7 +216,7 @@ test('a quiet request offers "Ask for an update"; whoever has it sees the follow
   // For the approver, approving comes first; the follow-up is flagged in the conversation and in the bell.
   const row = rail(morgan).locator('.pinned .wk-row', { hasText: 'Quiet one-liner' });
   await expect(row).toContainText('Approve or decline');
-  await morgan.locator('[data-bell]').click();
+  await morgan.locator('.y-sb [data-y-id="notifications"]').click();
   await expect(morgan.locator('[data-inbox]')).toContainText('asked for an update');
   await morgan.keyboard.press('Escape');
   await row.getByRole('link').click();

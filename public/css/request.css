@@ -39,7 +39,7 @@
   gap: 6px;
   width: fit-content;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 400;
   text-decoration: none;
   color: var(--moss);
 }
@@ -58,7 +58,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--forest);
 }
 .rq-title-row {
@@ -200,7 +200,7 @@
   display: grid;
   place-items: center;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   background: var(--white);
   color: var(--muted);
   border: 2px solid var(--line-strong);
@@ -241,7 +241,7 @@
 }
 .st-label {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--muted);
   line-height: 1.25;
 }
@@ -250,7 +250,7 @@
 }
 .st-current .st-label {
   color: var(--forest);
-  font-weight: 700;
+  font-weight: 400;
 }
 .st-date {
   font-size: 12px;
@@ -259,7 +259,7 @@
 }
 .st-note {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--warn);
 }
 .st-bad .st-note {
@@ -286,7 +286,7 @@
 }
 .rq-score {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--moss);
 }
 
@@ -317,7 +317,7 @@
 }
 .rq-ans dt {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--muted);
   margin-bottom: 3px;
 }
@@ -343,7 +343,7 @@
   background: var(--mist);
   color: var(--forest);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
 }
 .rq-plain {
   margin: 0;
@@ -434,7 +434,7 @@
   min-width: 0;
 }
 .rq-file-name {
-  font-weight: 600;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -600,7 +600,7 @@
   padding: 2px 8px;
   border-radius: var(--pill);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
 }
 .msg-tag.internal {
   background: #eae6d6;
@@ -621,7 +621,7 @@
 }
 .msg-tools .link-btn {
   color: var(--muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 .msg-replies {
   margin-top: 12px;
@@ -798,7 +798,7 @@
 .rq-dl dt {
   font-size: 13px;
   color: var(--muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 .rq-dl dd {
   margin: 0;
@@ -919,7 +919,7 @@
   border-radius: var(--r);
   background: var(--info-bg);
   color: var(--info);
-  font-weight: 600;
+  font-weight: 400;
   font-size: 14px;
   margin-bottom: 16px;
 }
@@ -1118,7 +1118,7 @@
   border-radius: 10px;
   background: var(--lichen-soft);
   color: var(--forest);
-  font-weight: 600;
+  font-weight: 400;
 }
 .rq-tasks-ready .i,
 .rq-tasks-ready svg {
@@ -1352,7 +1352,7 @@
   border-radius: var(--r);
   background: var(--white);
   border: 1px solid var(--line);
-  font-weight: 600;
+  font-weight: 400;
 }
 .rel-none-flag {
   padding: 10px 12px;

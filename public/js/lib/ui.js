@@ -7,7 +7,9 @@
 // Never build markup by string concatenation with user data, and never put style="" in markup (use classes).
 
 import { STATUSES } from '../shared/workflow.js';
-import { photoOf } from './photos.js';
+// The UI kit's avatars (an unchanged copy of overyondr-website-v1 scripts/shared/yondr-avatar.js; it sets
+// globalThis.YondrAvatar): Google photos, else first and last initials.
+import './yondr-avatar.js';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 export const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ESC[c]);
@@ -184,41 +186,26 @@ export function bytes(n) {
 }
 
 // ------------------------------------------------------------------ people
-const TINTS = ['#DAFF6B', '#C9D8AE', '#E7ECDF', '#F4F9D1', '#B7C99A', '#D3D6C8', '#E6F0C0'];
-export function initials(name, email) {
-  const n = (name || email || '?')
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter(Boolean);
-  return ((n[0]?.[0] || '?') + (n.length > 1 ? n[n.length - 1][0] : '')).toUpperCase();
-}
+/** First and last initials ("Sam Rivers" -> "SR"), the UI kit's rule. */
+export const initials = (name, email) => globalThis.YondrAvatar.initials(name, email);
+// Old size names -> the kit's sizes ('' was the default 34 px; the kit's md is 28, lg 36; base.css keeps .avatar.lg at 44).
+const AV_SIZE = { xs: 'xs', sm: 'sm', '': 'md', md: 'md', lg: 'lg' };
 /**
- * A person's avatar: their Google profile photo (lib/photos.js), or their initials in a coloured circle when there is
- * none or it fails to load (the initials stay in the markup, hidden under the photo, and come back on an error). Beside the written name it is hidden from screen
- * readers; on its own, pass `label` (their name) and it is announced as an image with that name.
+ * A person's avatar, from the UI kit (yondr-avatar.js; handbook 13 "UI kit"): their Google profile photo, or their
+ * first and last initials on a brand tint when there is none or it fails to load (the initials stay in the markup,
+ * hidden under the photo). Beside the written name it is hidden from screen readers; on its own, pass `label` (their
+ * name) and it is announced as an image with that name. The extra `avatar <size>` classes are for this portal's
+ * placements (stacks, the profile head).
  */
 export function avatar(email, name, size = '', { label = '' } = {}) {
-  let h = 0;
-  for (const c of email || '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const src = photoOf(email);
-  return html`<span
-    class="avatar ${size} tint-${h % TINTS.length}${src ? ' has-photo' : ''}"
-    data-av="${String(email || '').toLowerCase()}"
-    ${label ? html`role="img" aria-label="${label}"` : html`aria-hidden="true"`}
-    ><span class="av-ini">${initials(name, email)}</span>${
-      src
-        ? html`<img
-            class="av-img"
-            src="${src}"
-            alt=""
-            referrerpolicy="no-referrer"
-            loading="lazy"
-            decoding="async"
-            data-for="${String(email).toLowerCase()}"
-          />`
-        : ''
-    }</span
-  >`;
+  return raw(
+    globalThis.YondrAvatar.html(email || '', {
+      name: name || '',
+      size: AV_SIZE[size] || 'md',
+      label: label || '',
+      cls: size ? `avatar ${size}` : 'avatar',
+    }),
+  );
 }
 /** Name for an email from a names map (API responses include `names`). */
 export const nameOf = (email, names = {}) =>

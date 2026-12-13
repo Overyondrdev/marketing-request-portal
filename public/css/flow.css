@@ -50,7 +50,7 @@
   color: var(--moss);
   flex: none;
 }
-.intent-box input {
+.y-app .intent-box input {
   flex: 1;
   min-width: 0;
   height: 48px;
@@ -118,7 +118,7 @@
   border-radius: var(--pill);
   background: var(--lichen);
   color: var(--forest);
-  font-weight: 700;
+  font-weight: 400;
 }
 .intent-opt.other {
   border-top: 1px solid var(--line);
@@ -138,7 +138,7 @@
   flex-wrap: wrap;
 }
 .sec-head h2 {
-  font: var(--weight-h2) 24px/1.2 var(--font-h2);
+  font: 400 24px/1.2 var(--font-text);
   color: var(--forest);
   margin: 0;
   display: inline-flex;
@@ -146,7 +146,7 @@
   gap: 10px;
 }
 .count-pill {
-  font: 700 13px/1 var(--font-text);
+  font: 600 13px/1 var(--font-text);
   padding: 5px 10px;
   border-radius: var(--pill);
   background: var(--wait-bg);
@@ -200,7 +200,7 @@
   background: var(--lichen);
 }
 .tcard-name {
-  font-weight: 700;
+  font-weight: 400;
   color: var(--forest);
 }
 .tcard-sum {
@@ -253,7 +253,7 @@
   min-width: 0;
 }
 .rcard-title {
-  font-weight: 700;
+  font-weight: 400;
   color: var(--forest);
   text-decoration: none;
   min-width: 0;
@@ -273,7 +273,7 @@
   border-radius: var(--pill);
   background: var(--lichen);
   color: var(--forest);
-  font-weight: 700;
+  font-weight: 400;
   font-size: 13px;
   text-decoration: none;
   white-space: nowrap;
@@ -293,7 +293,7 @@
   min-width: 0;
 }
 .rcard-meta .ref {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--moss);
 }
 .fact {
@@ -304,7 +304,7 @@
 }
 .fact.late {
   color: var(--bad);
-  font-weight: 600;
+  font-weight: 400;
 }
 .avatar.xs {
   width: 20px;
@@ -394,7 +394,7 @@
   background: var(--white);
   border: 1.5px solid var(--stone);
   color: var(--moss);
-  font: 700 13px/1 var(--font-text);
+  font: 600 13px/1 var(--font-text);
 }
 .trk-step.done .trk-dot {
   background: var(--forest);
@@ -423,7 +423,7 @@
   min-width: 0;
 }
 .trk-label {
-  font-weight: 600;
+  font-weight: 400;
   font-size: 14px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -433,7 +433,7 @@
   color: var(--forest);
 }
 .trk-step.current .trk-label {
-  font-weight: 700;
+  font-weight: 400;
 }
 .trk-date {
   font-size: 12px;
@@ -448,7 +448,7 @@
   border-radius: var(--r);
   background: var(--info-bg);
   color: var(--info);
-  font-weight: 600;
+  font-weight: 400;
   font-size: 15px;
 }
 .trk-note .i {
@@ -507,7 +507,7 @@
   border-radius: var(--r-lg);
 }
 .welcome2 h2 {
-  font: var(--weight-h2) 24px/1.2 var(--font-h2);
+  font: 400 24px/1.2 var(--font-text);
   color: var(--forest);
   margin: 0;
 }
@@ -532,7 +532,7 @@
   place-items: center;
   background: var(--lichen);
   color: var(--forest);
-  font-weight: 700;
+  font-weight: 400;
 }
 .home-none {
   margin: 0;
@@ -577,7 +577,7 @@
 }
 .fp-time {
   color: var(--moss);
-  font-weight: 600;
+  font-weight: 400;
 }
 .fp-bar {
   height: 6px;
@@ -632,7 +632,7 @@
   padding: 1px 8px;
   border-radius: var(--pill);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
 }
 .ex.good .ex-tag {
   background: #dff5c9;
@@ -747,7 +747,7 @@
   align-items: center;
   gap: 4px;
   color: var(--moss);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 /* Timing */
@@ -788,7 +788,7 @@
   margin: 0 0 4px;
 }
 .bd-h {
-  font: var(--weight-h2) 26px/1.2 var(--font-h2);
+  font: 400 26px/1.2 var(--font-text);
   color: var(--forest);
   margin: 0;
   overflow-wrap: anywhere;
@@ -815,7 +815,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font: 700 16px/1.3 var(--font-text);
+  font: 400 16px/1.3 var(--font-text);
   color: var(--forest);
 }
 .bd-list {
@@ -832,7 +832,7 @@
 }
 .bd-row dt {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--moss);
   margin-bottom: 2px;
 }
@@ -856,7 +856,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--forest);
 }
 .edit-in-place {
@@ -870,7 +870,7 @@
   margin-top: 20px;
 }
 .h-small {
-  font: 700 16px/1.3 var(--font-text);
+  font: 400 16px/1.3 var(--font-text);
   color: var(--forest);
   margin: 0 0 10px;
 }
@@ -1089,7 +1089,7 @@
   border-radius: var(--pill);
   background: var(--lichen);
   color: var(--forest);
-  font: 700 12px/20px var(--font-text);
+  font: 600 12px/20px var(--font-text);
   text-align: center;
 }
 @media (min-width: 1200px) {
@@ -1183,7 +1183,7 @@
 }
 .work-head h2 {
   margin: 0;
-  font: var(--weight-h2) 24px/1.2 var(--font-h2);
+  font: 400 24px/1.2 var(--font-text);
   color: var(--forest);
 }
 .wk-loading {
@@ -1197,7 +1197,7 @@
 }
 .wk-sec h3 {
   margin: 0 0 8px;
-  font: 700 12px/1.3 var(--font-text);
+  font: 400 12px/1.3 var(--font-text);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--moss);
@@ -1235,7 +1235,7 @@
 }
 .wk-title {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 400;
   text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1252,11 +1252,11 @@
 }
 .wk-due.soon {
   color: var(--wait);
-  font-weight: 700;
+  font-weight: 400;
 }
 .wk-due.late {
   color: var(--bad);
-  font-weight: 700;
+  font-weight: 400;
 }
 .wk-next,
 .wk-meta {
@@ -1266,16 +1266,16 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-weight: 700;
+  font-weight: 400;
 }
 .wk-meta {
-  font-weight: 600;
+  font-weight: 400;
 }
 .wk-meta.quiet {
   color: var(--wait);
 }
 .st-chip {
-  font: 700 11px/1 var(--font-text);
+  font: 400 11px/1 var(--font-text);
   padding: 4px 7px;
   border-radius: var(--pill);
   white-space: nowrap;
@@ -1327,7 +1327,7 @@
   display: none;
 }
 .wk-proj-name {
-  font-weight: 700;
+  font-weight: 400;
   color: var(--forest);
 }
 .wk-proj-name::before {
@@ -1378,7 +1378,7 @@
   align-items: center;
   gap: 6px;
   color: #245a10;
-  font-weight: 600;
+  font-weight: 400;
 }
 /* The brief's compact strength line (a nice-to-have, tips on request). */
 .wiz-meta {
@@ -1447,7 +1447,7 @@
   border-radius: var(--pill);
   background: var(--lichen-soft);
   color: var(--forest);
-  font-weight: 600;
+  font-weight: 400;
   margin: 0;
 }
 @media (max-width: 640px) {
@@ -1466,7 +1466,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-weight: 600;
+  font-weight: 400;
 }
 .pcards {
   list-style: none;
@@ -1488,7 +1488,7 @@
   border-radius: var(--r-lg);
 }
 .pcard-name {
-  font: var(--weight-h2) 20px/1.25 var(--font-h2);
+  font: 400 20px/1.25 var(--font-text);
   color: var(--forest);
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -1645,7 +1645,7 @@
 /* Audiences for the requester's vertical first. */
 .aud-for {
   margin: 4px 0 8px;
-  font-weight: 600;
+  font-weight: 400;
 }
 .aud-for + .chips + .aud-for {
   margin-top: 14px;
@@ -1671,7 +1671,7 @@
   margin-bottom: 14px;
 }
 .pc-head h3 {
-  font: 700 17px/1.3 var(--font-text);
+  font: 400 17px/1.3 var(--font-text);
   margin: 0 0 4px;
 }
 .pc-ico {
@@ -1714,7 +1714,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font: 600 11px/1.2 var(--font-text);
+  font: 400 11px/1.2 var(--font-text);
   color: var(--moss);
   background: var(--mist);
   border-radius: var(--pill);
@@ -1784,7 +1784,7 @@
 .stage-tag {
   display: inline-flex;
   align-items: center;
-  font: 700 12px/1 var(--font-text);
+  font: 400 12px/1 var(--font-text);
   padding: 5px 9px;
   border-radius: var(--pill);
   background: var(--mist);
@@ -1826,7 +1826,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font: 600 12px/1.2 var(--font-text);
+  font: 400 12px/1.2 var(--font-text);
   color: var(--wait);
 }
 .stage-flag.bad {
@@ -1851,8 +1851,8 @@
   gap: 4px 14px;
   margin-bottom: 10px;
 }
-.grp-head h2 {
-  font: var(--weight-h2) 20px/1.2 var(--font-h2);
+.y-app .grp-head h2 {
+  font: 400 20px/1.2 var(--font-text);
   margin: 0;
   outline: none;
 }
@@ -1887,7 +1887,7 @@
   min-width: 0;
 }
 .g-title {
-  font-weight: 700;
+  font-weight: 400;
   color: var(--ink);
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -1950,7 +1950,7 @@
   min-width: 0;
 }
 .pp-name {
-  font-weight: 600;
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 .pp-role {
@@ -2014,6 +2014,8 @@
   top: var(--top-h);
   z-index: 20;
   display: grid;
+  /* One column no wider than the page (with the sidebar beside it, the steps scroll inside it instead). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin: -12px 0 12px;
   padding: 10px 0 12px;
@@ -2108,7 +2110,7 @@
   flex: 1;
 }
 .pc-title {
-  font: 700 16px/1.3 var(--font-text);
+  font: 400 16px/1.3 var(--font-text);
   color: var(--forest);
 }
 .pc-sum {
@@ -2331,7 +2333,7 @@
   border-radius: var(--pill);
   background: var(--lichen-soft);
   color: var(--forest);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 /* Your profile: your avatar (your Google photo once you've signed in) beside the heading. */
