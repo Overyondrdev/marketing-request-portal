@@ -372,6 +372,22 @@ in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`s
   the task count (**Open in Tasks** stays for people who can see the project there).
 - Production: Tasks (`yondr-tasks`) must be deployed before this binding reaches production, or the deploy fails.
 
+## The Yondr home (hub API)
+
+The Yondr home on overyondrdev.com shows, in one place, what needs each person across the portals (handbook 02 "Hub
+API", PLATFORM.md "Hub API"). This portal answers two read-only calls for it, in `src/lib/hub.ts`:
+
+- `GET /api/hub/summary`: `{ portal, role, unread, counts, needs_you, mine }`. `needs_you` (at most 10) is Home's
+  "waiting on me": approvals, final reviews, rounds ready for the requester's review, questions, and (leads and admins)
+  media releases waiting to be checked. `mine` is the person's own open requests. Each item has the request's link and
+  its stage on the home's flow (request, approval, tasks, review, library).
+- `GET /api/hub/search?q=`: up to 8 requests the person may open whose reference or title matches (the same rule as the
+  request page, `canView`).
+
+Both are served **only** by the named entrypoint `Hub` (exported from `src/index.ts`): the Dev Portal Worker reaches it
+over a service binding with `entrypoint: "Hub"`, forwarding the person's own `yondr_session` and nothing else. The
+public host answers 404 on `/api/hub/*`. Nothing is written or marked read.
+
 ## Media releases
 
 Owner, 11 Dec 2026: _"make it mandatory for the requestor to upload the correct media release before we can create any

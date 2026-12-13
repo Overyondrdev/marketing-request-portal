@@ -42,6 +42,7 @@ import { isStaging, STAGING_FEEDBACK, stagingRoute, withRibbon } from './lib/sta
 import { retry } from './lib/resilience';
 import { OPS_HEALTH_PATH, opsHealth } from './lib/ops-health';
 import { sweepTasksState } from './lib/tasks';
+import { HUB_PREFIX, hubFetch } from './lib/hub';
 
 type Handler = (env: Env, ctx: ExecutionContext, me: Me, req: Request, url: URL, params: string[]) => Promise<Response> | Response;
 const routes: [string, RegExp, Handler][] = [
@@ -148,6 +149,9 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // sign-in, including the licensed brand fonts at /fonts/* (below).
   if (url.pathname.startsWith('/brand/') && ['GET', 'HEAD'].includes(request.method)) return serveStatic(request, url.pathname);
 
+  // The Yondr home's hub API lives on the binding-only entrypoint `Hub` (below; src/lib/hub.ts): never on the public host.
+  if (url.pathname.startsWith(HUB_PREFIX)) return json({ error: 'Not found' }, 404);
+
   // Yondr Ops' token-only deep health check (src/lib/ops-health.ts): no session, 401 without the right token.
   if (url.pathname === OPS_HEALTH_PATH) return opsHealth(request, env);
 
@@ -200,6 +204,15 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   }
   return json({ error: 'Not found' }, 404);
 }
+
+// The Yondr home (overyondrdev.com) reads GET /api/hub/summary and /api/hub/search here, as the person, over a service
+// binding with { entrypoint: "Hub" }. A named entrypoint is reachable only through such a binding, never from the
+// internet (the public host is the default export, which answers 404 on /api/hub/*). src/lib/hub.ts has the contract.
+export const Hub = {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return secure(await hubFetch(request, env));
+  },
+};
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
