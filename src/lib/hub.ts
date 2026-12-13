@@ -16,8 +16,14 @@ import { json } from './http';
 import { isLead, isMarketing, signIn, type Me } from './users';
 import { finalReviewSettings } from './requests';
 
+/** The URL without trailing slashes (a loop, not a regex: no slow backtracking on odd input). */
+const noSlash = (u: unknown): string => {
+  let s = String(u);
+  while (s.endsWith('/')) s = s.slice(0, -1);
+  return s;
+};
 const MAX = 10;
-const app = (env: Env) => (env.APP_URL || 'https://requests.overyondrdev.com').replace(/\/+$/, '');
+const app = (env: Env) => noSlash(env.APP_URL || 'https://requests.overyondrdev.com');
 const requestUrl = (env: Env, ref: string) => `${app(env)}/requests/${encodeURIComponent(ref)}`;
 
 /** Where a request sits on the home's flow (Request → Approval → Tasks → Review → Library). Pure. */
