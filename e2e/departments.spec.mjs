@@ -53,18 +53,19 @@ for (const width of [1280, 375]) {
 }
 
 test('the brief’s “Your details” shows the vertical read-only and the department', async ({ browser }) => {
-  const sam = await pageAs(browser, P.sam);
+  // Cora hasn't confirmed her details yet (earlier specs confirm Sam's), so the box opens to confirm them.
+  const sam = await pageAs(browser, P.cora);
   const { request } = await (await sam.context().request.post('/api/requests', { headers: H, data: { type_id: 'copywriting' } })).json();
   await sam.goto(`/requests/${request.ref}/edit`);
   await settle(sam);
   const card = sam.locator('[data-profile-card]');
   await expect(card).toBeVisible();
-  await expect(card.locator('[data-pf="vertical"]')).toContainText('Education');
+  await expect(card.locator('[data-pf="vertical"]')).toContainText('Commercial');
   await expect(card.locator('[data-pf="vertical"]')).toContainText('From the staff directory');
   await expect(card.getByLabel('Department')).toHaveValue('Sales');
   await shot(sam, 'brief-your-details-1280');
   await card.locator('[data-profile-confirm]').click();
-  await expect(card.locator('.pc-sum')).toContainText('Vertical: Education');
+  await expect(card.locator('.pc-sum')).toContainText('Vertical: Commercial');
   await sam.context().close();
 });
 

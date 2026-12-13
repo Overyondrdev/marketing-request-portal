@@ -2357,3 +2357,46 @@
     font-size: 16px;
   }
 }
+
+/* People & routing → Vertical and department rules (public/js/views/admin.js rulesPanel). */
+.rules-card {
+  margin-top: 20px;
+}
+.rules-group {
+  min-width: 0; /* a fieldset is as wide as its content by default: keep it inside the card */
+  margin: 16px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.rules-group legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+.rules-table .input.sm {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  /* One name per block, its two fields under it, so nothing scrolls sideways on a phone. */
+  .rules-table thead {
+    display: none;
+  }
+  .rules-table,
+  .rules-table tbody,
+  .rules-table tr,
+  .rules-table th,
+  .rules-table td {
+    display: block;
+    width: 100%;
+  }
+  .rules-table tr {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .rules-table th,
+  .rules-table td {
+    padding: 4px 0;
+    border: 0;
+  }
+}

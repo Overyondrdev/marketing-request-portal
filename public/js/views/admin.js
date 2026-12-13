@@ -28,7 +28,7 @@ import {
 } from '../lib/ui.js';
 import { ROLES, ROLE_LABELS, PROCESS_SETTINGS } from '../shared/workflow.js';
 import { TIMEZONES, hourLabel } from '../shared/final-review.js';
-import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
+import { CATEGORIES, DEPARTMENTS, TYPE_BY_ID, VERTICALS, TEMPLATE_FILE_ACCEPT } from '../shared/catalog.js';
 import { PERSON_VERTICALS } from '../shared/departments.js';
 import { releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 
@@ -822,11 +822,25 @@ async function rulesPanel(box, onSynced) {
                 <th scope="row">${name}</th>
                 <td>
                   <label class="visually-hidden" for="rt-${k}">Words in a job title for ${name}</label
-                  ><input class="input sm" id="rt-${k}" data-titles value="${list(r.titles)}" ${d.can_edit ? '' : 'readonly'} />
+                  ><input
+                    class="input sm"
+                    id="rt-${k}"
+                    data-titles
+                    value="${list(r.titles)}"
+                    placeholder="Words in a job title"
+                    ${d.can_edit ? '' : 'readonly'}
+                  />
                 </td>
                 <td>
                   <label class="visually-hidden" for="ra-${k}">Other names for ${name}</label
-                  ><input class="input sm" id="ra-${k}" data-aliases value="${list(r.aliases)}" ${d.can_edit ? '' : 'readonly'} />
+                  ><input
+                    class="input sm"
+                    id="ra-${k}"
+                    data-aliases
+                    value="${list(r.aliases)}"
+                    placeholder="Other names"
+                    ${d.can_edit ? '' : 'readonly'}
+                  />
                 </td>
               </tr>`;
             })}
