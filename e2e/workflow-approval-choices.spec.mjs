@@ -1,7 +1,7 @@
 // Approval choices (README "No approval needed", "Second approval", "Approvals go straight to work") against staging:
 // the owner sees the new controls; Kai, marked "No approval needed", goes straight to the queue; Sam (in a vertical
 // with a second approver) is approved by Morgan, then by Ezra, whose approvals skip final review. Everything is put
-// back at the end, so the other specs see one-step manager approval.
+// back at the end. It runs last (file name), after the specs that start from fresh test people and an empty staging.
 import { expect, test } from '@playwright/test';
 import { BASE, P, day, pageAs, signInAs } from './helpers.mjs';
 
@@ -65,7 +65,6 @@ test('“No approval needed”: Kai’s request goes straight to the marketing q
   expect((await c.request.put(`/api/admin/people/${P.kai}`, { headers: H, data: { no_approval: true } })).status()).toBe(200);
   await c.close();
   const kai = await pageAs(browser, P.kai);
-  await kai.context().request.patch('/api/me', { headers: H, data: { profile_confirmed: true } });
   const ref = await draft(kai, 'E2E no approval: flyer');
   expect((await act(kai, ref, 'submit')).status).toBe('approved');
   await kai.context().close();
@@ -82,7 +81,6 @@ test('second approval: Morgan approves, then Ezra; Ezra’s approval skips final
   await c.close();
 
   const sam = await pageAs(browser, P.sam);
-  await sam.context().request.patch('/api/me', { headers: H, data: { profile_confirmed: true } });
   const ref = await draft(sam, 'E2E second approval: event flyer');
   const sub = await act(sam, ref, 'submit');
   expect(sub).toMatchObject({ status: 'pending_approval', approver_email: P.morgan, second_approver_email: P.ezra });

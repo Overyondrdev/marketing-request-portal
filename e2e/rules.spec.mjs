@@ -82,6 +82,7 @@ test('process settings: leads see them, admins change them, and they take effect
     final_review_close_hour: 9,
     // Approver by vertical: nobody named, managers approve (e2e/vertical-approvers.spec.mjs covers it).
     vertical_approvers: {},
+    second_approvers: {},
   });
   expect((await lee.context().request.put('/api/admin/process', { headers: H, data: { leads_skip_approval: false } })).status()).toBe(403);
   await lee.goto('/admin/process');
