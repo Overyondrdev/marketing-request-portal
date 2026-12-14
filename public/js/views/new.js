@@ -1438,7 +1438,13 @@ ${v ?? ''}</textarea>
         <div class="turnaround ok">
           ${icon('zap', 18)}
           <p>
-            ${settings.requiresApproval ? 'You’re a marketing lead, so this goes straight to the marketing queue.' : `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`}
+            ${
+              !settings.requiresApproval
+                ? `${type.name} requests don’t need manager approval. It goes straight to the marketing queue.`
+                : store.me?.no_approval
+                  ? 'Your requests don’t need approval, so this goes straight to the marketing queue.'
+                  : 'You’re a marketing lead, so this goes straight to the marketing queue.'
+            }
           </p>
         </div>`;
     const vr = byVertical();

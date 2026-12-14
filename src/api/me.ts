@@ -84,7 +84,15 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
       .bind(...args, now(), me.email)
       .run();
   const row = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(me.email).first<any>();
-  const fresh = { ...me, ...row, role: me.role, owner: me.owner, is_approver: me.is_approver, email_updates: !!row.email_updates };
+  const fresh = {
+    ...me,
+    ...row,
+    role: me.role,
+    owner: me.owner,
+    is_approver: me.is_approver,
+    no_approval: me.no_approval,
+    email_updates: !!row.email_updates,
+  };
   return json({ me: fresh, profile: await profileOf(env, fresh) });
 }
 
