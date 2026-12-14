@@ -6,7 +6,7 @@
 // screenshots. Final review is switched off again at the end, so the other specs see today's flow.
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { BASE, KEY, P, day, signInAs } from './helpers.mjs';
+import { BASE, KEY, P, day, signInAs, noTour } from './helpers.mjs';
 import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
 
 test.describe.configure({ mode: 'serial' });
@@ -35,6 +35,7 @@ async function pageAs(browser, email, width = 1280) {
   await context.request.patch('/api/me', { headers: H, data: { tour_done: true } });
   // The feedback widget isn't part of this test.
   await context.route('https://feedback.overyondrdev.com/**', (r) => r.abort());
+  await noTour(context);
   return context.newPage();
 }
 const settle = (page) => expect(page.locator('main .page-loading, main .spinner')).toHaveCount(0);

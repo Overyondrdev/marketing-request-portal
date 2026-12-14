@@ -46,7 +46,7 @@ jobs:
       - name: UI kit copies match overyondr-website-v1 (handbook 13 "UI kit")
         run: |
           base=https://raw.githubusercontent.com/Overyondrdev/overyondr-website-v1/main/scripts/shared
-          for pair in yondr-ui.css:public/css yondr-shell.js:public/js/lib yondr-avatar.js:public/js/lib yondr-icons.js:public/js/lib yondr-icons.css:public/css; do
+          for pair in yondr-ui.css:public/css yondr-shell.js:public/js/lib yondr-avatar.js:public/js/lib yondr-icons.js:public/js/lib yondr-icons.css:public/css yondr-tour.js:public/js/lib yondr-tour.css:public/css; do
             f=${pair%%:*}; dir=${pair#*:}
             curl -fsSL "$base/$f" -o "$RUNNER_TEMP/$f"
             cmp "$RUNNER_TEMP/$f" "$dir/$f" || { echo "$dir/$f differs from overyondr-website-v1/scripts/shared/$f"; exit 1; }

@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { BASE, P, signInAs } from './helpers.mjs';
+import { BASE, P, signInAs, noTour } from './helpers.mjs';
 
 test.describe.configure({ mode: 'serial' });
 const WORDMARK = readFileSync(new URL('../public/brand/yondr-dark-green.svg', import.meta.url));
@@ -25,6 +25,8 @@ for (const width of [1280, 375]) {
     });
     await signInAs(context, P.sam);
     await context.request.patch('/api/me', { headers: { 'x-requested-with': 'mrp' }, data: { tour_done: true } });
+    await noTour(context);
+    await noTour(context);
     const page = await context.newPage();
     await page.goto('/new/graphic_design');
     await page.waitForURL(/\/edit$/);

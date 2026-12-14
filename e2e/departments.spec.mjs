@@ -5,7 +5,7 @@
 // the edit dialog, and the rules card shows what the rules give today. SHOTS_DIR=… saves 2x screenshots.
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { BASE, P, signInAs } from './helpers.mjs';
+import { BASE, P, noTour, signInAs } from './helpers.mjs';
 import { expectCleanLayout, LAYOUT_DEFAULTS } from './layout.mjs';
 
 test.describe.configure({ mode: 'serial' });
@@ -23,7 +23,7 @@ async function pageAs(browser, email, width = 1280) {
     ...proxy,
   });
   await signInAs(context, email);
-  await context.request.patch('/api/me', { headers: H, data: { tour_done: true } });
+  await noTour(context);
   return context.newPage();
 }
 async function settle(page) {

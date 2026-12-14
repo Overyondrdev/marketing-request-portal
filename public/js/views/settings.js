@@ -56,7 +56,7 @@ export default async function settings(main) {
         </section>
         <div class="btn-row">
           <button class="btn primary" type="submit">${icon('check')}Save settings</button>
-          <button class="btn ghost" type="button" data-replay>Show “How it works” again</button>
+          <button class="btn ghost" type="button" data-replay>Replay the tour</button>
         </div>
       </form>
     </div>`,
@@ -77,9 +77,6 @@ export default async function settings(main) {
       btn.disabled = false;
     }
   });
-  main.querySelector('[data-replay]').addEventListener('click', async () => {
-    await api.patch('/api/me', { tour_done: false });
-    store.me.tour_done_at = null;
-    toast('“How it works” is back on your home page.', { action: { href: '/', label: 'Go home' } });
-  });
+  // The app shell runs the tour (app.js replayTour).
+  main.querySelector('[data-replay]').addEventListener('click', () => document.dispatchEvent(new CustomEvent('yondr:tour')));
 }
