@@ -72,6 +72,16 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
     set('role', b.role);
   }
   if ('is_approver' in b) set('is_approver', b.is_approver ? 1 : 0);
+  // "No approval needed" (owner, 14 Dec 2026): admins only; their requests skip approval (workflow.js skipsApproval).
+  if ('no_approval' in b && (b.no_approval ? 1 : 0) !== (before.no_approval ? 1 : 0)) {
+    if (!isAdmin(me)) fail(403, 'Only admins can change who needs no approval.');
+    set('no_approval', b.no_approval ? 1 : 0);
+  }
+  // "Approvals go straight to work (no final review)" (owner, 14 Dec 2026): admins only.
+  if ('skip_final_review' in b && (b.skip_final_review ? 1 : 0) !== (before.skip_final_review ? 1 : 0)) {
+    if (!isAdmin(me)) fail(403, 'Only admins can change whose approvals skip final review.');
+    set('skip_final_review', b.skip_final_review ? 1 : 0);
+  }
   if ('name' in b) set('name', str(b.name, 80) || null);
   if ('title' in b) set('title', str(b.title, 80) || null);
   // Vertical and department (public/js/shared/departments.js): what a lead or admin sets here is theirs ('admin'),
@@ -117,6 +127,8 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
     if (!b.active) {
       if (before.role !== 'requester' && !('role' in changes)) set('role', 'requester');
       if (before.is_approver && !('is_approver' in changes)) set('is_approver', 0);
+      if (before.no_approval && !('no_approval' in changes)) set('no_approval', 0);
+      if (before.skip_final_review && !('skip_final_review' in changes)) set('skip_final_review', 0);
     }
   }
   if (sets.length) {
@@ -289,15 +301,16 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
       .run();
   if (Object.keys(changes).length)
     await audit(env, me.email, 'process_updated', null, { ...changes, ...(str(note, 200) ? { note: str(note, 200) } : {}) });
-  // A vertical's approver must be able to approve: mark them as an approver (audited, like any person change).
-  if ('vertical_approvers' in changes)
+  // A vertical's approver (or second approver) must be able to approve: mark them as an approver (audited, like any
+  // person change).
+  if ('vertical_approvers' in changes || 'second_approvers' in changes)
     for (const e of newApprovers) {
       const u = await env.DB.prepare('SELECT is_approver FROM users WHERE email = ?').bind(e).first<{ is_approver: number }>();
       if (u && !u.is_approver) {
         await env.DB.prepare('UPDATE users SET is_approver = 1, updated_at = ? WHERE email = ?').bind(now(), e).run();
         await audit(env, me.email, 'person_updated', e, {
           is_approver: 1,
-          reason: 'Approver by vertical',
+          reason: 'vertical_approvers' in changes ? 'Approver by vertical' : 'Second approver by vertical',
           ...(str(note, 200) ? { note: str(note, 200) } : {}),
         });
       }

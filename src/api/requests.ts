@@ -28,6 +28,7 @@ import {
   RELEASE_GATED,
   releaseBlocks,
   routeApprover,
+  secondApprover,
   verticalPeople,
 } from '../../public/js/shared/workflow.js';
 import { closesLabel, finalReviewConfig, FINAL_REVIEW_DEFAULTS, windowFor } from '../../public/js/shared/final-review.js';
@@ -69,6 +70,7 @@ function approverRoute(env: Env, me: Me, profile: Awaited<ReturnType<typeof prof
     profileVertical: profile.vertical.value || null,
     process,
     fallback: owners(env).find((o) => o !== me.email) || null,
+    noApproval: me.no_approval,
   });
 }
 
@@ -95,7 +97,8 @@ export const TRACKING_COLUMNS = `project_id,
 export const LIST_COLUMNS = `id, ref, type_id, category_id, title, status, prior_status, priority, requester_email, approver_email,
   assignee_email, awaiting_email, department, due_date, estimated_date, brief_score, revision_count, rating, created_at, updated_at, submitted_at,
   approved_at, started_at, first_delivery_at, completed_at, closed_at, final_review, final_review_at, final_review_by,
-  final_review_closes_at, final_decided_at, veto_reason, release_state, release_required, ${TRACKING_COLUMNS}`;
+  final_review_closes_at, final_decided_at, veto_reason, release_state, release_required, second_approver_email, first_approver_email,
+  first_approved_by, first_approved_at, ${TRACKING_COLUMNS}`;
 
 // Open questions addressed to the person asking (bound as the first parameter): their next action on a request.
 export const MY_QUESTIONS = `(SELECT COUNT(*) FROM comments c WHERE c.request_id = requests.id AND c.kind = 'question'
@@ -413,6 +416,8 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
     r.awaiting_email,
     r.final_review_by,
     r.final_decided_by,
+    (r as any).second_approver_email,
+    (r as any).first_approved_by,
     ...(comments.results as any[]).flatMap((c) => [c.author_email, c.to_email]),
     ...(events.results as any[]).map((e) => e.actor_email),
     ...(watchers.results as any[]).map((w) => w.email),
@@ -641,6 +646,14 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       // was chosen.
       const profile = await profileOf(env, me);
       Object.assign(updates, snapshotOf(profile));
+      // Second approval (README "Second approval"): a resubmitted request starts again with its first approver, and the
+      // second approver is worked out afresh below.
+      const two = r as Req & { first_approver_email?: string | null; first_approved_at?: string | null };
+      if (two.first_approver_email && two.approver_email !== two.first_approver_email) {
+        r.approver_email = two.first_approver_email;
+        updates.approver_email = two.first_approver_email;
+      }
+      Object.assign(updates, { second_approver_email: null, first_approver_email: null, first_approved_by: null, first_approved_at: null });
       const mgr = profile.manager_email.value;
       // Approver by vertical (owner, 12 Dec 2026): a request in a vertical with a named approver goes to them, whoever
       // was on the draft; the vertical's own approver's request goes to their manager (or an owner). Otherwise the
@@ -676,6 +689,18 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
         const problem = await approverProblem(env, r.approver_email!);
         if (problem) errors.approver_email = problem;
       }
+      if (needsApproval && r.approver_email && !errors.approver_email) {
+        const second = secondApprover({
+          requester: me.email,
+          approver: r.approver_email,
+          profileVertical: profile.vertical.value,
+          process,
+        });
+        if (second && !(await approverProblem(env, second))) {
+          updates.second_approver_email = second;
+          detail.second_approver = second;
+        }
+      }
       // Media release (owner, 11 Dec 2026): new photos or video need the signed releases, or "No identifiable people…".
       const rel = r as ReleaseRow;
       const releaseNeed = mediaReleaseNeeded(type, brief);
@@ -710,7 +735,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       if (!needsApproval) {
         to = 'approved';
         Object.assign(updates, { approved_at: ts, decided_at: ts });
-        detail.auto_approved = settings.requiresApproval ? 'lead' : 'type';
+        detail.auto_approved = !settings.requiresApproval ? 'type' : me.no_approval ? 'no_approval' : 'lead';
         after.push(() => routeApproved(env, ctx, me, { ...r, ...updates } as Req, settings.defaultAssignee, rq));
         // Approved: it becomes a Yondr Tasks project (src/lib/tasks.ts), queued and retried if Tasks can't be reached.
         after.push(() => queueTasksProject(env, ctx, { ...r, ...updates }, me.email));
@@ -734,10 +759,61 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
 
     case 'approve': {
       if (r.approver_email !== me.email) detail.on_behalf_of = r.approver_email;
+      // Second approval (README "Second approval"): the first approve hands the request to the second approver; it stays
+      // Awaiting approval. The first approver keeps seeing it (as a watcher) and is named on the request.
+      const two = r as Req & { second_approver_email?: string | null; first_approved_at?: string | null };
+      if (two.second_approver_email && !two.first_approved_at && two.second_approver_email !== me.email) {
+        const second = two.second_approver_email;
+        to = 'pending_approval';
+        Object.assign(updates, {
+          first_approver_email: r.approver_email,
+          first_approved_by: me.email,
+          first_approved_at: ts,
+          approver_email: second,
+        });
+        Object.assign(detail, { step: 1, second_approver: second });
+        const watchers = [...new Set([r.approver_email, me.email].filter((e): e is string => !!e && e !== r.requester_email))];
+        after.push(async () => {
+          for (const e of watchers)
+            await env.DB.prepare('INSERT OR IGNORE INTO watchers (request_id, email, added_by, created_at) VALUES (?, ?, ?, ?)')
+              .bind(r.id, e, me.email, ts)
+              .run();
+        });
+        const names = await namesFor(env, [second]);
+        after.push(() =>
+          notify(env, ctx, [second], {
+            kind: 'approval_requested',
+            actor: me.email,
+            request: rq,
+            actionNeeded: true,
+            subject: `Second approval needed: ${r.title} (${r.ref})`,
+            text: `${myName} approved a marketing request from ${who(r.requester_email)}. It needs your approval too before it goes ahead.`,
+            cta: 'Review and approve',
+            quote: note || undefined,
+          }),
+        );
+        after.push(() =>
+          notify(env, ctx, [r.requester_email], {
+            kind: 'approved_first',
+            actor: me.email,
+            request: rq,
+            subject: `First approval done: ${r.title} (${r.ref})`,
+            text: `${myName} approved your request. It now needs ${names[second] || who(second)}’s approval too.`,
+            quote: note || undefined,
+          }),
+        );
+        break;
+      }
+      if (two.first_approved_at) detail.step = 2;
       // Final review (the daily veto): with final reviewers named, the manager's approval waits for the window. The
       // work goes to marketing (and Yondr Tasks) only when the window closes or a final reviewer approves it now.
+      // A final reviewer who approves a request themselves has already reviewed it (owner, 14 Dec 2026): it skips final
+      // review and is approved now, so it isn't in their own end-of-day email.
       const fr = finalReviewConfig(process);
-      if (fr.on) {
+      if (fr.on && fr.reviewers.includes(me.email)) detail.final_review_skipped = 'approver_is_final_reviewer';
+      // An approver marked "Approvals go straight to work" in People & routing (owner, 14 Dec 2026): no final review.
+      else if (fr.on && me.skip_final_review) detail.final_review_skipped = 'approver_skips_final_review';
+      else if (fr.on) {
         const win = windowFor(new Date(ts), fr);
         to = 'final_review';
         Object.assign(updates, {

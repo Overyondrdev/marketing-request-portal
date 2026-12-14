@@ -6,6 +6,9 @@
 //                        └─ any blocking question → needs_info → (answered) → back where it was
 //   on_hold ⇄ approved / in_progress; cancel from any open status; reopen a completed request.
 //
+// Second approval (README "Second approval"): for a requester in a vertical with a second approver set in Process, the
+// first approve keeps it pending_approval and hands it to the second approver (requests.first_approved_at is set).
+//
 // Final review (the daily veto; shared/final-review.js, README "Final review"): when final reviewers are set in Process,
 // the manager's approve goes to final_review instead of approved. At the end of the window it becomes approved (or a
 // final reviewer approves it now); a veto sends it to vetoed, which the requester revises and resubmits like rejected.
@@ -191,6 +194,20 @@ export const PROCESS_SETTINGS = {
     type: 'vertical_people',
     default: {},
   },
+  // Second approval (owner, 14 Dec 2026): after the first approver (manager or vertical approver) approves a request from
+  // someone in a vertical named here, that person approves it too, before final review (secondApprover below).
+  second_approvers: {
+    group: 'Approver by vertical',
+    label: 'Second approver by vertical',
+    help:
+      'A request from someone in a vertical with a person named here needs their approval too, after the first approval (the manager’s or the vertical approver’s) and before final review. ' +
+      'Which vertical: the requester’s own (their team), whatever the brief’s audiences. ' +
+      'No second step when the second approver is the requester or already the first approver. Leave a vertical empty for one approval, as before.',
+    type: 'vertical_people',
+    emptyText: 'One approval, as before.',
+    emptySummary: 'nobody',
+    default: {},
+  },
 };
 
 const isTz = (tz) => {
@@ -262,9 +279,14 @@ export function processSettings(stored = {}) {
 }
 export const DEFAULT_PROCESS = processSettings();
 
-/** Does a request of a type that needs approval skip it because of who submits it? */
+/**
+ * Does a request of a type that needs approval skip it because of who submits it? Marketing leads and admins (while
+ * Process → leads_skip_approval is on), and anyone an admin marked "No approval needed" in People & routing
+ * (users.no_approval, migration 0016). A deactivated person never skips.
+ */
 export function skipsApproval(me, process = DEFAULT_PROCESS) {
-  return me.active !== false && atLeast(me.role, 'lead') && !!process.leads_skip_approval;
+  if (me.active === false) return false;
+  return !!me.no_approval || (atLeast(me.role, 'lead') && !!process.leads_skip_approval);
 }
 
 /**
@@ -293,11 +315,13 @@ export function requestVertical(brief, profileVertical) {
  * Who approves a request (owner, 12 Dec 2026). For a vertical with an approver named in Process → Approver by vertical,
  * that person; unless the requester is that approver, when their manager approves (or `fallback`, an owner, if they have
  * none). Every other vertical: the requester's manager, as before. Pure; the Worker still checks the approver may approve.
- * @param {{ requester: string, manager?: string | null, brief?: any, profileVertical?: string | null, process?: any, fallback?: string | null }} c
- * @returns {{ approver: string | null, rule: 'vertical' | 'manager' | 'fallback' | 'none', vertical: string | null, source: string | null }}
+ * Someone marked "No approval needed" (`noApproval`, users.no_approval) has no approver at all: rule 'not_needed'.
+ * @param {{ requester: string, manager?: string | null, brief?: any, profileVertical?: string | null, process?: any, fallback?: string | null, noApproval?: boolean }} c
+ * @returns {{ approver: string | null, rule: 'not_needed' | 'vertical' | 'manager' | 'fallback' | 'none', vertical: string | null, source: string | null }}
  */
 export function routeApprover(c) {
   const { vertical, source } = requestVertical(c.brief, c.profileVertical);
+  if (c.noApproval) return { approver: null, rule: 'not_needed', vertical, source };
   const named = vertical ? verticalPeople(c.process?.vertical_approvers)[vertical] || null : null;
   const manager = c.manager && c.manager !== c.requester ? c.manager : null;
   if (named && named !== c.requester) return { approver: named, rule: 'vertical', vertical, source };
@@ -305,6 +329,19 @@ export function routeApprover(c) {
   // The vertical's own approver asking, with no manager: an owner approves.
   if (named && c.fallback && c.fallback !== c.requester) return { approver: c.fallback, rule: 'fallback', vertical, source };
   return { approver: null, rule: 'none', vertical, source };
+}
+
+/**
+ * Who gives the second approval (Process → Second approver by vertical; owner, 14 Dec 2026): the person named for the
+ * requester's own vertical (their team), unless they are the requester or already the first approver. Pure.
+ * @param {{ requester: string, approver?: string | null, profileVertical?: string | null, process?: any }} c
+ * @returns {string | null}
+ */
+export function secondApprover(c) {
+  const vertical = VERTICALS.find((v) => v.toLowerCase() === String(c.profileVertical || '').toLowerCase());
+  const named = vertical ? verticalPeople(c.process?.second_approvers)[vertical] || null : null;
+  if (!named || named === c.requester || named === c.approver) return null;
+  return named;
 }
 
 // Statuses where the request is with someone else (the approver or marketing), so the requester can ask for an update.

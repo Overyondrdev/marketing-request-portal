@@ -501,11 +501,18 @@ ${replies[q.id] || ''}</textarea>
     const who = (e) => first(nm(e));
     switch (a) {
       case 'approve': {
+        // A final reviewer's own approval, or an approver whose approvals go straight to work, skips final review; a
+        // request with a second approver goes to them first (src/api/requests.ts act()).
+        const finalReview = d.final_review?.on && !me().final_reviewer && !me().skip_final_review;
+        const second =
+          r.second_approver_email && !r.first_approved_at && r.second_approver_email !== me().email ? r.second_approver_email : '';
         const v = await dialog({
           title: 'Approve this request?',
-          text: d.final_review?.on
-            ? `It goes to final review, then to the marketing team when final review closes (the next working morning), and ${who(r.requester_email)} is told.`
-            : `It goes to the marketing team${d.settings?.defaultAssignee ? '' : ' queue'} straight away, and ${who(r.requester_email)} is told.`,
+          text: second
+            ? `It goes to ${nm(second)} for a second approval, and ${who(r.requester_email)} is told.`
+            : finalReview
+              ? `It goes to final review, then to the marketing team when final review closes (the next working morning), and ${who(r.requester_email)} is told.`
+              : `It goes to the marketing team${d.settings?.defaultAssignee ? '' : ' queue'} straight away, and ${who(r.requester_email)} is told.`,
           body: noteField('Note for the requester and marketing', { placeholder: 'e.g. Approved. Keep it under budget.' }),
           confirm: 'Approve',
           tone: 'lime',
@@ -514,9 +521,11 @@ ${replies[q.id] || ''}</textarea>
           run(
             'approve',
             { note: v.note },
-            d.final_review?.on
-              ? 'Approved. It’s in final review until the next working morning.'
-              : 'Approved. It’s with the marketing team now.',
+            second
+              ? `Approved. It’s with ${nm(second)} for the second approval now.`
+              : finalReview
+                ? 'Approved. It’s in final review until the next working morning.'
+                : 'Approved. It’s with the marketing team now.',
           );
         return;
       }

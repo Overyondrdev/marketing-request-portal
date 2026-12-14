@@ -308,6 +308,44 @@ of the requester's manager. Education and the other verticals keep manager appro
 - **Staging:** "Reset the demo" names Cora Commercial (Commercial) and Ezra Entertainment (Entertainment), with one
   request waiting for each.
 
+### No approval needed
+
+Owner request (14 Dec 2026): named people (senior leaders and department heads) don't need anyone's approval.
+
+- **Who:** People & routing → _People_ → edit a person → **No approval needed** (admins and owners only; leads see the
+  _No approval needed_ badge and the filter). Saved as `users.no_approval` (migration `0016`, additive), audited as
+  `person_updated` (`no_approval: 1` or `0`). Deactivating someone clears it, like the approver flag.
+- **What it does:** their requests go straight to the marketing queue, like a marketing lead's own request
+  (`skipsApproval()` in `workflow.js`; `routeApprover()` returns rule `not_needed`), whatever the vertical or manager.
+  The brief says "Your requests don't need approval". The submit event records `auto_approved: 'no_approval'`. Final
+  review doesn't apply (it follows an approval only). Request types that need no approval are unchanged.
+
+### Second approval
+
+Owner request (14 Dec 2026): Private Events requests are approved by their manager and then by a second approver.
+
+- **Who:** People & routing → _Process_ → **Second approver by vertical**: one person per vertical (directory picker),
+  admins and owners change it (leads see it); saved as `second_approvers`, audited as `process_updated`. Naming someone
+  marks them as an approver (`person_updated`, `reason: 'Second approver by vertical'`).
+- **Which requests** (`secondApprover()` in `workflow.js`): the requester's own vertical (their team, worked out as in
+  _Vertical and department_), whatever the brief's audiences. No second step when the second approver is the requester
+  or already the first approver (for example the first approver's own request going to their manager).
+- **The flow:** worked out on submit (`requests.second_approver_email`; the submit event records `second_approver`).
+  The first approver (or a lead on their behalf) approves → it stays **Awaiting approval** and moves to the second
+  approver (`approver_email`; the first step is kept in `first_approver_email`, `first_approved_by`,
+  `first_approved_at`, the event records `step: 1`). The first approver keeps seeing it as a watcher. The second
+  approver is emailed (action needed) and the requester is told. The second approval (`step: 2`) is a normal approval:
+  final review follows, unless it is skipped (below). Declined or vetoed and resubmitted: it starts again with the first
+  approver. Data: migration `0016` (nullable columns; earlier requests stay one-step).
+
+### Approvals go straight to work
+
+Owner request (14 Dec 2026): People & routing → _People_ → edit a person → **Approvals go straight to work (no final
+review)** (admins and owners; `users.skip_final_review`, migration `0016`, audited as `person_updated`; badge _Straight
+to work_). A request this person approves (as manager, vertical approver or second approver) skips final review and
+goes to marketing now; the approve event records `final_review_skipped: 'approver_skips_final_review'`. A lead
+approving on their behalf doesn't skip it.
+
 ## Final review (the daily veto)
 
 Owner request (11 Dec 2026): a named person gets an approval email at the end of each day with requests, so they can
@@ -324,6 +362,10 @@ veto any of them; what isn't vetoed is approved, as long as the manager approved
   **Approve now**, or **Veto** with a reason (required) until the window closes: the request becomes **Vetoed**, the
   requester and the manager see the reason and are told, the requester revises and resubmits (back to the manager), and
   the veto is audited (`request_vetoed`; Approve now: `request_approved_now`). Nobody final-reviews their own request.
+- **A final reviewer who approves:** when the person who approves a request is one of the final reviewers (owner,
+  14 Dec 2026), it skips final review and is approved straight away (the approve event records
+  `final_review_skipped: 'approver_is_final_reviewer'`), so it isn't in their own end-of-day email. A lead approving on
+  a final reviewer's behalf still sends it to final review.
 - **The daily email:** one per final reviewer, on working days with requests waiting, at the send hour: "3 marketing
   requests approved today: veto by 9:00 am tomorrow". Each request has its title, the requester (with photo), the
   manager who approved it, type, due date, a short summary, and **Open** and **Veto** links. Veto opens the request page

@@ -229,6 +229,7 @@ async function peopleTab(out, auditOnly) {
           <option value="">All roles</option>
           ${ROLES.map((r) => html`<option value="${r}">${ROLE_LABELS[r]}</option>`)}
           <option value="approver">Approvers</option>
+          <option value="no_approval">No approval needed</option>
         </select>
         ${d.can_edit_roles ? html`<button type="button" class="btn" data-import>${icon('upload', 18)}Import reporting lines</button>` : ''}
         <button type="button" class="btn primary" data-add>${icon('plus', 18)}Add person</button>
@@ -281,7 +282,7 @@ async function peopleTab(out, auditOnly) {
       (p) =>
         (!ql ||
           [p.name, p.email, p.department, p.department_auto, p.vertical, p.vertical_auto, p.title].join(' ').toLowerCase().includes(ql)) &&
-        (!roleFilter || (roleFilter === 'approver' ? p.is_approver : p.role === roleFilter)),
+        (!roleFilter || (roleFilter === 'approver' ? p.is_approver : roleFilter === 'no_approval' ? p.no_approval : p.role === roleFilter)),
     );
     out.querySelector('[data-count]').textContent = `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
     tbody.innerHTML = String(
@@ -295,7 +296,13 @@ async function peopleTab(out, auditOnly) {
                   <span class="person"
                     >${avatar(p.email, p.name, 'sm')}<span class="stack tight"
                       ><span class="nm"
-                        >${p.name || nameOf(p.email)}${me ? ' (you)' : ''}${p.owner ? html` <span class="badge plain t-done">Owner</span>` : ''}</span
+                        >${p.name || nameOf(p.email)}${me ? ' (you)' : ''}${p.owner ? html` <span class="badge plain t-done">Owner</span>` : ''}${
+                          p.no_approval && p.active !== 0 ? html` <span class="badge plain">No approval needed</span>` : ''
+                        }${
+                          p.skip_final_review && p.active !== 0
+                            ? html` <span class="badge plain" title="Their approvals skip final review">Straight to work</span>`
+                            : ''
+                        }</span
                       ><span class="tiny muted">${p.title ? `${p.title} · ` : ''}${p.email}</span></span
                     ></span
                   >
@@ -650,6 +657,36 @@ function personDialog(p, d) {
           /><span></span>Can approve requests</label
         >
       </div>
+      ${
+        d.can_edit_roles
+          ? html`<div class="field switch-field">
+                <label class="switch"
+                  ><input
+                    type="checkbox"
+                    role="switch"
+                    name="no_approval"
+                    aria-describedby="pd-noappr-h"
+                    ${p?.no_approval ? 'checked' : ''}
+                  /><span></span>No approval needed</label
+                >
+                <span class="hint" id="pd-noappr-h">Their requests go straight to the marketing queue, like a marketing lead’s.</span>
+              </div>
+              <div class="field switch-field">
+                <label class="switch"
+                  ><input
+                    type="checkbox"
+                    role="switch"
+                    name="skip_final_review"
+                    aria-describedby="pd-skipfr-h"
+                    ${p?.skip_final_review ? 'checked' : ''}
+                  /><span></span>Approvals go straight to work (no final review)</label
+                >
+                <span class="hint" id="pd-skipfr-h"
+                  >A request they approve goes to the marketing team without waiting for final review.</span
+                >
+              </div>`
+          : ''
+      }
     </div>`,
     // Picking a new person from the Yondr directory fills in their name and job title too.
     onOpen: (dlg) =>
@@ -661,6 +698,10 @@ function personDialog(p, d) {
   }).then((v) => {
     if (!v) return null;
     if (p?.owner) delete v.is_approver;
+    if (!d.can_edit_roles) {
+      delete v.no_approval;
+      delete v.skip_final_review;
+    }
     if (!v.manager_email) v.manager_email = null;
     return v;
   });
@@ -669,6 +710,8 @@ function personDialog(p, d) {
 // ------------------------------------------------------------------ vertical and department
 // A person's vertical is worked out automatically, their department is their selection; both are pre-filled from the
 // staff directory (public/js/shared/departments.js). "Automatic" = nothing decided, so what the directory says shows.
+// The add field of a vertical_people setting: Approver by vertical keeps its original ids (pv-commercial, …).
+const pvId = (key, vt) => `pv-${key === 'vertical_approvers' ? '' : key.replace(/_/g, '-') + '-'}${vt.replace(/\W+/g, '-').toLowerCase()}`;
 const chosen = (p, f) => (p && p[f] && p[`${f}_source`] !== 'directory' ? p[f] : '');
 const auto = (p, f) => (p ? p[`${f}_auto`] || (p[`${f}_source`] === 'directory' ? p[f] : '') || '' : '');
 function placeCell(p, f) {
@@ -950,15 +993,23 @@ function auditTab(out, audit, people) {
               ? v
                 ? 'made an approver'
                 : 'removed as approver'
-              : k === 'active'
+              : k === 'no_approval'
                 ? v
-                  ? 'reactivated'
-                  : 'deactivated'
-                : k === 'manager_email'
-                  ? `manager → ${v ? nameOf(v, names) : 'none'}`
-                  : k.endsWith('_source')
-                    ? ''
-                    : `${k.replace('_', ' ')} → ${v ?? (k === 'vertical' ? 'automatic' : '—')}`,
+                  ? 'marked “No approval needed”'
+                  : 'needs approval again'
+                : k === 'skip_final_review'
+                  ? v
+                    ? 'approvals now go straight to work'
+                    : 'approvals go to final review again'
+                  : k === 'active'
+                    ? v
+                      ? 'reactivated'
+                      : 'deactivated'
+                    : k === 'manager_email'
+                      ? `manager → ${v ? nameOf(v, names) : 'none'}`
+                      : k.endsWith('_source')
+                        ? ''
+                        : `${k.replace('_', ' ')} → ${v ?? (k === 'vertical' ? 'automatic' : '—')}`,
         )
         .filter(Boolean);
       return html`updated <strong>${nameOf(a.target, names)}</strong>:
@@ -993,7 +1044,7 @@ function auditTab(out, audit, people) {
               ? Object.entries(v)
                   .map(([vt, e]) => `${vt}: ${nameOf(e, names)}`)
                   .join(', ')
-              : 'managers approve'
+              : PROCESS_SETTINGS[k]?.emptySummary || 'managers approve'
           }`;
         const to = Array.isArray(v)
           ? v.length
@@ -1171,7 +1222,7 @@ async function processTab(out) {
                 ? Object.entries(v)
                     .map(([k, e]) => `${k}: ${nameOf(e, names)}`)
                     .join(', ')
-                : 'managers approve'
+                : PROCESS_SETTINGS[x.key]?.emptySummary || 'managers approve'
               : v
                 ? 'on'
                 : 'off';
@@ -1251,21 +1302,26 @@ async function processTab(out) {
       </div>`;
     if (x.type === 'vertical_people')
       // Approver by vertical: one person per vertical (directory picker), or empty for manager approval.
-      return html`<ul class="process-people vertical-approvers" aria-labelledby="pl-${x.key}">
+      return html`<ul
+        class="process-people ${x.key === 'vertical_approvers' ? 'vertical-approvers' : 'vertical-people'}"
+        aria-labelledby="pl-${x.key}"
+      >
         ${VERTICALS.map((vt) => {
           const e = x.value[vt];
-          const id = `pv-${vt.replace(/\W+/g, '-').toLowerCase()}`;
+          const id = pvId(x.key, vt);
           return html`<li class="vertical-approver">
             <p class="small"><strong>${vt}</strong></p>
             ${
               e
                 ? html`<div class="person-chip">
                     ${person(e, names)}
-                    ${d.can_edit ? html`<button type="button" class="icon-btn sm" data-remove-vertical="${vt}" data-for="${x.key}" aria-label="Remove ${nameOf(e, names)} as the ${vt} approver" title="Remove">${icon('x', 16)}</button>` : ''}
+                    ${d.can_edit ? html`<button type="button" class="icon-btn sm" data-remove-vertical="${vt}" data-for="${x.key}" aria-label="Remove ${nameOf(e, names)} as the ${vt} ${x.key === 'vertical_approvers' ? 'approver' : 'second approver'}" title="Remove">${icon('x', 16)}</button>` : ''}
                   </div>`
                 : d.can_edit
                   ? html`<form class="row add-person" data-add-vertical="${vt}" data-for="${x.key}">
-                      <label class="visually-hidden" for="${id}">Approver for ${vt} requests</label>
+                      <label class="visually-hidden" for="${id}"
+                        >${x.key === 'vertical_approvers' ? 'Approver' : 'Second approver'} for ${vt} requests</label
+                      >
                       <input
                         class="input sm"
                         id="${id}"
@@ -1277,7 +1333,7 @@ async function processTab(out) {
                       />
                       <button type="submit" class="btn sm">Add</button>
                     </form>`
-                  : html`<p class="small muted">The requester’s manager approves.</p>`
+                  : html`<p class="small muted">${PROCESS_SETTINGS[x.key]?.emptyText || 'The requester’s manager approves.'}</p>`
             }
           </li>`;
         })}
@@ -1356,7 +1412,11 @@ async function processTab(out) {
       if (!email) return;
       const key = fv.dataset.for;
       const x = d.settings.find((s) => s.key === key);
-      return save(key, { ...x.value, [fv.dataset.addVertical]: email }, `[data-remove-vertical="${fv.dataset.addVertical}"]`);
+      return save(
+        key,
+        { ...x.value, [fv.dataset.addVertical]: email },
+        `[data-for="${key}"][data-remove-vertical="${fv.dataset.addVertical}"]`,
+      );
     }
     const f = e.target.closest('[data-add-person]');
     if (!f) return;
@@ -1377,7 +1437,7 @@ async function processTab(out) {
       const x = d.settings.find((s) => s.key === key);
       const next = { ...x.value };
       delete next[bv.dataset.removeVertical];
-      return save(key, next, `#pv-${bv.dataset.removeVertical.replace(/\W+/g, '-').toLowerCase()}`);
+      return save(key, next, `#${pvId(key, bv.dataset.removeVertical)}`);
     }
     const b = e.target.closest('[data-remove-person]');
     if (!b) return;

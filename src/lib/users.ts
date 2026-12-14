@@ -19,6 +19,10 @@ export interface Me {
   role: Role;
   owner: boolean;
   is_approver: boolean;
+  // "No approval needed" (People & routing; users.no_approval): their requests skip approval (workflow.js skipsApproval).
+  no_approval: boolean;
+  // "Approvals go straight to work (no final review)" (People & routing; users.skip_final_review).
+  skip_final_review: boolean;
   active: boolean;
   department: string | null;
   manager_email: string | null;
@@ -98,6 +102,8 @@ function toMe(env: Env, row: any): Me {
     role: own ? 'admin' : active ? row.role : 'requester',
     owner: own,
     is_approver: own || (active && !!row.is_approver),
+    no_approval: active && !!row.no_approval,
+    skip_final_review: active && !!row.skip_final_review,
     active,
     department: row.department,
     manager_email: row.manager_email,
