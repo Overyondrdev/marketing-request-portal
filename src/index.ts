@@ -41,6 +41,7 @@ import { assistBrief, assistStatus } from './api/assist';
 import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
 import { finalReviewRun, FINAL_REVIEW_CRON } from './lib/final-review';
+import { EMAIL_QUEUE_CRON, flushEmailQueue, sendDailySummaries } from './lib/email-queue';
 import { finalReviewSettings } from './lib/requests';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
@@ -90,7 +91,7 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, ctx, me, req, _u, [ref]) => addMember(env, ctx, me, ref, req)],
   ['DELETE', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, _c, me, _r, url, [ref]) => removeMember(env, me, ref, url)],
   ['POST', /^\/api\/assist\/brief$/, (env, _c, me, req) => assistBrief(env, me, req)],
-  ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email))],
+  ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email, me.email_prefs?.mutes))],
   [
     'POST',
     /^\/api\/notifications\/read$/,
@@ -255,6 +256,12 @@ export default {
     }
   },
   async scheduled(event, env, ctx): Promise<void> {
+    // Every 5 minutes: the email queue (README "Emails"): mentions and asks to act that have waited out the summary
+    // window go, one or two on their own, three or more as one summary. Staging runs only this cron (into the Outbox).
+    if (event.cron === EMAIL_QUEUE_CRON) {
+      await flushEmailQueue(env).catch((e) => console.error('email queue failed', e));
+      return;
+    }
     // Hourly: final review (close the veto windows that are due, and send the daily email at the set local time).
     if (event.cron === FINAL_REVIEW_CRON) {
       await finalReviewRun(env, ctx).catch((e) => console.error('final review run failed', e));
@@ -264,6 +271,8 @@ export default {
       // Also hourly: fill in vertical and department from the staff directory where nobody chose them (the first run
       // after the Dec 2026 deploy is the one-time backfill; audited; never over a person's, an admin's or an import's).
       await syncPlacements(env).catch((e) => console.error('vertical/department sync failed', e));
+      // Also hourly: the daily summary emails, for people who switched them on, at their hour (README "Emails").
+      await sendDailySummaries(env).catch((e) => console.error('daily summaries failed', e));
       return;
     }
     // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).

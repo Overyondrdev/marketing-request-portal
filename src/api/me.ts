@@ -5,9 +5,11 @@ import { TYPES } from '../../public/js/shared/catalog.js';
 import { atLeast, statusSql } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
-import { emailEnabled } from '../lib/notify';
+import { emailEnabled, muteFilter } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
-import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
+import { emailPrefs, ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
+import { parseMutes } from '../../public/js/shared/alerts.js';
+import { validTimezone } from '../../public/js/shared/final-review.js';
 import { usualDays } from './requests';
 import { profileOf } from '../lib/profile';
 import { DEPARTMENTS } from '../../public/js/shared/catalog.js';
@@ -15,14 +17,16 @@ import { canonical } from '../../public/js/shared/departments.js';
 import { profileRules } from '../lib/placement';
 
 export async function whoami(env: Env, me: Me) {
+  // The bell's count leaves out muted groups' plain updates (Settings → Email and alerts).
+  const unreadFilter = muteFilter(me.email_prefs?.mutes, '');
   const counts = await env.DB.prepare(
     `SELECT
       (SELECT COUNT(*) FROM requests WHERE approver_email = ?1 AND ${statusSql('pending_approval')}) AS approvals,
       (SELECT COUNT(*) FROM requests WHERE requester_email <> ?1 AND ${statusSql('final_review')}) AS final_review,
-      (SELECT COUNT(*) FROM notifications WHERE email = ?1 AND read_at IS NULL) AS unread,
+      (SELECT COUNT(*) FROM notifications WHERE email = ?1 AND read_at IS NULL${unreadFilter.sql}) AS unread,
       (SELECT COUNT(*) FROM requests WHERE status = 'approved' AND assignee_email IS NULL) AS unassigned`,
   )
-    .bind(me.email)
+    .bind(me.email, ...unreadFilter.args)
     .first<any>();
   return json({
     me,
@@ -67,6 +71,28 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if ('region' in b) set('region', str(b.region, 60) || null);
   if (b.profile_confirmed === true) set('profile_confirmed_at', now());
   if ('email_updates' in b) set('email_updates', b.email_updates ? 1 : 0);
+  // Settings → Email and alerts (README "Emails"). Each field optional; unknown bell groups are dropped.
+  if (b.email_prefs && typeof b.email_prefs === 'object') {
+    const p = b.email_prefs;
+    if ('mentions' in p) set('email_mentions', p.mentions ? 1 : 0);
+    if ('asks' in p) set('email_asks', p.asks ? 1 : 0);
+    if ('summary' in p) {
+      set('email_summary', p.summary ? 1 : 0);
+      // Switching the summary on also switches the old "updates" flag back on (it gates the summary).
+      if (p.summary && !('email_updates' in b)) set('email_updates', 1);
+    }
+    if ('summary_hour' in p) {
+      const h = Number(p.summary_hour);
+      if (!Number.isInteger(h) || h < 0 || h > 23) fail(400, 'Choose an hour for the daily summary.');
+      set('email_summary_hour', h);
+    }
+    if ('time_zone' in p) {
+      const tz = p.time_zone ? String(p.time_zone) : '';
+      if (tz && !validTimezone(tz)) fail(400, 'That time zone isn’t one we know.');
+      set('time_zone', tz || null);
+    }
+    if ('mutes' in p) set('alert_mutes', JSON.stringify(parseMutes(Array.isArray(p.mutes) ? p.mutes : [])));
+  }
   if ('tour_done' in b) set('tour_done_at', b.tour_done ? now() : null);
   if ('manager_email' in b) {
     const m = b.manager_email ? String(b.manager_email).trim().toLowerCase() : null;
@@ -92,6 +118,7 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
     is_approver: me.is_approver,
     no_approval: me.no_approval,
     email_updates: !!row.email_updates,
+    email_prefs: emailPrefs(row),
   };
   return json({ me: fresh, profile: await profileOf(env, fresh) });
 }

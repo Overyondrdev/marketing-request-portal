@@ -6,7 +6,9 @@ import { STATUSES } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, now, str } from '../lib/http';
 import { notify } from '../lib/notify';
-import { loadVisible, logEvent, participants, touchFirstResponse } from '../lib/requests';
+import { loadVisible, logEvent, mentionable, participants, touchFirstResponse } from '../lib/requests';
+import { quietly } from '../lib/resilience';
+import { findMentions } from '../../public/js/shared/alerts.js';
 import { isMarketing, leads, type Me } from '../lib/users';
 import { readBack } from './requests';
 
@@ -91,7 +93,33 @@ export async function postComment(env: Env, ctx: ExecutionContext, me: Me, ref: 
   }
   await touchFirstResponse(env, me, r);
 
-  // Who hears about it.
+  // Who hears about it. @mentions (README "Emails"): only people who can already see the request (or, in an internal
+  // note, the marketing team) count; each is told once, by a mention (emailed), instead of the plain bell note.
+  const anchor = `c-${row!.id}`;
+  const mentioned = await quietly(
+    'mentions',
+    async () => {
+      const found = findMentions(text, await mentionable(env, r, kind === 'internal')).filter((e: string) => e !== me.email);
+      if (found.length) await env.DB.prepare('UPDATE comments SET mentions = ? WHERE id = ?').bind(JSON.stringify(found), row!.id).run();
+      return found as string[];
+    },
+    [] as string[],
+  );
+  const notMentioned = (list: string[]) => list.filter((e) => !mentioned.includes(e));
+  const tellMentioned = (skip: (string | null)[] = []) => {
+    const to = mentioned.filter((e) => !skip.includes(e));
+    if (!to.length) return;
+    return notify(env, ctx, to, {
+      kind: 'mention',
+      actor: me.email,
+      request: rq,
+      subject: `${myName} mentioned you: ${r.title} (${r.ref})`,
+      text: `${myName} mentioned you in ${kind === 'internal' ? 'an internal note' : kind === 'question' ? 'a question' : 'a comment'}.`,
+      quote: text,
+      cta: 'Reply',
+      anchor,
+    });
+  };
   if (kind === 'question') {
     await notify(env, ctx, [to], {
       kind: 'question',
@@ -102,8 +130,10 @@ export async function postComment(env: Env, ctx: ExecutionContext, me: Me, ref: 
       text: blocking ? `${myName} has a question, and work is paused until you answer.` : `${myName} has a question for you.`,
       quote: text,
       cta: 'Answer the question',
+      anchor,
     });
-    const others = (await participants(env, r)).filter((e) => e !== to);
+    await tellMentioned([to]);
+    const others = notMentioned((await participants(env, r)).filter((e) => e !== to));
     if (others.length)
       await notify(env, ctx, others, {
         kind: 'comment',
@@ -111,6 +141,7 @@ export async function postComment(env: Env, ctx: ExecutionContext, me: Me, ref: 
         request: rq,
         text: `${myName} asked ${to!.split('@')[0]} a question.`,
         quote: text,
+        anchor,
       });
   } else if (kind === 'internal') {
     const team = (await participants(env, r)).filter((e) => e !== r.requester_email && e !== r.approver_email);
@@ -120,22 +151,27 @@ export async function postComment(env: Env, ctx: ExecutionContext, me: Me, ref: 
     )
       .bind(...recipients)
       .all<{ email: string }>();
-    await notify(
-      env,
-      ctx,
-      results.map((x) => x.email),
-      { kind: 'internal', actor: me.email, request: rq, text: `${myName} added an internal note.`, quote: text },
-    );
+    await tellMentioned();
+    await notify(env, ctx, notMentioned(results.map((x) => x.email)), {
+      kind: 'internal',
+      actor: me.email,
+      request: rq,
+      text: `${myName} added an internal note.`,
+      quote: text,
+      anchor,
+    });
   } else {
     let people = await participants(env, r);
     if (!r.assignee_email && r.approved_at) people = [...people, ...(await leads(env))];
     if (r.status === 'pending_approval' || !r.approved_at) people = people.filter((e) => e !== r.assignee_email);
-    await notify(env, ctx, people, {
+    await tellMentioned();
+    await notify(env, ctx, notMentioned(people), {
       kind: parent?.kind === 'question' ? 'answer' : 'comment',
       actor: me.email,
       request: rq,
       text: parent?.kind === 'question' ? `${myName} answered a question.` : `${myName} commented.`,
       quote: text,
+      anchor,
     });
   }
   return readBack(env, me, r.ref);

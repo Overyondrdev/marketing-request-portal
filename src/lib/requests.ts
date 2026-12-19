@@ -4,7 +4,7 @@ import { TYPE_BY_ID } from '../../public/js/shared/catalog.js';
 import { canView, OPEN_STATUSES, processSettings, virtualStatus } from '../../public/js/shared/workflow.js';
 import { finalReviewConfig } from '../../public/js/shared/final-review.js';
 import { fail, now, today } from './http';
-import type { Me } from './users';
+import { nameFromEmail, type Me } from './users';
 import { quietly, retry } from './resilience';
 
 export interface Req {
@@ -122,6 +122,45 @@ export async function participants(env: Env, r: Req): Promise<string[]> {
   return [
     ...new Set([r.requester_email, r.approver_email, r.assignee_email, ...results.map((w) => w.email)].filter((e): e is string => !!e)),
   ];
+}
+
+/**
+ * Who may be @mentioned on a request (README "Emails"): people who can already see it — everyone involved, the
+ * project's owner and members, and the marketing team. Internal notes: the marketing team only. Names for the composer.
+ */
+export async function mentionable(env: Env, r: Req, internal = false): Promise<{ email: string; name: string; team: boolean }[]> {
+  const team = await env.DB.prepare("SELECT email, name FROM users WHERE active = 1 AND role IN ('marketing','lead','admin')").all<{
+    email: string;
+    name: string | null;
+  }>();
+  const teamSet = new Set(team.results.map((u) => u.email));
+  let emails = [...teamSet];
+  if (!internal) {
+    const project = r.project_id
+      ? (
+          await env.DB.prepare(
+            'SELECT owner_email AS email FROM projects WHERE id = ?1 UNION SELECT email FROM project_members WHERE project_id = ?1',
+          )
+            .bind(r.project_id)
+            .all<{ email: string }>()
+        ).results.map((x) => x.email)
+      : [];
+    emails = [...(await participants(env, r)), ...project, ...emails];
+  }
+  const list = [...new Set(emails.filter(Boolean))];
+  const names: Record<string, string> = {};
+  const gone = new Set<string>();
+  for (let i = 0; i < list.length; i += 90) {
+    const chunk = list.slice(i, i + 90);
+    const { results } = await env.DB.prepare(`SELECT email, name, active FROM users WHERE email IN (${chunk.map(() => '?').join(',')})`)
+      .bind(...chunk)
+      .all<{ email: string; name: string | null; active: number }>();
+    for (const u of results) {
+      if (!u.active) gone.add(u.email);
+      if (u.name) names[u.email] = u.name;
+    }
+  }
+  return list.filter((e) => !gone.has(e)).map((email) => ({ email, name: names[email] || nameFromEmail(email), team: teamSet.has(email) }));
 }
 
 export async function logEvent(

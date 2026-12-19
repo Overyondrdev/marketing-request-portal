@@ -2,7 +2,7 @@
 // requester briefs and submits → manager approves → marketing picks it up with an estimate and delivers →
 // requester sees it in review, accepts it and sees it delivered. Emails land in the staging Outbox, not in anyone's inbox.
 import { expect, test } from '@playwright/test';
-import { day, P, pageAs } from './helpers.mjs';
+import { day, KEY, P, pageAs } from './helpers.mjs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -90,10 +90,14 @@ test('requester sees it in review, accepts it and sees it delivered', async ({ b
 
 test('emails went to the staging Outbox, not to anyone', async ({ browser }) => {
   const page = await pageAs(browser, P.sam);
+  // The approval email waits in the email queue for the summary window (README "Emails"); send what's waiting now.
+  const flush = await page.context().request.post('/__staging/emails', { headers: { 'x-staging-key': KEY }, data: { action: 'flush' } });
+  expect(flush.ok()).toBeTruthy();
   const res = await page.context().request.get(`/__staging/outbox.json?to=${encodeURIComponent(P.morgan)}`);
   expect(res.ok()).toBeTruthy();
   const { items } = await res.json();
-  expect(items.some((m) => m.subject.includes(ref))).toBeTruthy();
+  // On its own, or inside a summary when several were waiting for Morgan (README "Emails").
+  expect(items.some((m) => m.subject.includes(ref) || m.text.includes(ref))).toBeTruthy();
   await page.goto('/__staging/outbox');
   await expect(page.getByRole('heading', { name: 'Outbox' })).toBeVisible();
   await page.context().close();
