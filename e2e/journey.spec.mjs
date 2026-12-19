@@ -96,7 +96,8 @@ test('emails went to the staging Outbox, not to anyone', async ({ browser }) => 
   const res = await page.context().request.get(`/__staging/outbox.json?to=${encodeURIComponent(P.morgan)}`);
   expect(res.ok()).toBeTruthy();
   const { items } = await res.json();
-  expect(items.some((m) => m.subject.includes(ref))).toBeTruthy();
+  // On its own, or inside a summary when several were waiting for Morgan (README "Emails").
+  expect(items.some((m) => m.subject.includes(ref) || m.text.includes(ref))).toBeTruthy();
   await page.goto('/__staging/outbox');
   await expect(page.getByRole('heading', { name: 'Outbox' })).toBeVisible();
   await page.context().close();
