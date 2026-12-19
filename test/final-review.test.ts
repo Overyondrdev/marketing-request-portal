@@ -15,6 +15,16 @@ import {
 } from '../public/js/shared/final-review.js';
 import { can, statusSql, storedStatus, virtualStatus } from '../public/js/shared/workflow.js';
 import { closeWindows, sendDigests } from '../src/lib/final-review';
+import { flushEmailQueue } from '../src/lib/email-queue';
+
+/** The newest bell notification of a kind for a person on a request (plain updates are bell only: README "Emails"). */
+async function bell(email: string, ref: string, kind?: string) {
+  return E.DB.prepare(
+    `SELECT n.kind, n.text FROM notifications n JOIN requests r ON r.id = n.request_id WHERE n.email = ? AND r.ref = ? ${kind ? 'AND n.kind = ?' : ''} ORDER BY n.id DESC LIMIT 1`,
+  )
+    .bind(email, ref, ...(kind ? [kind] : []))
+    .first<{ kind: string; text: string }>();
+}
 
 const worker = (exports as unknown as { default: { fetch(r: Request): Promise<Response> } }).default;
 const E = env as unknown as Env;
@@ -212,8 +222,10 @@ describe('the flow', () => {
     expect(r).toMatchObject({ status: 'pending_approval', final_review: 'review', final_review_by: MGR, approved_at: null });
     expect(r.assignee_email).toBeNull();
     expect(await linkOf(ref)).toBeNull();
-    const note = sent.find((m) => m.to[0].includes(SAM));
-    expect(note.text).toContain('Approved by your manager. Final review closes 9:00 am');
+    // A calm note in the bell; not emailed any more (README "Emails").
+    expect((await bell(SAM, ref, 'final_review'))?.text).toContain('Approved by your manager. Final review closes 9:00 am');
+    await flushEmailQueue(E, { force: true });
+    expect(sent.find((m) => m.to[0].includes(SAM))).toBeUndefined();
     // Not in the manager's approvals any more; in the reviewer's queue; the requester sees it, Pat doesn't.
     expect((await call(MGR, 'GET', '/api/requests?scope=approvals')).items.some((x: any) => x.ref === ref)).toBe(false);
     const q = await call(RILEY, 'GET', '/api/requests?scope=final_review');
@@ -237,7 +249,9 @@ describe('the flow', () => {
     expect(d.request.veto_reason).toBe('We have this deck already.');
     expect(await row(ref)).toMatchObject({ status: 'rejected', final_review: 'vetoed', final_decided_by: RILEY });
     expect(await linkOf(ref)).toBeNull();
-    expect(sent.map((m) => m.to[0])).toEqual(expect.arrayContaining([expect.stringContaining(SAM), expect.stringContaining(MGR)]));
+    // Told in the bell (decisions are bell only: README "Emails").
+    expect((await bell(SAM, ref, 'vetoed'))?.text).toContain('vetoed this request in final review');
+    expect((await bell(MGR, ref, 'vetoed_info'))?.text).toContain('vetoed a request you approved');
     const audit = (await call(OWNER, 'GET', '/api/admin/people')).audit;
     expect(audit.some((a: any) => a.action === 'request_vetoed' && a.target === ref && a.actor_email === RILEY)).toBe(true);
     // The requester revises and resubmits: back to the manager, as a normal approval.
@@ -282,7 +296,7 @@ describe('the flow', () => {
     expect(r).toMatchObject({ status: 'approved', final_review: 'approved', final_decided_by: 'system', assignee_email: DANA });
     expect(r.approved_at).toBeTruthy();
     expect(await linkOf(ref)).toBeTruthy();
-    expect(sent.find((m) => m.to[0].includes(SAM))?.text).toContain('Final review is done');
+    expect((await bell(SAM, ref, 'approved'))?.text).toContain('Final review is done');
     // Once only.
     expect(await closeWindows(E, undefined, new Date())).toBe(0);
   });

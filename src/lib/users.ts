@@ -9,6 +9,7 @@
 // no approver flag, no actions.
 
 import { atLeast } from '../../public/js/shared/workflow.js';
+import { EMAIL_DEFAULTS, parseMutes } from '../../public/js/shared/alerts.js';
 import { now } from './http';
 import { quietly, retry } from './resilience';
 
@@ -35,10 +36,35 @@ export interface Me {
   territory?: string | null;
   profile_confirmed_at: string | null;
   email_updates: boolean;
+  // Settings → Email and alerts (README "Emails"; public/js/shared/alerts.js).
+  email_prefs: EmailPrefs;
   tour_done_at: string | null;
   first_visit: boolean;
   // Named in Process → Final reviewers (set per request in src/index.ts; workflow.js relation()).
   final_reviewer?: boolean;
+}
+
+export interface EmailPrefs {
+  mentions: boolean; // email me when someone @mentions me
+  asks: boolean; // email me when I'm asked to act
+  summary: boolean; // a daily summary email of everything else
+  summary_hour: number; // its local hour, 0-23
+  time_zone: string | null; // IANA zone (null: the portal's)
+  mutes: string[]; // bell groups turned off
+}
+
+/** A users row → the person's email and alert choices (calm defaults where the columns aren't there yet). */
+export function emailPrefs(row: any): EmailPrefs {
+  const hour = Number(row?.email_summary_hour);
+  return {
+    mentions: row?.email_mentions === undefined || row?.email_mentions === null ? true : !!row.email_mentions,
+    asks: row?.email_asks === undefined || row?.email_asks === null ? true : !!row.email_asks,
+    // The old "Email me updates" switch off also means no summary (users.email_updates keeps working).
+    summary: !!row?.email_summary && row?.email_updates !== 0,
+    summary_hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : EMAIL_DEFAULTS.summary_hour,
+    time_zone: row?.time_zone || null,
+    mutes: parseMutes(row?.alert_mutes),
+  };
 }
 
 export function owners(env: Env): string[] {
@@ -116,6 +142,7 @@ function toMe(env: Env, row: any): Me {
     territory: row.territory ?? null,
     profile_confirmed_at: row.profile_confirmed_at ?? null,
     email_updates: !!row.email_updates,
+    email_prefs: emailPrefs(row),
     tour_done_at: row.tour_done_at,
     first_visit: !!row.first_visit,
   };

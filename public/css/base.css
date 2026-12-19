@@ -1718,3 +1718,64 @@ details.faq p {
   padding-bottom: 24px;
   margin-bottom: 28px;
 }
+
+/* ---------------------------------------------------------------- Settings → Email and alerts */
+.prefs {
+  border: 0;
+  padding: 0;
+  margin: 0 0 22px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.prefs:last-child {
+  margin-bottom: 0;
+}
+.prefs legend {
+  padding: 0;
+  margin-bottom: 10px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.prefs-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  padding-left: 58px;
+}
+.prefs-when[hidden] {
+  display: none;
+}
+.prefs-when .field + .field {
+  margin-top: 0;
+}
+.prefs-sub {
+  margin: -8px 0 0 58px;
+}
+.switch input:disabled + span {
+  opacity: 0.55;
+}
+.switch:has(input:disabled) {
+  cursor: default;
+}
+@media (max-width: 480px) {
+  .prefs-when {
+    padding-left: 0;
+  }
+  .prefs-sub {
+    margin-left: 0;
+  }
+}
+
+/* @mentions in the conversation (README "Emails") */
+.mention {
+  font-weight: 600;
+  color: var(--forest);
+  background: var(--lichen-soft, #f4f9d1);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+.composer-mention {
+  max-width: 220px;
+}

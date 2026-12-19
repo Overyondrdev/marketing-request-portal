@@ -76,7 +76,15 @@ const FAQ = [
   ],
   [
     'Can other people follow a request?',
-    'Yes. Under “Following” on the request, type their name and pick them from the Yondr directory. They see it and get updates.',
+    'Yes. Under “Following” on the request, type their name and pick them from the Yondr directory. They see it and get updates in their bell.',
+  ],
+  [
+    'Which emails will I get?',
+    'Only two kinds, so email stays for what needs you: when someone @mentions you in a comment (the email shows who wrote it, with their photo, and what they said), and when you’re asked to act, such as approving a request or answering a question. If three or more come within about 10 minutes, you get one email listing them. Everything else, like status changes, new comments and reminders, is in the bell in the top bar. You can also switch on a daily summary email of everything else. Change all of this in Settings → Email and alerts.',
+  ],
+  [
+    'How do I mention someone?',
+    'In a comment, type @ and their name (for example “@Dana Designer”), or pick them from “@ Mention someone…” under the message box. You can mention anyone who can see the request; in an internal note, anyone on the marketing team. They get an email with your message and a link to reply.',
   ],
   ['Who can see my request?', 'You, your approver, anyone following it, and the marketing team. Nobody else at Yondr sees it.'],
   ['How do I cancel?', 'Open the request and choose Cancel request, with a short reason. You can duplicate it later if it comes back.'],

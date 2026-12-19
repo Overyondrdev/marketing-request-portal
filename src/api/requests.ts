@@ -44,6 +44,7 @@ import {
   load,
   loadVisible,
   logEvent,
+  mentionable,
   participants,
   processConfig,
   refOf,
@@ -440,6 +441,11 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
       events: (events.results as any[]).map((e) => ({ ...e, detail: parse(e.detail, {}) })),
       watchers: watchers.results,
       names,
+      // Who can be @mentioned in the conversation (README "Emails"); team = the marketing team (internal notes).
+      mentionable:
+        r.status === 'draft'
+          ? []
+          : await quietly('mentionable', () => mentionable(env, r).then((l) => l.filter((p) => p.email !== me.email)), [] as unknown[]),
       settings,
       // Final review (the daily veto): whether it is on, and its time zone (for the approve dialog and the page).
       final_review: { on: finalReviewConfig(process).on, timezone: finalReviewConfig(process).timezone },

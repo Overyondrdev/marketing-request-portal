@@ -75,7 +75,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   need an admin:** the manager approves the person's requests, so once one is known (directory, an approved change, or
   the one they added while none was known) the person can only _suggest_ a different one (`POST /api/me/manager-suggestion`,
   withdraw with `DELETE`; `PATCH /api/me` answers 409). Portal admins see **Manager changes** at the top of People &
-  routing and get a bell/email; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
+  routing and get a bell notification; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
   directory) and moves the person's drafts to the new manager, _Decline_ keeps the old one (with an optional note).
   `GET/POST /api/admin/manager-suggestions[/:id]`, `src/api/managers.ts`, table `manager_suggestions` (migration
   `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way.
@@ -106,7 +106,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
     none of the four fits confidently. Not the person's choice: My account and the brief's _Your details_ show it
     read-only (_Vertical: Education_, _From the staff directory_) with a quiet **Not right? Let us know**, which sends a
     correction that portal admins approve or decline, like a manager change (`POST/DELETE /api/me/vertical-suggestion`,
-    `GET/POST /api/admin/vertical-suggestions[/:id]`, table `vertical_suggestions`, bell/email to admins, _Vertical
+    `GET/POST /api/admin/vertical-suggestions[/:id]`, table `vertical_suggestions`, bell notification to admins, _Vertical
     corrections_ at the top of People & routing; approving sets it as an admin's). Leads and admins also set it in the
     People edit dialog (_Automatic (…)_ hands it back to the rules). Routing is unchanged (_Approver by vertical_):
     Inside Team is not a vertical there, so its requests go to the manager.
@@ -161,7 +161,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   and files only their own open requests into them; the marketing team, leads and admins see every project
   (`/projects?scope=all`, filters by requester, department and status); the owner and leads edit a project.
   **Collaborative projects** (`project_members`): the owner invites colleagues (_Invite people_, the directory picker;
-  `POST /api/projects/:ref/members`, an in-app and email notice `project_invite`) and removes them; a member may leave
+  `POST /api/projects/:ref/members`, an in-app notice `project_invite`) and removes them; a member may leave
   (`DELETE …/members?email=`). Members see every submitted request in the project (they are listed under Following),
   add their own and comment; only each request's requester accepts its work or answers for it, and approval stays
   with the approver (the UI says so). A project is private to its owner, its members and the marketing team, leads
@@ -234,6 +234,70 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   session but the header `X-Ops-Token` equal to the Worker secret `OPS_HEALTH_TOKEN` (constant-time comparison; the same
   value is `REQUESTS_OPS_HEALTH_TOKEN` on `yondr-ops`), reads one row of `requests` and answers `{ ok, db_ms }`, nothing
   else. A missing or wrong token, or no secret, is a 401 whoever is signed in. Staging has no token (always 401).
+
+## Emails
+
+Owner's rule (19 Dec 2026): "only send direct mention emails, and summaries if there are a lot". The same rule is meant
+for every portal that emails people (Tasks, the Feedback tool, the Asset Library next), so it is written here to copy.
+
+**What is emailed.** One map decides it: `KINDS` in `public/js/shared/alerts.js` (shared by the Worker and the Settings
+page; a test fails if the code notifies a kind that isn't in it). Every notification still goes to the **bell**, as
+before.
+
+| Rule      | Emailed?                                  | Kinds                                                                                                                                                    |
+| --------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mention` | Yes (setting "When someone @mentions me") | `mention`: someone @mentioned you in a comment, question or internal note                                                                                |
+| `act`     | Yes (setting "When I'm asked to act")     | `approval_requested` (to the approver), `question` (to the person asked)                                                                                 |
+| `digest`  | Yes, at once, never batched               | `final_review_digest`: the final reviewer's end-of-day email (she asked for it)                                                                          |
+| `bell`    | No: bell, plus the optional daily summary | everything else: status changes and decisions, assignments, comments without a mention, answers, files, releases, reminders, overdue, delivered, roles … |
+
+Unknown kinds are `bell` (calm by default).
+
+**Mentions.** In a comment type `@` and a name ("@Dana Designer"; also `@first.last`, the full email, or a first name
+when only one person has it), or pick from **@ Mention someone…** under the message box. Only people who can already
+see the request count (everyone involved, the project's owner and members, the marketing team; in an internal note,
+the marketing team only: `mentionable()` in `src/lib/requests.ts`, `findMentions()` in `alerts.js`). The mentioned
+person gets one `mention` (bell + email) instead of the plain `comment` note; `comments.mentions` keeps who, and the page
+highlights them.
+
+**Who wrote it.** Comment, question and mention emails show the commenter's name and Google photo (from the people
+directory, only `https://lh3.googleusercontent.com/`; otherwise their initials) above their words, with **Reply**
+linking to the comment (`/requests/MR-…#c-<id>`). Replies go to the commenter.
+
+**Summaries when there are many** (`src/lib/email-queue.ts`, table `email_queue`, migration `0017_email_calm.sql`):
+
+- Mention and ask emails don't go at once: they wait in `email_queue`. The **5-minute cron** (`*/5 * * * *`) sends a
+  person's emails once their oldest has waited **10 minutes** (`SUMMARY_WINDOW_MINUTES`): **one or two** go as their own
+  emails; **three or more** (`SUMMARY_THRESHOLD`) go as **one summary email** listing each (who, what, a link). So an
+  email arrives 10–15 minutes after the event.
+- **Never twice:** a run claims the rows before sending and marks them sent after; Resend's idempotency key is made
+  from the row ids (`mrq-email-<id>`, `mrq-summary-<hash>`), so a retry of something that did get through is ignored.
+- **Never lost:** if Resend fails, the rows go back to waiting and the next run tries again (`attempts`, `last_error`);
+  only rows still failing after 3 days stop (`failed_at`, logged).
+- Deactivated people, and people who switched that kind of email off (checked when queued and again when sent), get
+  nothing.
+
+**The daily summary** (optional, off by default): the hourly cron sends each person who switched it on one email a
+day, at their chosen hour in their time zone, listing their **unread** bell notifications that weren't emailed (only
+when there are some; muted groups' plain updates left out). `users.email_summary_sent_at` makes it once a day; a failed
+send is retried in a later hour.
+
+**Settings → Email and alerts** (`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`):
+
+- Emails: _When someone @mentions me_ (on), _When I'm asked to act_ (on), _A daily summary of everything else_ (off)
+  with its time (default 4:00 pm) and time zone (default: the browser's).
+- In-app alerts (the bell), per group: Asks to act and Mentions (always on); Comments and answers, Progress and
+  decisions, Assignments and following, Reminders, Media releases, Your profile and role (on; turn off to hide their
+  plain updates, `users.alert_mutes`). Anything that needs you to act always shows.
+- Backwards compatible: `users.email_updates` (the old "Email me updates") still works; off also means no daily summary.
+  `GET /api/me` returns `me.email_prefs`.
+
+**To copy this into another portal:** the same four rules and one map of kinds; a queue table with
+`claim`/`sent_at`/`attempts`; a 5-minute flush (10-minute window, 3 = a summary); the daily summary on an hourly job;
+the same Settings section and footer ("Change this in Settings → Email and alerts").
+
+**Staging:** the 5-minute cron runs there too (into the Outbox). The Outbox page shows what is waiting and has **Send
+what's waiting now**; CI: `POST /__staging/emails` (CI key) `{ action: 'flush' }` or `{ action: 'summary', email? }`.
 
 ## Roles
 
@@ -438,7 +502,7 @@ in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`s
   due date and **Open in Tasks**, read from Tasks **as the viewer** (only their `yondr_session` is forwarded). People
   who can't see the project in Tasks see the request's own status instead.
 - **Ready to deliver**: when every task in the project is done, the request is marked _ready to deliver_ and its
-  assignee is told (in-app and email, action needed). It does not move by itself: delivery here needs the work (files
+  assignee is told (in the bell, action needed). It does not move by itself: delivery here needs the work (files
   or a link) and the requester's acceptance, which a finished task list doesn't carry, so the assignee confirms with
   **Send for review** or **Mark delivered** as usual. If the project reopens, the mark is cleared.
 - **Delivered back to Tasks** (`pushTasksState`, migration 0013): when a request is accepted or marked delivered,
@@ -533,6 +597,7 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 | `src/api/reports.ts`                                               | Report figures and CSV export                                                                                         |
 | `src/api/admin.ts`, `src/api/me.ts`                                | People, roles, routing per type; profile, directory                                                                   |
 | `src/lib/notify.ts`                                                | In-app notifications, email (Resend) and Slack                                                                        |
+| `src/lib/email-queue.ts`, `public/js/shared/alerts.js`             | Emails: which kinds are emailed, the email queue and summaries, the daily summary (README "Emails")                   |
 | `src/cron.ts`                                                      | Reminders (weekdays, twice a day)                                                                                     |
 | `src/lib/final-review.ts`, `public/js/shared/final-review.js`      | Final review: the hourly run (close windows, the daily email) and the window maths (time zones, DST)                  |
 | `public/js/shared/catalog.js`                                      | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker          |
@@ -647,7 +712,8 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
   live widget (rewritten in `withRibbon`; the CSP allows that host instead of the live one, `secure()` in
   `src/lib/http.ts`), so feedback tried on staging never lands in live feedback. Pages are sent with
   `Cache-Control: … no-transform`, so Cloudflare doesn't add the zone's Web Analytics beacon, which the CSP would block;
-- **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders;
+- **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders (the only
+  cron is the 5-minute email queue, into the Outbox; see _Emails_);
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
 - **reset**: `POST /__staging/reset` empties staging and recreates the test people;
@@ -672,6 +738,7 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
   `npm run check:staging` fails if `public/` ever mentions it or the staging guards go. The end-to-end tests stand in for
   a real owner with a CI-key-only cookie (`POST /__staging/test-login` `{ as_owner: true }`), never a real account;
 - **final review** (CI key): `POST /__staging/final-review` `{ action: 'digest' | 'close' }` (see _Final review_);
+- **emails** (CI key): `POST /__staging/emails` `{ action: 'flush' | 'summary' }` (see _Emails_);
 - **age** (CI key): `POST /__staging/age` `{ ref, days, due_date? }` moves a request's history back, so the sample data
   and tests can show a quiet or overdue request.
 

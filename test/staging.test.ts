@@ -4,6 +4,7 @@ import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { identify } from '../src/lib/access';
 import { notify } from '../src/lib/notify';
+import { flushEmailQueue } from '../src/lib/email-queue';
 import { mintTestSession, STAGING_FEEDBACK, stagingRoute, stagingTestUser, TEST_COOKIE, withRibbon } from '../src/lib/staging';
 import { secure } from '../src/lib/http';
 import { parseJsonc, roleBarProblems, stagingProblems } from '../scripts/staging-rules.mjs';
@@ -130,13 +131,15 @@ describe('staging email', () => {
       SLACK_WEBHOOK_URL: 'https://example.invalid/hook',
     } as Env;
     await notify(stg, undefined, ['morgan.manager@overyondr.com'], {
-      kind: 'approval_needed',
+      kind: 'approval_requested',
       actor: SAM,
       request: { id: 0, ref: 'MR-9999', title: 'Outbox test' },
       text: 'Sam needs your approval.',
       actionNeeded: true,
       slack: true,
     });
+    // It waits in the email queue (README "Emails"); sending it writes to the Outbox.
+    await flushEmailQueue(stg, { force: true });
     expect(fetchSpy).not.toHaveBeenCalled();
     const row = await env.DB.prepare("SELECT to_email, subject FROM staging_outbox WHERE subject LIKE 'MR-9999%'").first<any>();
     expect(row).toEqual({ to_email: 'morgan.manager@overyondr.com', subject: 'MR-9999: Outbox test' });
