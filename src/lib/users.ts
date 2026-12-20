@@ -9,7 +9,7 @@
 // no approver flag, no actions.
 
 import { atLeast } from '../../public/js/shared/workflow.js';
-import { EMAIL_DEFAULTS, parseMutes } from '../../public/js/shared/alerts.js';
+import { emailChoices, parseMutes } from '../../public/js/shared/alerts.js';
 import { now } from './http';
 import { quietly, retry } from './resilience';
 
@@ -45,26 +45,24 @@ export interface Me {
 }
 
 export interface EmailPrefs {
-  mentions: boolean; // email me when someone @mentions me
-  asks: true; // asked to act: always emailed (can't be switched off; handbook 06 "Emails to people")
-  summary: boolean; // a daily summary email of everything else
-  summary_hour: number; // its local hour (8-17: it only goes out in working hours)
-  time_zone: string | null; // IANA zone (null: the portal's)
+  // Settings → Email settings (public/js/shared/alerts.js emailChoices; handbook 06 "Email settings: each person chooses").
+  asks_mode: 'now' | 'twice'; // asked to act: never off
+  mentions_mode: 'now' | 'hourly' | 'daily' | 'weekly' | 'off';
+  other_mode: 'off' | 'daily' | 'weekly'; // everything else
+  roundup_hour: number; // 8-18, Eastern
+  roundup_day: number; // 0-6 (Sunday = 0), for weekly roundups
+  roundup_workdays: boolean; // roundups only on working days
   mutes: string[]; // bell groups turned off
+  // Read-only summaries for older pages: mentions emailed at all, asks always, everything else in a roundup.
+  mentions: boolean;
+  asks: true;
+  summary: boolean;
 }
 
-/** A users row → the person's email and alert choices (calm defaults where the columns aren't there yet). */
+/** A users row → the person's email and alert choices (older choices mapped over; the rule's defaults otherwise). */
 export function emailPrefs(row: any): EmailPrefs {
-  const hour = Number(row?.email_summary_hour);
-  return {
-    mentions: row?.email_mentions === undefined || row?.email_mentions === null ? true : !!row.email_mentions,
-    asks: true,
-    // The old "Email me updates" switch off also means no summary (users.email_updates keeps working).
-    summary: !!row?.email_summary && row?.email_updates !== 0,
-    summary_hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : EMAIL_DEFAULTS.summary_hour,
-    time_zone: row?.time_zone || null,
-    mutes: parseMutes(row?.alert_mutes),
-  };
+  const c = emailChoices(row) as Omit<EmailPrefs, 'mutes' | 'mentions' | 'asks' | 'summary'>;
+  return { ...c, mutes: parseMutes(row?.alert_mutes), mentions: c.mentions_mode !== 'off', asks: true, summary: c.other_mode !== 'off' };
 }
 
 export function owners(env: Env): string[] {

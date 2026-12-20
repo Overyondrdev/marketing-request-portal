@@ -14,6 +14,9 @@ import {
   MENTION_DELAY_MINUTES,
   MENTION_DAILY_CAP,
   REMINDER_DAYS,
+  emailChoices,
+  nextAsksSlot,
+  roundupDue,
 } from '../public/js/shared/alerts.js';
 import { flushEmailQueue, sendDailySummaries } from '../src/lib/email-queue';
 import { notify, renderEmail } from '../src/lib/notify';
@@ -463,39 +466,174 @@ describe('reminders for asks: at most two, in working hours, then one bell note 
   });
 });
 
-// ------------------------------------------------------------------ the daily summary
-describe('the daily summary', () => {
-  it('off by default; only for people who switch it on, in working hours, once a day, never empty', async () => {
-    expect((await call(MAKER, 'GET', '/api/me')).me.email_prefs.summary).toBe(false);
-    await call(FAN, 'PATCH', '/api/me', { email_prefs: { summary: true, summary_hour: 8, time_zone: 'America/New_York' } });
-    await E.DB.prepare('UPDATE notifications SET read_at = ? WHERE email = ?').bind(new Date().toISOString(), FAN).run();
-    await E.DB.prepare('UPDATE users SET email_summary_sent_at = NULL WHERE email = ?').bind(FAN).run();
-    await E.DB.prepare("UPDATE email_queue SET sent_at = '2020-01-01T00:00:00Z' WHERE email = ? AND sent_as = 'capped'").bind(FAN).run();
+// ------------------------------------------------------------------ roundups
+describe('roundups (daily and weekly)', () => {
+  const MONDAY_9 = new Date('2026-12-14T14:00:00Z'); // Monday 9:00 Eastern
+  const TUESDAY_9 = new Date('2026-12-15T14:00:00Z');
+  const SUNDAY_9 = new Date('2026-12-13T14:00:00Z');
+  const fresh = async (who: string) => {
+    await E.DB.prepare('UPDATE notifications SET read_at = ? WHERE email = ?').bind(new Date().toISOString(), who).run();
+    await E.DB.prepare('UPDATE users SET email_summary_sent_at = NULL, mentions_roundup_sent_at = NULL WHERE email = ?').bind(who).run();
+    await E.DB.prepare("UPDATE email_queue SET sent_at = '2020-01-01T00:00:00Z' WHERE email = ? AND sent_as = 'capped'").bind(who).run();
+  };
+  const reset = (who: string) =>
+    call(who, 'PATCH', '/api/me', {
+      email_updates: true,
+      email_prefs: { asks_mode: 'now', mentions_mode: 'now', other_mode: 'off', roundup_hour: 9, roundup_day: 1, roundup_workdays: true },
+    });
+
+  it('everything else is off by default; a daily roundup at their hour, working days only, once a day, never empty', async () => {
+    expect((await call(MAKER, 'GET', '/api/me')).me.email_prefs.other_mode).toBe('off');
+    await call(FAN, 'PATCH', '/api/me', { email_prefs: { other_mode: 'daily', roundup_hour: 9 } });
+    await fresh(FAN);
     expect(await sendDailySummaries(E, { force: true, only: FAN })).toBe(0); // nothing to say: no email
     const rq = { id: 0, ref: '', title: 'X' };
     await notify(E, undefined, [FAN, MAKER], { kind: 'started', actor: REQ, request: rq, text: 'Work started on the flyer.' });
-    await notify(E, undefined, [FAN], { kind: 'mention', actor: REQ, request: rq, text: 'Mentioned (emailed, not in the summary)' });
-    expect(await sendDailySummaries(E, { at: SATURDAY })).toBe(0); // not at the weekend
-    expect(await sendDailySummaries(E, { at: new Date() })).toBe(inWorkHours(new Date()) ? 1 : 0);
-    if (!inWorkHours(new Date())) {
-      await E.DB.prepare('UPDATE notifications SET created_at = ? WHERE email = ? AND read_at IS NULL')
-        .bind('2026-12-09T14:00:00Z', FAN)
-        .run();
-      expect(await sendDailySummaries(E, { at: WORKING })).toBe(1);
-    }
-    const mail = to(FAN).find((s) => s.msg.subject.startsWith('Your daily summary'))!;
-    expect(mail.msg.subject).toBe('Your daily summary: 1 update in Marketing requests');
+    await notify(E, undefined, [FAN], { kind: 'mention', actor: REQ, request: rq, text: 'Mentioned (emailed, not in the roundup)' });
+    expect(await sendDailySummaries(E, { at: SUNDAY_9 })).toBe(0); // not at the weekend
+    expect(await sendDailySummaries(E, { at: new Date('2026-12-14T13:00:00Z') })).toBe(0); // 8:00: before their hour
+    expect(await sendDailySummaries(E, { at: MONDAY_9 })).toBe(1);
+    expect(await sendDailySummaries(E, { at: new Date('2026-12-14T19:00:00Z') })).toBe(0); // once a day
+    const mail = to(FAN).find((x) => x.msg.subject.startsWith('Your daily roundup'))!;
+    expect(mail.msg.subject).toBe('Your daily roundup: 1 update in Marketing requests');
     expect(mail.msg.html).toContain('Work started on the flyer.');
     expect(mail.msg.html).not.toContain('Mentioned (emailed');
-    expect(mail.msg.text).toContain('You’re getting this because you switched on the daily summary.');
+    expect(mail.msg.text).toContain('You’re getting this because you chose a daily roundup of everything else.');
     expect(mail.msg.headers['List-Unsubscribe']).toContain('k=summary');
     expect(mail.msg.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(to(MAKER)).toHaveLength(0);
-    // The old "Email me updates" off also means no summary.
+    // "Only on working days" off: Sunday too.
+    await call(FAN, 'PATCH', '/api/me', { email_prefs: { roundup_workdays: false } });
+    await fresh(FAN);
+    await notify(E, undefined, [FAN], { kind: 'started', actor: REQ, request: rq, text: 'Sunday news.' });
+    expect(await sendDailySummaries(E, { at: SUNDAY_9 })).toBe(1);
+    // The old "Email me updates" off also means bell only.
     await call(FAN, 'PATCH', '/api/me', { email_updates: false });
-    expect((await call(FAN, 'GET', '/api/me')).me.email_prefs.summary).toBe(false);
-    expect(await sendDailySummaries(E, { force: true })).toBe(0);
-    await call(FAN, 'PATCH', '/api/me', { email_updates: true, email_prefs: { summary: false } });
+    expect((await call(FAN, 'GET', '/api/me')).me.email_prefs.other_mode).toBe('off');
+    expect(await sendDailySummaries(E, { force: true, only: FAN })).toBe(0);
+    await reset(FAN);
+  });
+
+  it('weekly: on their day only', async () => {
+    await call(FAN, 'PATCH', '/api/me', { email_prefs: { other_mode: 'weekly', roundup_day: 2, roundup_hour: 9 } }); // Tuesdays
+    await fresh(FAN);
+    await notify(E, undefined, [FAN], { kind: 'started', actor: REQ, request: { id: 0, ref: '', title: 'X' }, text: 'Weekly news.' });
+    expect(await sendDailySummaries(E, { at: MONDAY_9, only: FAN })).toBe(0);
+    expect(await sendDailySummaries(E, { at: TUESDAY_9, only: FAN })).toBe(1);
+    expect(to(FAN).at(-1)!.msg.subject).toBe('Your weekly roundup: 1 update in Marketing requests');
+    await reset(FAN);
+  });
+
+  it('mentions in a daily roundup: no email when mentioned, then one roundup listing them', async () => {
+    await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions_mode: 'daily', roundup_hour: 9 } });
+    await fresh(FAN);
+    await notify(E, undefined, [FAN], {
+      kind: 'mention',
+      actor: REQ,
+      request: { id: 0, ref: 'MR-9600', title: 'Rolled up' },
+      text: 'Remy mentioned you.',
+    });
+    await flushEmailQueue(E, { force: true });
+    expect(to(FAN)).toHaveLength(0); // not queued: it waits for the roundup
+    expect(await sendDailySummaries(E, { at: MONDAY_9, only: FAN })).toBe(1);
+    const mail = to(FAN)[0].msg;
+    expect(mail.subject).toBe('Your daily roundup: 1 mention in Marketing requests');
+    expect(mail.text).toContain('Remy mentioned you.');
+    expect(mail.headers['List-Unsubscribe']).toContain('k=mentions');
+    await reset(FAN);
+  });
+
+  it('mentions as an hourly roundup: one email listing them, at most one an hour', async () => {
+    await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions_mode: 'hourly' } });
+    for (const n of [1, 2])
+      await notify(E, undefined, [FAN], {
+        kind: 'mention',
+        actor: REQ,
+        request: { id: 0, ref: `MR-970${n}`, title: `Hour ${n}` },
+        text: `Hourly ${n}`,
+      });
+    // (Fay had mention emails in the last hour earlier in this file: the roundup waits for that hour.)
+    expect((await flushEmailQueue(E, { at: later(61) })).emails).toBe(1);
+    expect(to(FAN)[0].msg.subject).toBe('2 mentions for you: Hour 1, Hour 2');
+    expect(to(FAN)[0].msg.text).toContain('you chose an hourly roundup of mentions');
+    await notify(E, undefined, [FAN], {
+      kind: 'mention',
+      actor: REQ,
+      request: { id: 0, ref: 'MR-9703', title: 'Hour 3' },
+      text: 'Hourly 3',
+    });
+    expect((await flushEmailQueue(E, { at: later(30) })).emails).toBe(0);
+    expect((await flushEmailQueue(E, { at: later(61) })).emails).toBe(1);
+    expect(to(FAN)[1].msg.subject).toBe('1 mention for you: Hour 3');
+    await reset(FAN);
+  });
+});
+
+// ------------------------------------------------------------------ asks twice a day
+describe('asks twice a day', () => {
+  it('the next slot is 9:00 or 14:00 Eastern on a working day', () => {
+    expect(nextAsksSlot(new Date('2026-12-09T13:00:00Z')).toISOString()).toBe('2026-12-09T14:00:00.000Z'); // Wed 8:00 → 9:00
+    expect(nextAsksSlot(new Date('2026-12-09T15:00:00Z')).toISOString()).toBe('2026-12-09T19:00:00.000Z'); // 10:00 → 14:00
+    expect(nextAsksSlot(new Date('2026-12-09T20:00:00Z')).toISOString()).toBe('2026-12-10T14:00:00.000Z'); // 15:00 → Thu 9:00
+    expect(nextAsksSlot(new Date('2026-12-11T20:00:00Z')).toISOString()).toBe('2026-12-14T14:00:00.000Z'); // Fri → Mon 9:00
+  });
+
+  it('asks wait for the slot and go together in one email; still never off', async () => {
+    await call(MAKER, 'PATCH', '/api/me', { email_prefs: { asks_mode: 'twice' } });
+    for (const n of [1, 2])
+      await notify(E, undefined, [MAKER], {
+        kind: 'approval_requested',
+        actor: REQ,
+        request: { id: 0, ref: `MR-980${n}`, title: `Twice ${n}` },
+        text: `Approve ${n}.`,
+        actionNeeded: true,
+      });
+    expect(to(MAKER)).toHaveLength(0); // waiting for the slot
+    const slot = (await queued(MAKER)).at(-1).send_after;
+    expect(slot).toBe(nextAsksSlot(new Date()).toISOString());
+    const r = await flushEmailQueue(E, { at: new Date(Date.parse(slot) + 60_000) });
+    expect(r.emails).toBe(1);
+    const mail = to(MAKER)[0].msg;
+    expect(mail.subject).toBe('2 things waiting for you: Twice 1, Twice 2');
+    expect(mail.text).toContain('you chose to get these twice a day');
+    expect(mail.headers['List-Unsubscribe-Post']).toBeUndefined();
+    await call(MAKER, 'PATCH', '/api/me', { email_prefs: { asks_mode: 'now' } });
+  });
+});
+
+// ------------------------------------------------------------------ old choices map over
+describe('choices saved before (PR #39) map over', () => {
+  it('mentions off → Off; the daily summary at H → everything else daily at H; defaults otherwise', () => {
+    expect(emailChoices({})).toEqual({
+      asks_mode: 'now',
+      mentions_mode: 'now',
+      other_mode: 'off',
+      roundup_hour: 9,
+      roundup_day: 1,
+      roundup_workdays: true,
+    });
+    expect(emailChoices({ email_mentions: 0 }).mentions_mode).toBe('off');
+    expect(emailChoices({ email_summary: 1, email_summary_hour: 15, email_updates: 1 })).toMatchObject({
+      other_mode: 'daily',
+      roundup_hour: 15,
+    });
+    expect(emailChoices({ email_summary: 1, email_summary_hour: 22, email_updates: 1 }).roundup_hour).toBe(9);
+    expect(emailChoices({ email_summary: 1, email_updates: 0 }).other_mode).toBe('off');
+    // New choices win over the old columns.
+    expect(emailChoices({ email_mentions: 0, email_mentions_mode: 'weekly' }).mentions_mode).toBe('weekly');
+  });
+
+  it('roundupDue: hour, weekday, working days, once a day', () => {
+    const c = { roundup_hour: 9, roundup_day: 1, roundup_workdays: true };
+    const mon = new Date('2026-12-14T14:00:00Z');
+    expect(roundupDue(mon, 'daily', c, null)).toBe(true);
+    expect(roundupDue(mon, 'daily', c, '2026-12-14T14:00:00Z')).toBe(false);
+    expect(roundupDue(new Date('2026-12-14T13:30:00Z'), 'daily', c, null)).toBe(false);
+    expect(roundupDue(mon, 'weekly', c, null)).toBe(true);
+    expect(roundupDue(new Date('2026-12-15T14:00:00Z'), 'weekly', c, null)).toBe(false);
+    expect(roundupDue(new Date('2026-12-13T14:00:00Z'), 'daily', c, null)).toBe(false);
+    expect(roundupDue(new Date('2026-12-13T14:00:00Z'), 'daily', { ...c, roundup_workdays: false }, null)).toBe(true);
+    expect(roundupDue(mon, 'off', c, null)).toBe(false);
   });
 });
 
@@ -505,6 +643,7 @@ describe('one-click unsubscribe (List-Unsubscribe-Post)', () => {
     worker.fetch(
       new Request(url.replace(/^https?:\/\/[^/]+/, 'https://requests.example'), {
         method,
+        redirect: 'manual',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: method === 'POST' ? 'List-Unsubscribe=One-Click' : undefined,
       }),
@@ -521,14 +660,22 @@ describe('one-click unsubscribe (List-Unsubscribe-Post)', () => {
     expect(await page.text()).toContain('Stop these emails');
     expect(await mentionsOn()).toBe(true);
     // Tampered: another person, or another kind, with the same signature.
-    expect((await hit(url.replace(encodeURIComponent(FAN), encodeURIComponent(BOSS)))).status).toBe(403);
-    expect((await hit(url.replace('k=mentions', 'k=summary'))).status).toBe(403);
-    expect((await hit(url.replace(/s=[\w-]+/, 's=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))).status).toBe(403);
+    expect((await hit(url.replace(encodeURIComponent(FAN), encodeURIComponent(BOSS)))).status).toBe(400);
+    expect((await hit(url.replace('k=mentions', 'k=summary'))).status).toBe(400);
+    expect((await hit(url.replace(/s=[\w-]+/, 's=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))).status).toBe(400);
     expect(await mentionsOn()).toBe(true);
     // The mail app's one-click POST (no cookies, no CSRF header).
     const ok = await hit(url);
     expect(ok.status).toBe(200);
     expect(await mentionsOn()).toBe(false);
+    // A plain visit with no token goes to Email settings.
+    const plain = await hit('https://requests.example/api/email/unsubscribe', 'GET');
+    expect(plain.status).toBe(302);
+    expect(plain.headers.get('location')).toMatch(/\/settings#email$/);
+    // A roundup email's link turns the roundups off (mentions only when they were in a roundup).
+    await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions_mode: 'daily', other_mode: 'weekly' } });
+    expect((await hit((await unsubscribeUrl(E, FAN, 'roundup'))!)).status).toBe(200);
+    expect((await call(FAN, 'GET', '/api/me')).me.email_prefs).toMatchObject({ mentions_mode: 'off', other_mode: 'off' });
     // Asks have no one-click link.
     expect(await unsubscribeUrl(E, FAN, 'asks')).toBeNull();
     await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions: true } });
@@ -537,28 +684,69 @@ describe('one-click unsubscribe (List-Unsubscribe-Post)', () => {
 
 // ------------------------------------------------------------------ settings
 describe('Settings → Email settings', () => {
-  it('defaults: asks always on, mentions on, the daily summary off', async () => {
+  it('defaults: asks right away (never off), mentions right away, everything else off', async () => {
     const me = (await call('dee.default@overyondr.com', 'GET', '/api/me')).me;
-    expect(me.email_prefs).toEqual({ mentions: true, asks: true, summary: false, summary_hour: 16, time_zone: null, mutes: [] });
+    expect(me.email_prefs).toEqual({
+      asks_mode: 'now',
+      mentions_mode: 'now',
+      other_mode: 'off',
+      roundup_hour: 9,
+      roundup_day: 1,
+      roundup_workdays: true,
+      mutes: [],
+      mentions: true,
+      asks: true,
+      summary: false,
+    });
     expect(me.email_updates).toBe(true);
   });
 
-  it('saves the choices and refuses an hour outside working hours or a bad time zone', async () => {
+  it('saves each choice and refuses an unknown choice, an hour outside 8–18 or a bad day; asks can’t be off', async () => {
     const d = await call(FAN, 'PATCH', '/api/me', {
-      email_prefs: { mentions: false, summary: true, summary_hour: 8, time_zone: 'Europe/London', mutes: ['progress', 'asks', 'nope'] },
+      email_prefs: {
+        asks_mode: 'twice',
+        mentions_mode: 'weekly',
+        other_mode: 'daily',
+        roundup_hour: 18,
+        roundup_day: 5,
+        roundup_workdays: false,
+        mutes: ['progress', 'asks', 'nope'],
+      },
     });
-    expect(d.me.email_prefs).toEqual({
-      mentions: false,
-      asks: true,
-      summary: true,
-      summary_hour: 8,
-      time_zone: 'Europe/London',
+    expect(d.me.email_prefs).toMatchObject({
+      asks_mode: 'twice',
+      mentions_mode: 'weekly',
+      other_mode: 'daily',
+      roundup_hour: 18,
+      roundup_day: 5,
+      roundup_workdays: false,
       mutes: ['progress'],
     });
-    expect((await call(FAN, 'PATCH', '/api/me', { email_prefs: { summary_hour: 7 } })).status).toBe(400);
-    expect((await call(FAN, 'PATCH', '/api/me', { email_prefs: { summary_hour: 25 } })).status).toBe(400);
-    expect((await call(FAN, 'PATCH', '/api/me', { email_prefs: { time_zone: 'Mars/Base' } })).status).toBe(400);
-    await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions: true, summary: false, mutes: [] } });
+    for (const bad of [
+      { asks_mode: 'off' },
+      { mentions_mode: 'sometimes' },
+      { other_mode: 'hourly' },
+      { roundup_hour: 7 },
+      { roundup_hour: 19 },
+      { roundup_day: 7 },
+    ])
+      expect((await call(FAN, 'PATCH', '/api/me', { email_prefs: bad })).status).toBe(400);
+    // The older booleans still work.
+    expect((await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions: false, summary: false } })).me.email_prefs).toMatchObject({
+      mentions_mode: 'off',
+      other_mode: 'off',
+    });
+    await call(FAN, 'PATCH', '/api/me', {
+      email_prefs: {
+        asks_mode: 'now',
+        mentions_mode: 'now',
+        other_mode: 'off',
+        roundup_hour: 9,
+        roundup_day: 1,
+        roundup_workdays: true,
+        mutes: [],
+      },
+    });
   });
 
   it('a muted bell group hides its plain updates (and from the count), never the ones that need you to act', async () => {

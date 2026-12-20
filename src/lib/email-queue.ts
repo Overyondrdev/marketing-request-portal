@@ -11,9 +11,12 @@
 //     A run claims the rows first (so two runs never send the same email), marks each email's rows sent once Resend
 //     accepts it, and on a failure lets the rest go back to waiting for the next run (Resend's idempotency key, made
 //     from the row ids, stops a repeat if the first try did get through). Rows still failing after 3 days stop (logged).
-//   - sendDailySummaries (the hourly cron): people who switched the daily summary on get one email a day, at or after
-//     their chosen hour in their time zone, only on working days 8:00–18:00 Eastern, listing the unread bell
-//     notifications (and capped mentions) since the last one. Nothing to say: no email.
+//   - Each person's choices (Settings → Email settings, alerts.js emailChoices): asks right away or twice a day (the
+//     queue holds them for the next 9:00/14:00 Eastern working-day slot and sends them together); mentions right away,
+//     hourly (the queue holds them for the hour since the last mention email, then one email listing them), daily or
+//     weekly (not queued: sendRoundups), or off.
+//   - sendRoundups (the hourly cron): daily and weekly roundups of mentions and/or everything else, at the person's hour
+//     (8:00–18:00 Eastern), weekly on their day, only on working days unless they said otherwise. Never empty.
 // Staging: the same, into the Outbox (src/lib/staging.ts), with the 5-minute cron and the staging tools to run it now.
 
 import {
@@ -21,13 +24,14 @@ import {
   ITEM_GAP_MINUTES,
   MENTION_DAILY_CAP,
   MENTION_DELAY_MINUTES,
+  emailChoices,
   emailRule,
-  inWorkHours,
+  nextAsksSlot,
+  roundupDue,
   kindsIn,
   parseMutes,
   workDay,
 } from '../../public/js/shared/alerts.js';
-import { localParts, validTimezone } from '../../public/js/shared/final-review.js';
 import { now } from './http';
 import {
   emailEnabled,
@@ -43,7 +47,6 @@ import {
   type Note,
 } from './notify';
 import { directoryPhotos } from './profile';
-import { processConfig } from './requests';
 import { quietly, retry } from './resilience';
 import { isStaging } from './staging';
 import { listHeaders } from './unsubscribe';
@@ -68,15 +71,18 @@ export const itemKey = (n: Note) => n.request.ref || n.link || '';
  */
 export async function enqueueEmails(env: Env, people: string[], n: Note, rule: 'mention' | 'act'): Promise<string[]> {
   if (!people.length) return [];
-  // Asks can't be switched off; mentions can. Deactivated people get nothing. No row yet (asked before they ever
-  // signed in): the defaults, on.
-  const { results } = await env.DB.prepare(
-    `SELECT email FROM users WHERE email IN (${marks(people.length)}) AND (active = 0${rule === 'mention' ? ' OR email_mentions = 0' : ''})`,
-  )
+  // Each person's choices (Settings → Email settings). Asks are never off; mentions may be off, or in a daily/weekly
+  // roundup (sendRoundups reads them from the bell then, so nothing is queued here). Deactivated people get nothing. No
+  // row yet (asked before they ever signed in): the defaults.
+  const { results } = await env.DB.prepare(`SELECT * FROM users WHERE email IN (${marks(people.length)})`)
     .bind(...people)
-    .all<{ email: string }>();
-  const off = new Set(results.map((r) => r.email));
-  let to = people.filter((e) => !off.has(e));
+    .all<any>();
+  const rowsBy = Object.fromEntries(results.map((r) => [r.email, r]));
+  const choice = (e: string) => emailChoices(rowsBy[e] || {});
+  let to = people.filter((e) => {
+    if (rowsBy[e] && !rowsBy[e].active) return false;
+    return rule === 'act' || ['now', 'hourly'].includes(choice(e).mentions_mode);
+  });
   if (!to.length) return [];
   const note = JSON.stringify({ ...n, quote: n.quote?.slice(0, 1500), slack: undefined });
   const item = itemKey(n);
@@ -105,9 +111,26 @@ export async function enqueueEmails(env: Env, people: string[], n: Note, rule: '
   }
   const base = at + (rule === 'mention' ? MENTION_DELAY_MINUTES * 60_000 : 0);
   const ts = iso(at);
+  // Hourly mention roundup: at most one mention email an hour, so a mention waits for the hour since the last one.
+  const hourly = rule === 'mention' ? to.filter((e) => choice(e).mentions_mode === 'hourly') : [];
+  const lastMention: Record<string, string> = {};
+  if (hourly.length) {
+    const { results: lm } = await env.DB.prepare(
+      `SELECT email, MAX(sent_at) AS last FROM email_queue WHERE rule = 'mention' AND sent_as IN ${SENT} AND email IN (${marks(hourly.length)})
+        AND sent_at > ? GROUP BY email`,
+    )
+      .bind(...hourly, iso(at - 60 * 60_000))
+      .all<{ email: string; last: string }>();
+    for (const r of lm) lastMention[r.email] = r.last;
+  }
   const rows = to.map((email) => {
-    // Asks always go right away; only mentions wait for the hour since the last email on this item.
-    const gap = rule === 'mention' && last[email] ? Date.parse(last[email]) + ITEM_GAP_MINUTES * 60_000 : 0;
+    const c = choice(email);
+    // Asks: right away (never held by the hour), or the next twice-a-day slot for people who chose that.
+    if (rule === 'act') return { email, after: c.asks_mode === 'twice' ? nextAsksSlot(at).toISOString() : ts };
+    if (c.mentions_mode === 'hourly')
+      return { email, after: iso(Math.max(at, lastMention[email] ? Date.parse(lastMention[email]) + 60 * 60_000 : 0)) };
+    // Mentions right away: after the wait, and the hour since the last email on this item.
+    const gap = last[email] ? Date.parse(last[email]) + ITEM_GAP_MINUTES * 60_000 : 0;
     return { email, after: iso(Math.max(base, gap)) };
   });
   await env.DB.batch(
@@ -245,11 +268,12 @@ async function flushPerson(env: Env, email: string, at: Date, stale: string, for
           { label: 'email queue sent' },
         )
       : null;
-  // Deactivated since: nothing goes. Mentions switched off since: those don't go. Asks always go.
-  const person = await env.DB.prepare('SELECT active, email_mentions FROM users WHERE email = ?')
-    .bind(email)
-    .first<{ active: number; email_mentions: number }>();
-  const skip = claimed.filter((r) => (person && !person.active) || (r.rule === 'mention' && person && !person.email_mentions));
+  // Deactivated since: nothing goes. Mentions switched off (or moved to a daily/weekly roundup) since: those don't go
+  // here (the roundup reads them from the bell). Asks always go.
+  const person = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first<any>();
+  const choices = emailChoices(person || {});
+  const mentionsHere = ['now', 'hourly'].includes(choices.mentions_mode);
+  const skip = claimed.filter((r) => (person && !person.active) || (r.rule === 'mention' && !mentionsHere));
   await close(
     skip.map((r) => r.id),
     'skipped',
@@ -319,24 +343,38 @@ async function flushPerson(env: Env, email: string, at: Date, stale: string, for
     };
   };
 
+  const list = async (rs: Row[], kind: 'mentions' | 'asks', why?: string): Promise<Message> => ({
+    to: email,
+    toName,
+    ...renderSummary(
+      env,
+      rs.map((r) => ({ note: notes.get(r.id)!, from: from(notes.get(r.id)!) })),
+      kind,
+      why,
+    ),
+    key: `mrq-summary-${await sha(rs.map((r) => r.id).join(','))}`,
+    headers: await listHeaders(env, email, kind === 'mentions' ? 'mentions' : null),
+  });
+
   const out: Outgoing[] = [];
-  for (const g of asks) out.push({ rows: g, as: 'single', message: await one(g, null) });
+  // Asks: one email each; for people who chose "twice a day", the asks due at the slot go together in one email.
+  if (choices.asks_mode === 'twice' && asks.length > 1)
+    out.push({ rows: asks.flat(), as: 'summary', message: await list(asks.flat(), 'asks') });
+  else for (const g of asks) out.push({ rows: g, as: 'single', message: await one(g, null) });
   let allowance = mentionRows.length ? MENTION_DAILY_CAP - (await mentionEmailsToday(env, email, at)) : 0;
-  if (mentionRows.length >= BUNDLE_THRESHOLD) {
+  if (mentionRows.length && choices.mentions_mode === 'hourly') {
+    // Hourly roundup: one email listing the mentions since the last (the queue held them for the hour).
+    out.push({
+      rows: mentionRows,
+      as: 'summary',
+      message: await list(mentionRows, 'mentions', 'You’re getting this because you chose an hourly roundup of mentions.'),
+    });
+  } else if (mentionRows.length >= BUNDLE_THRESHOLD) {
     if (allowance > 0) {
       out.push({
         rows: mentionRows,
         as: 'summary',
-        message: {
-          to: email,
-          toName,
-          ...renderSummary(
-            env,
-            mentionRows.map((r) => ({ note: notes.get(r.id)!, from: from(notes.get(r.id)!) })),
-          ),
-          key: `mrq-summary-${await sha(mentionRows.map((r) => r.id).join(','))}`,
-          headers: await listHeaders(env, email, 'mentions'),
-        },
+        message: await list(mentionRows, 'mentions'),
       });
     } else out.push({ rows: mentionRows, as: 'capped' });
   } else
@@ -355,9 +393,15 @@ async function flushPerson(env: Env, email: string, at: Date, stale: string, for
       continue;
     }
     try {
-      await sendMessages(env, o.as === 'summary' ? 'mention_bundle' : o.rows.find((r) => r.rule === 'act')?.kind || o.rows[0].kind, [
-        o.message,
-      ]);
+      await sendMessages(
+        env,
+        o.as === 'summary'
+          ? o.rows.some((r) => r.rule === 'act')
+            ? 'asks_bundle'
+            : 'mention_bundle'
+          : o.rows.find((r) => r.rule === 'act')?.kind || o.rows[0].kind,
+        [o.message],
+      );
     } catch (e) {
       const msg = String((e as Error)?.message || e).slice(0, 500);
       const giveUp = iso(at.getTime() - GIVE_UP_DAYS * 864e5);
@@ -383,12 +427,23 @@ async function flushPerson(env: Env, email: string, at: Date, stale: string, for
 const pick = (n: Note) => ({ text: n.text, ...(n.quote ? { quote: n.quote } : {}) });
 
 /** One email listing several mentions (BUNDLE_THRESHOLD or more waiting): each with who (avatar), what they said, a link. */
-export function renderSummary(env: Env, items: { note: Note; from?: From }[]) {
+export function renderSummary(env: Env, items: { note: Note; from?: From }[], kind: 'mentions' | 'asks' = 'mentions', whyText?: string) {
   const count = items.length;
   const titles = [...new Set(items.map((x) => x.note.request.title || x.note.request.ref).filter(Boolean))];
-  const subject = `${count} mentions for you: ${titles.slice(0, 2).join(', ')}${titles.length > 2 ? ` and ${titles.length - 2} more` : ''}`;
-  const lead = `You were mentioned ${count} times in the last few minutes. Here they are in one email.`;
-  const why = `You’re getting this because people mentioned you ${count} times close together, so they’re in one email.`;
+  const list = `${titles.slice(0, 2).join(', ')}${titles.length > 2 ? ` and ${titles.length - 2} more` : ''}`;
+  const subject =
+    kind === 'asks' ? `${count} things waiting for you: ${list}` : `${count} mention${count === 1 ? '' : 's'} for you: ${list}`;
+  const lead =
+    kind === 'asks'
+      ? `${count} things are waiting for you to act on. Here they are together, as you chose.`
+      : count === 1
+        ? 'You were mentioned once since the last email.'
+        : `You were mentioned ${count} times. Here they are in one email.`;
+  const why =
+    whyText ||
+    (kind === 'asks'
+      ? 'You’re getting this because you were asked to act, and you chose to get these twice a day.'
+      : `You’re getting this because people mentioned you ${count} times close together, so they’re in one email.`);
   const foot = footerParts(env, why);
   const cards = items
     .map(({ note, from }) => {
@@ -446,127 +501,178 @@ ${body}
 </table></td></tr></table></body></html>`;
 }
 
-// ------------------------------------------------------------------ the daily summary
-
-const DAILY_WHY = 'You’re getting this because you switched on the daily summary.';
+// ------------------------------------------------------------------ roundups (daily and weekly)
 
 /**
- * The daily summary (hourly cron): for each person who switched it on, once a day at (or after) their hour, only on
- * working days 8:00–18:00 Eastern: the unread bell notifications that weren't emailed, and mentions held back by the
- * daily cap, since their last summary (at most the last 24 hours the first time). Nothing to say: no email. `force`
- * ignores the hour, the working hours and today's summary (staging tools, tests). Returns how many went.
+ * Daily and weekly roundups (hourly cron; Settings → Email settings). For each person on a roundup, the kinds that are
+ * due now (alerts.js roundupDue: their hour, Eastern; weekly on their day; "only on working days"): mentions (unread
+ * mention notifications since the last mention roundup) and everything else (unread bell notifications, plus mentions
+ * held back by the daily cap, since the last roundup of it). One email with what is due; never empty. `force` ignores
+ * the time and the once-a-day check (staging tools, tests). Returns how many went.
  */
-export async function sendDailySummaries(env: Env, opts: { at?: Date; force?: boolean; only?: string } = {}) {
+export async function sendRoundups(env: Env, opts: { at?: Date; force?: boolean; only?: string } = {}) {
   if (!emailEnabled(env) && !isStaging(env)) return 0;
   const at = opts.at || new Date();
-  if (!opts.force && !inWorkHours(at)) return 0;
-  const fallbackTz = (await processConfig(env)).final_review_timezone || 'America/New_York';
   const { results: people } = await env.DB.prepare(
-    `SELECT email, name, email_summary_hour, time_zone, email_summary_sent_at, alert_mutes FROM users
-      WHERE active = 1 AND email_summary = 1 AND email_updates = 1 ${opts.only ? 'AND email = ?' : ''} LIMIT 1000`,
+    `SELECT * FROM users WHERE active = 1 AND (email_mentions_mode IN ('daily','weekly') OR email_other_mode IN ('daily','weekly')
+       OR (email_other_mode IS NULL AND email_summary = 1 AND email_updates = 1)) ${opts.only ? 'AND email = ?' : ''} LIMIT 1000`,
   )
     .bind(...(opts.only ? [opts.only] : []))
     .all<any>();
   let sent = 0;
   for (const p of people) {
     try {
-      const tz = validTimezone(p.time_zone) ? p.time_zone : fallbackTz;
-      const local = localParts(at, tz);
-      const sentToday = p.email_summary_sent_at && localParts(p.email_summary_sent_at, tz).ymd === local.ymd;
-      if (!opts.force && (local.hour < Number(p.email_summary_hour ?? 16) || sentToday)) continue;
-      const since = p.email_summary_sent_at || new Date(at.getTime() - 864e5).toISOString();
-      const muted = new Set(kindsIn(parseMutes(p.alert_mutes)));
-      const { results: notes } = await env.DB.prepare(
-        `SELECT n.kind, n.text, n.actor_email, n.action_needed, n.created_at, n.link, r.ref, r.title FROM notifications n
-          LEFT JOIN requests r ON r.id = n.request_id WHERE n.email = ? AND n.read_at IS NULL AND n.created_at > ? ORDER BY n.id LIMIT 200`,
-      )
-        .bind(p.email, since)
-        .all<any>();
-      // Unknown kinds are 'bell' too (emailRule); muted groups only drop plain updates.
-      const bell = notes.filter((x) => emailRule(x.kind) === 'bell' && (x.action_needed || !muted.has(x.kind)));
-      // Mentions over the day's cap (email_queue 'capped'): they wait for this summary.
-      const { results: capped } = await env.DB.prepare(
-        "SELECT note, created_at FROM email_queue WHERE email = ? AND sent_as = 'capped' AND sent_at > ? ORDER BY id LIMIT 100",
-      )
-        .bind(p.email, since)
-        .all<{ note: string; created_at: string }>();
-      const held = capped.map((c) => {
-        const n = JSON.parse(c.note) as Note;
-        return {
-          kind: n.kind,
-          text: n.text,
-          actor_email: n.actor,
-          link: n.link,
-          ref: n.request.ref,
-          title: n.request.title,
-          created_at: c.created_at,
-        };
-      });
-      const items = [...held, ...bell];
-      if (!items.length) continue;
-      // Claim today's summary (null-safe compare with what we read), so two runs never both send it.
-      const claimed = await env.DB.prepare('UPDATE users SET email_summary_sent_at = ? WHERE email = ? AND email_summary_sent_at IS ?')
-        .bind(at.toISOString(), p.email, p.email_summary_sent_at ?? null)
+      const c = emailChoices(p);
+      const due = (mode: string, last: string | null) =>
+        ['daily', 'weekly'].includes(mode) && (opts.force || roundupDue(at, mode, c, last));
+      const mentionsDue = due(c.mentions_mode, p.mentions_roundup_sent_at);
+      const otherDue = due(c.other_mode, p.email_summary_sent_at);
+      if (!mentionsDue && !otherDue) continue;
+      const window = (mode: string) => (mode === 'weekly' ? 7 : 1) * 864e5;
+      const mSince = p.mentions_roundup_sent_at || iso(at.getTime() - window(c.mentions_mode));
+      const oSince = p.email_summary_sent_at || iso(at.getTime() - window(c.other_mode));
+      const unread = async (since: string) =>
+        (
+          await env.DB.prepare(
+            `SELECT n.kind, n.text, n.actor_email, n.action_needed, n.created_at, n.link, r.ref, r.title FROM notifications n
+              LEFT JOIN requests r ON r.id = n.request_id WHERE n.email = ? AND n.read_at IS NULL AND n.created_at > ? ORDER BY n.id LIMIT 300`,
+          )
+            .bind(p.email, since)
+            .all<any>()
+        ).results;
+      const mentions = mentionsDue ? (await unread(mSince)).filter((x) => x.kind === 'mention') : [];
+      let other: any[] = [];
+      if (otherDue) {
+        const muted = new Set(kindsIn(parseMutes(p.alert_mutes)));
+        // Unknown kinds are 'bell' too (emailRule); muted groups only drop plain updates.
+        const bell = (await unread(oSince)).filter((x) => emailRule(x.kind) === 'bell' && (x.action_needed || !muted.has(x.kind)));
+        // Mentions over the day's cap (email_queue 'capped') wait for this roundup, unless mentions have their own.
+        const { results: capped } = mentionsDue
+          ? { results: [] as { note: string; created_at: string }[] }
+          : await env.DB.prepare(
+              "SELECT note, created_at FROM email_queue WHERE email = ? AND sent_as = 'capped' AND sent_at > ? ORDER BY id LIMIT 100",
+            )
+              .bind(p.email, oSince)
+              .all<{ note: string; created_at: string }>();
+        const held = capped.map((x) => {
+          const n = JSON.parse(x.note) as Note;
+          return { kind: n.kind, text: n.text, actor_email: n.actor, link: n.link, ref: n.request.ref, title: n.request.title };
+        });
+        other = [...held, ...bell];
+      }
+      if (!mentions.length && !other.length) continue; // never empty
+      // Claim (null-safe compare with what we read), so two runs never both send it.
+      const stamp = at.toISOString();
+      const sets = [...(mentions.length ? ['mentions_roundup_sent_at = ?'] : []), ...(other.length ? ['email_summary_sent_at = ?'] : [])];
+      const conds = [
+        ...(mentions.length ? ['mentions_roundup_sent_at IS ?'] : []),
+        ...(other.length ? ['email_summary_sent_at IS ?'] : []),
+      ];
+      const claimed = await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE email = ? AND ${conds.join(' AND ')}`)
+        .bind(
+          ...sets.map(() => stamp),
+          p.email,
+          ...(mentions.length ? [p.mentions_roundup_sent_at ?? null] : []),
+          ...(other.length ? [p.email_summary_sent_at ?? null] : []),
+        )
         .run();
       if (!claimed.meta.changes) continue;
-      const names = await namesFor(env, [p.email, ...items.map((x) => x.actor_email)]);
-      const photos = await directoryPhotos(env, [...new Set(items.map((x) => x.actor_email).filter((a: string) => a && a.includes('@')))]);
-      const msg = renderDaily(env, items.slice(0, 50), names, photos, items.length);
+      const all = [...mentions, ...other];
+      const names = await namesFor(env, [p.email, ...all.map((x) => x.actor_email)]);
+      const photos = await directoryPhotos(env, [...new Set(all.map((x) => x.actor_email).filter((a: string) => a && a.includes('@')))]);
+      const weekly = (mentions.length ? c.mentions_mode === 'weekly' : true) && (other.length ? c.other_mode === 'weekly' : true);
+      const msg = renderRoundup(env, { mentions, other }, names, photos, weekly ? 'weekly' : 'daily');
+      const kind = mentions.length && other.length ? 'roundup' : mentions.length ? 'mentions' : 'summary';
       try {
-        await sendMessages(env, 'daily_summary', [
+        await sendMessages(env, weekly ? 'weekly_roundup' : 'daily_summary', [
           {
             to: p.email,
             toName: p.name || names[p.email] || nameFromEmail(p.email),
             ...msg,
-            key: `mrq-daily-${p.email}-${local.ymd}`,
-            headers: await listHeaders(env, p.email, 'summary'),
+            key: `mrq-roundup-${p.email}-${stamp}`,
+            headers: await listHeaders(env, p.email, kind),
           },
         ]);
         sent++;
       } catch (e) {
-        // Not sent: forget the claim so a later hour today tries again.
-        await quietly('daily summary unclaim', () =>
-          env.DB.prepare('UPDATE users SET email_summary_sent_at = ? WHERE email = ? AND email_summary_sent_at = ?')
-            .bind(p.email_summary_sent_at ?? null, p.email, at.toISOString())
+        // Not sent: put the stamps back so a later hour tries again.
+        await quietly('roundup unclaim', () =>
+          env.DB.prepare(
+            'UPDATE users SET mentions_roundup_sent_at = CASE WHEN mentions_roundup_sent_at = ? THEN ? ELSE mentions_roundup_sent_at END, email_summary_sent_at = CASE WHEN email_summary_sent_at = ? THEN ? ELSE email_summary_sent_at END WHERE email = ?',
+          )
+            .bind(stamp, p.mentions_roundup_sent_at ?? null, stamp, p.email_summary_sent_at ?? null, p.email)
             .run(),
         );
-        console.error('daily summary failed', String((e as Error)?.message || e));
+        console.error('roundup failed', String((e as Error)?.message || e));
       }
     } catch (e) {
-      console.error('daily summary', String((e as Error)?.message || e));
+      console.error('roundup', String((e as Error)?.message || e));
     }
   }
-  if (sent) console.log(`daily summaries: ${sent} sent`);
+  if (sent) console.log(`roundups: ${sent} sent`);
   return sent;
 }
+/** Older name. */
+export const sendDailySummaries = sendRoundups;
 
-function renderDaily(env: Env, items: any[], names: Record<string, string>, photos: Record<string, string>, total: number) {
+function renderRoundup(
+  env: Env,
+  parts: { mentions: any[]; other: any[] },
+  names: Record<string, string>,
+  photos: Record<string, string>,
+  period: 'daily' | 'weekly',
+) {
   const appUrl = env.APP_URL || '';
-  const foot = footerParts(env, DAILY_WHY);
-  const subject = `Your daily summary: ${total} update${total === 1 ? '' : 's'} in Marketing requests`;
+  const m = parts.mentions.length;
+  const o = parts.other.length;
+  const why =
+    m && o
+      ? `You’re getting this because you chose a ${period} roundup.`
+      : m
+        ? `You’re getting this because you chose a ${period} roundup of mentions.`
+        : `You’re getting this because you chose a ${period} roundup of everything else.`;
+  const foot = footerParts(env, why);
+  const counts = [...(m ? [`${m} mention${m === 1 ? '' : 's'}`] : []), ...(o ? [`${o} update${o === 1 ? '' : 's'}`] : [])].join(' and ');
+  const subject = `Your ${period} roundup: ${counts} in Marketing requests`;
   const url = (x: any) => (x.link ? `${appUrl}${x.link}` : requestUrl(env, x.ref || ''));
   const who = (x: any) => (x.actor_email && x.actor_email.includes('@') ? names[x.actor_email] || nameFromEmail(x.actor_email) : '');
-  const rows = items
-    .map((x) => {
-      const name = who(x);
-      return `<tr><td width="44" valign="top" style="padding:10px 0">${emailFace(name || 'Yondr', photos[x.actor_email], 32)}</td><td valign="top" style="padding:10px 0;border-bottom:1px solid #E7ECDF">
+  const rows = (items: any[]) =>
+    items
+      .slice(0, 50)
+      .map((x) => {
+        const name = who(x);
+        return `<tr><td width="44" valign="top" style="padding:10px 0">${emailFace(name || 'Yondr', photos[x.actor_email], 32)}</td><td valign="top" style="padding:10px 0;border-bottom:1px solid #E7ECDF">
 <p style="margin:0 0 2px;font-size:12px;color:#4F6B35;font-weight:600">${esc(x.ref || '')}${x.ref ? ' · ' : ''}${esc(x.title || '')}</p>
 <p style="margin:0;font-size:14px;line-height:1.45"><a href="${esc(url(x))}" style="color:#1C300B;text-decoration:none">${byline(name, x.text, true)}</a></p></td></tr>`;
-    })
-    .join('');
-  const more = total > items.length ? `<p style="margin:0 0 16px;font-size:14px">And ${total - items.length} more in the portal.</p>` : '';
+      })
+      .join('');
+  const more = (items: any[]) =>
+    items.length > 50 ? `<p style="margin:0 0 16px;font-size:14px">And ${items.length - 50} more in the portal.</p>` : '';
+  const section = (title: string, items: any[]) =>
+    items.length
+      ? `<h2 style="margin:16px 0 4px;font-size:15px;color:#1C300B">${esc(title)}</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 12px">${rows(items)}</table>${more(items)}`
+      : '';
   const html = shell(
     `<h1 style="margin:0 0 16px;font-family:Fraunces,Georgia,serif;font-weight:500;font-size:24px;line-height:1.25;color:#1C300B">${esc(subject)}</h1>
 <p style="margin:0 0 12px;font-size:16px;line-height:1.5">What happened on your requests that you haven’t seen in the bell yet.</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px">${rows}</table>${more}
+${section('Mentions', parts.mentions)}${section('Updates', parts.other)}
 <a href="${esc(`${appUrl}/`)}" style="display:inline-block;background:#1C300B;color:#F4F9D1;text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:999px">Open Marketing requests</a>`,
     foot.html,
   );
+  const lines = (title: string, items: any[]) =>
+    items.length
+      ? [
+          '',
+          `${title}:`,
+          ...items.slice(0, 50).map((x) => `${x.ref ? `${x.ref}: ` : ''}${byline(who(x), x.text)}\n${url(x)}`),
+          ...(items.length > 50 ? [`And ${items.length - 50} more in the portal.`] : []),
+        ]
+      : [];
   const text = [
     subject,
-    '',
-    ...items.map((x) => `${x.ref ? `${x.ref}: ` : ''}${byline(who(x), x.text)}\n${url(x)}`),
-    ...(total > items.length ? [`And ${total - items.length} more in the portal.`] : []),
+    ...lines('Mentions', parts.mentions),
+    ...lines('Updates', parts.other),
     '',
     `Open Marketing requests: ${appUrl}/`,
     '',

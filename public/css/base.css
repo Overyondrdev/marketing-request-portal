@@ -1719,7 +1719,30 @@ details.faq p {
   margin-bottom: 28px;
 }
 
-/* ---------------------------------------------------------------- Settings → Email and alerts */
+/* ---------------------------------------------------------------- Settings → Email settings */
+.prefs-row {
+  display: grid;
+  gap: 4px;
+}
+.prefs-row .field {
+  display: grid;
+  grid-template-columns: minmax(130px, 180px) minmax(0, 260px);
+  align-items: center;
+  gap: 12px;
+}
+.prefs-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+.prefs-row .hint {
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .prefs-row .field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
 .prefs {
   border: 0;
   padding: 0;
@@ -1742,7 +1765,7 @@ details.faq p {
   flex-wrap: wrap;
   gap: 12px;
   align-items: end;
-  padding-left: 58px;
+  padding-left: 0;
 }
 .prefs-when[hidden] {
   display: none;

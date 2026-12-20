@@ -41,7 +41,7 @@ import { assistBrief, assistStatus } from './api/assist';
 import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
 import { finalReviewRun, FINAL_REVIEW_CRON } from './lib/final-review';
-import { EMAIL_QUEUE_CRON, flushEmailQueue, sendDailySummaries } from './lib/email-queue';
+import { EMAIL_QUEUE_CRON, flushEmailQueue, sendRoundups } from './lib/email-queue';
 import { handleUnsubscribe, UNSUBSCRIBE_PATH } from './lib/unsubscribe';
 import { finalReviewSettings } from './lib/requests';
 import { identify } from './lib/access';
@@ -277,8 +277,8 @@ export default {
       // Also hourly: fill in vertical and department from the staff directory where nobody chose them (the first run
       // after the Dec 2026 deploy is the one-time backfill; audited; never over a person's, an admin's or an import's).
       await syncPlacements(env).catch((e) => console.error('vertical/department sync failed', e));
-      // Also hourly: the daily summary emails, for people who switched them on, at their hour (README "Emails").
-      await sendDailySummaries(env).catch((e) => console.error('daily summaries failed', e));
+      // Also hourly: the daily and weekly roundup emails, for people who chose them, at their hour (README "Emails").
+      await sendRoundups(env).catch((e) => console.error('roundups failed', e));
       return;
     }
     // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).

@@ -8,7 +8,7 @@ import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { emailEnabled, muteFilter } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
 import { emailPrefs, ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
-import { SUMMARY_HOURS, parseMutes } from '../../public/js/shared/alerts.js';
+import { ASKS_MODES, MENTIONS_MODES, OTHER_MODES, ROUNDUP_HOURS, parseMutes } from '../../public/js/shared/alerts.js';
 import { validTimezone } from '../../public/js/shared/final-review.js';
 import { usualDays } from './requests';
 import { profileOf } from '../lib/profile';
@@ -71,26 +71,35 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if ('region' in b) set('region', str(b.region, 60) || null);
   if (b.profile_confirmed === true) set('profile_confirmed_at', now());
   if ('email_updates' in b) set('email_updates', b.email_updates ? 1 : 0);
-  // Settings → Email and alerts (README "Emails"). Each field optional; unknown bell groups are dropped.
+  // Settings → Email settings (README "Emails"; alerts.js). Each field optional; unknown bell groups are dropped. The
+  // older booleans (mentions, summary, summary_hour) are still accepted and mapped onto the choices.
   if (b.email_prefs && typeof b.email_prefs === 'object') {
     const p = b.email_prefs;
-    if ('mentions' in p) set('email_mentions', p.mentions ? 1 : 0);
-    // 'asks' is ignored: being asked to act is always emailed (the platform's email rule).
-    if ('summary' in p) {
-      set('email_summary', p.summary ? 1 : 0);
-      // Switching the summary on also switches the old "updates" flag back on (it gates the summary).
-      if (p.summary && !('email_updates' in b)) set('email_updates', 1);
+    const mode = (v: unknown, modes: { id: string }[], what: string) => {
+      if (!modes.some((m) => m.id === v)) fail(400, `Choose how to get ${what}.`);
+      return v as string;
+    };
+    if ('mentions' in p && !('mentions_mode' in p)) set('email_mentions_mode', p.mentions ? 'now' : 'off');
+    if ('summary' in p && !('other_mode' in p)) set('email_other_mode', p.summary ? 'daily' : 'off');
+    if ('summary_hour' in p && !('roundup_hour' in p)) p.roundup_hour = p.summary_hour;
+    // Asked to act is never off: 'now' or 'twice'. A plain { asks: false } is ignored.
+    if ('asks_mode' in p) set('email_asks_mode', mode(p.asks_mode, ASKS_MODES, 'emails asking you to act'));
+    if ('mentions_mode' in p) set('email_mentions_mode', mode(p.mentions_mode, MENTIONS_MODES, 'mentions'));
+    if ('other_mode' in p) set('email_other_mode', mode(p.other_mode, OTHER_MODES, 'everything else'));
+    // A roundup switched on also switches the old "Email me updates" flag back on (off still means bell only).
+    if ((('other_mode' in p && p.other_mode !== 'off') || (p.summary && !('other_mode' in p))) && !('email_updates' in b))
+      set('email_updates', 1);
+    if ('roundup_hour' in p) {
+      const h = Number(p.roundup_hour);
+      if (!ROUNDUP_HOURS.includes(h)) fail(400, 'Choose a roundup time between 8 am and 6 pm Eastern.');
+      set('roundup_hour', h);
     }
-    if ('summary_hour' in p) {
-      const h = Number(p.summary_hour);
-      if (!SUMMARY_HOURS.includes(h)) fail(400, 'Choose an hour between 8 am and 5 pm for the daily summary.');
-      set('email_summary_hour', h);
+    if ('roundup_day' in p) {
+      const d = Number(p.roundup_day);
+      if (!Number.isInteger(d) || d < 0 || d > 6) fail(400, 'Choose a day for the weekly roundup.');
+      set('roundup_day', d);
     }
-    if ('time_zone' in p) {
-      const tz = p.time_zone ? String(p.time_zone) : '';
-      if (tz && !validTimezone(tz)) fail(400, 'That time zone isn’t one we know.');
-      set('time_zone', tz || null);
-    }
+    if ('roundup_workdays' in p) set('roundup_workdays', p.roundup_workdays ? 1 : 0);
     if ('mutes' in p) set('alert_mutes', JSON.stringify(parseMutes(Array.isArray(p.mutes) ? p.mutes : [])));
   }
   if ('tour_done' in b) set('tour_done_at', b.tour_done ? now() : null);

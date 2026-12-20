@@ -307,26 +307,44 @@ linking to the comment (`/requests/MR-…#c-<id>`). Replies go to the commenter.
 - Deactivated people get nothing; people who switched mentions off get no mention emails (checked when queued and
   again when sent).
 
-**The daily summary** (optional, off by default): the hourly cron sends each person who switched it on one email a
-working day, at or after their chosen hour (8 am–5 pm) in their time zone and only between 8:00 and 18:00 Eastern,
-listing their **unread** bell notifications that weren't emailed, and mentions held back by the daily cap (only when
-there are some; muted groups' plain updates left out). `users.email_summary_sent_at` makes it once a day; a failed send
-is retried in a later hour.
+**Each person's choices** (owner, 20 Dec 2026: "give them options in their profile for how they want to receive emails
+and how frequently so that it's not a one size fits all"; handbook 06 "Email settings: each person chooses"). **Settings
+→ Email settings** (`/settings#email`; linked from the avatar menu, Your profile and every email's footer;
+`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`, migration `0019_email_choices.sql`):
 
-**Settings → Email settings** (`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`):
+| Kind            | Choices (default first)                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Asked to act    | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days). Never off                           |
+| Mentioned       | Email right away (after 10 minutes, bundled) · Hourly roundup · Daily roundup · Weekly roundup · Off (bell only) |
+| Everything else | Off (bell only) · Daily roundup · Weekly roundup                                                                 |
 
-- Emails: _Asked to act_ (always on, locked, with the reason), _Mentions_ (on), _Daily summary_ (off) with its time
-  (8:00 am–5:00 pm, default 4:00 pm) and time zone (default: the browser's). `email_prefs.asks` is always `true`;
-  `users.email_asks` is no longer read.
-- In-app alerts (the bell), per group: Asks to act and Mentions (always on); Comments and answers, Progress and
-  decisions, Assignments and following, Reminders, Media releases, Your profile and role (on; turn off to hide their
-  plain updates, `users.alert_mutes`). Anything that needs you to act always shows.
-- Backwards compatible: `users.email_updates` (the old "Email me updates") still works; off also means no daily summary.
-  `GET /api/me` returns `me.email_prefs`.
+- `email_prefs`: `asks_mode` (`now`/`twice`), `mentions_mode` (`now`/`hourly`/`daily`/`weekly`/`off`), `other_mode`
+  (`off`/`daily`/`weekly`), `roundup_hour` (8–18 Eastern, default 9), `roundup_day` (0–6, default 1 = Monday),
+  `roundup_workdays` (default on), `mutes`; plus read-only `mentions`, `asks`, `summary` for older pages. The older
+  booleans (`mentions`, `summary`, `summary_hour`) are still accepted on `PATCH` and mapped.
+- **Twice a day**: an ask is queued for the next 9:00 or 14:00 Eastern working-day slot (`nextAsksSlot`); the asks due
+  then go together in one email ("N things waiting for you"). Reminders stay at 2 and 5 working days.
+- **Hourly roundup** (mentions): the queue holds a mention until an hour after the last mention email, then sends one
+  email listing all waiting mentions (no 10-a-day cap: at most one an hour anyway).
+- **Daily / weekly roundups** (`sendRoundups`, the hourly cron; `roundupDue`): at or after the person's hour (Eastern),
+  weekly on their day, not at the weekend unless they switched "Only on working days" off; once a day at most. One email
+  with a Mentions section (unread mention notifications since the last mention roundup) and/or an Updates section
+  (unread bell notifications, plus mentions held back by the daily cap, since the last). Never empty. A person on a
+  roundup gets no separate emails for that kind. `users.mentions_roundup_sent_at` / `email_summary_sent_at` make each
+  once per period; a failed send is retried in a later hour.
+- **Subscribe** = picking an email or roundup here. **Unsubscribe** = the one-click link: `mentions` → Mentioned Off,
+  `summary` → Everything else Off, `roundup` (a roundup email with both) → both roundups Off. Asks: the link opens Email
+  settings.
+- **Older choices map over** without rewriting data (`emailChoices()`): `email_mentions = 0` → Mentioned Off;
+  `email_summary = 1` at `email_summary_hour` → Everything else Daily at that hour (outside 8–18: 9:00);
+  `email_updates = 0` (the old "Email me updates" off) → Everything else Off. `users.email_asks` is not read.
+- In-app alerts (the bell), per group, in their own card: Asks to act and Mentions (always on); Comments and answers,
+  Progress and decisions, Assignments and following, Reminders, Media releases, Your profile and role (on; turn off to
+  hide their plain updates, `users.alert_mutes`). Anything that needs you to act always shows.
 
 **Staging:** the 5-minute cron runs there too (into the Outbox, which also keeps each email's headers). The Outbox page
 shows what is waiting and has **Send what's waiting now**; CI: `POST /__staging/emails` (CI key) `{ action: 'flush' }`
-or `{ action: 'summary', email? }`.
+or `{ action: 'summary', email? }` (the roundups now, whatever the time).
 
 ## Roles
 

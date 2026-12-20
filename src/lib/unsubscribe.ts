@@ -5,9 +5,11 @@
 //     email is switched off for that person. Asks to act can't be switched off, so their header only opens Settings.
 //   - The link needs no sign-in (mail apps POST without cookies): the HMAC signature over the person and the kind is the
 //     only thing that lets it change anything, and all it can do is switch that one optional email off. GET never
-//     changes anything (link scanners open links): it shows a page with a button that POSTs.
+//     changes anything (link scanners open links): it shows a page with a button that POSTs. A bad token: 400. A plain
+//     visit with no token: a redirect to Email settings.
 //   - The key: UNSUBSCRIBE_SECRET if set, else the RESEND_API_KEY (production) or the staging test-session key
 //     (staging), each with its own prefix. Rotating that key only makes old links show "this link has expired".
+//   - Kinds: 'mentions' (mentions → Off), 'summary' (everything else → Off), 'roundup' (a roundup email with both).
 
 import { OPTIONAL_EMAILS } from '../../public/js/shared/alerts.js';
 
@@ -71,7 +73,11 @@ export async function listHeaders(env: Env, email: string, optional: string | nu
   return { 'List-Unsubscribe': `<${one}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
 }
 
-const LABEL: Record<string, string> = { mentions: 'emails when someone @mentions you', summary: 'the daily summary email' };
+const LABEL: Record<string, string> = {
+  mentions: 'emails when someone @mentions you',
+  summary: 'roundup emails of everything else',
+  roundup: 'these roundup emails',
+};
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
@@ -97,8 +103,10 @@ export async function handleUnsubscribe(request: Request, env: Env): Promise<Res
   const kind = url.searchParams.get('k') || '';
   const sig = url.searchParams.get('s') || '';
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
+  // A plain visit (no token, e.g. an ask's link): Email settings, where the person signs in as usual.
+  if (request.method !== 'POST' && !url.search) return new Response(null, { status: 302, headers: { location: settingsUrl(env) } });
   if (!(await verifyUnsubscribe(env, email, kind, sig)))
-    return page(env, 'This link has expired', '<p style="margin:0">Change which emails you get in Email settings instead.</p>', 403);
+    return page(env, 'This link has expired', '<p style="margin:0">Change which emails you get in Email settings instead.</p>', 400);
   if (request.method !== 'POST')
     return page(
       env,
@@ -107,8 +115,16 @@ export async function handleUnsubscribe(request: Request, env: Env): Promise<Res
 <form method="post" action="${esc(url.pathname + url.search)}"><input type="hidden" name="List-Unsubscribe" value="One-Click">
 <button type="submit" style="background:#1C300B;color:#F4F9D1;border:0;border-radius:999px;padding:12px 20px;font-weight:700;font-size:15px;cursor:pointer">Stop these emails</button></form>`,
     );
-  const col = kind === 'mentions' ? 'email_mentions' : 'email_summary';
-  await env.DB.prepare(`UPDATE users SET ${col} = 0 WHERE email = ?`).bind(email).run();
+  // That kind to Off (the older columns too, so nothing maps it back on). 'roundup' (a roundup email with both): the
+  // roundup of everything else off, and mentions off when they were in a daily or weekly roundup.
+  const sql =
+    kind === 'mentions'
+      ? "UPDATE users SET email_mentions_mode = 'off', email_mentions = 0 WHERE email = ?"
+      : kind === 'summary'
+        ? "UPDATE users SET email_other_mode = 'off', email_summary = 0 WHERE email = ?"
+        : `UPDATE users SET email_other_mode = 'off', email_summary = 0,
+             email_mentions_mode = CASE WHEN email_mentions_mode IN ('daily','weekly') THEN 'off' ELSE email_mentions_mode END WHERE email = ?`;
+  await env.DB.prepare(sql).bind(email).run();
   console.log(`email: one-click unsubscribe from ${kind}`);
   return page(
     env,

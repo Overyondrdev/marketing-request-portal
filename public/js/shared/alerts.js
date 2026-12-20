@@ -1,4 +1,4 @@
-import { isWorkingDay, localParts } from './final-review.js';
+import { isWorkingDay, localParts, zonedTime } from './final-review.js';
 
 // Which notifications are emailed, and which bell group each belongs to. Pure and shared by the Worker
 // (src/lib/notify.ts, src/lib/email-queue.ts, src/cron.ts) and the page (Settings → Email settings).
@@ -123,11 +123,97 @@ export function inWorkHours(at) {
 /** The Eastern calendar day of an instant (the day the mention cap counts). */
 export const workDay = (at) => localParts(at, WORK_HOURS.tz).ymd;
 
-/** Hours a person can pick for the daily summary (it only goes out in working hours). */
-export const SUMMARY_HOURS = Array.from({ length: WORK_HOURS.end - WORK_HOURS.start }, (_, i) => WORK_HOURS.start + i);
+// ------------------------------------------------------------------ each person's choices
+// Settings → Email settings (owner, 20 Dec 2026: "give them options in their profile for how they want to receive emails
+// and how frequently so that it's not a one size fits all"; handbook 06 "Email settings: each person chooses").
 
-/** Which optional email setting a one-click unsubscribe turns off: 'mentions' | 'summary'. Asks have none. */
-export const OPTIONAL_EMAILS = ['mentions', 'summary'];
+/** Asked to act: never off. 'now' = right away; 'twice' = together at 9:00 and 14:00 Eastern on working days. */
+export const ASKS_MODES = [
+  { id: 'now', label: 'Email right away', hint: 'Each ask as it happens.' },
+  { id: 'twice', label: 'Email twice a day', hint: 'Together at 9:00 am and 2:00 pm Eastern, on working days.' },
+];
+/** Mentioned. */
+export const MENTIONS_MODES = [
+  { id: 'now', label: 'Email right away', hint: 'After 10 minutes; three or more come as one email.' },
+  { id: 'hourly', label: 'Hourly roundup', hint: 'At most one email an hour, listing the mentions since the last.' },
+  { id: 'daily', label: 'Daily roundup', hint: 'One email a day at your time.' },
+  { id: 'weekly', label: 'Weekly roundup', hint: 'One email a week on your day and time.' },
+  { id: 'off', label: 'Off (bell only)', hint: 'No emails; mentions stay in the bell.' },
+];
+/** Everything else. */
+export const OTHER_MODES = [
+  { id: 'off', label: 'Off (bell only)', hint: 'Status changes, comments and the rest stay in the bell.' },
+  { id: 'daily', label: 'Daily roundup', hint: 'One email a day listing what you haven’t seen in the bell.' },
+  { id: 'weekly', label: 'Weekly roundup', hint: 'One email a week listing what you haven’t seen in the bell.' },
+];
+export const ASKS_SLOTS = [9, 14];
+/** Hours a person can pick for a roundup (Eastern): 8:00–18:00. */
+export const ROUNDUP_HOURS = Array.from({ length: WORK_HOURS.end - WORK_HOURS.start + 1 }, (_, i) => WORK_HOURS.start + i);
+export const SUMMARY_HOURS = ROUNDUP_HOURS; // older name
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** The defaults: the rule (asks right away, mentions right away, everything else bell only; roundups Monday/daily 9:00). */
+export const EMAIL_DEFAULTS = {
+  asks_mode: 'now',
+  mentions_mode: 'now',
+  other_mode: 'off',
+  roundup_hour: 9,
+  roundup_day: 1,
+  roundup_workdays: true,
+};
+
+/**
+ * A users row → the person's choices. Choices saved before these columns existed map over: mentions switched off →
+ * 'off'; the daily summary on at hour H → everything else 'daily' at H (clamped into 8–18, else 9). Pure.
+ */
+export function emailChoices(row) {
+  const pick = (v, modes, fallback) => (modes.some((m) => m.id === v) ? v : fallback);
+  const legacySummary = !!row?.email_summary && row?.email_updates !== 0;
+  const legacyHour = Number(row?.email_summary_hour);
+  const hour = Number(row?.roundup_hour ?? (legacySummary && ROUNDUP_HOURS.includes(legacyHour) ? legacyHour : NaN));
+  const day = row?.roundup_day == null ? NaN : Number(row.roundup_day);
+  return {
+    asks_mode: pick(row?.email_asks_mode, ASKS_MODES, 'now'),
+    mentions_mode: pick(row?.email_mentions_mode, MENTIONS_MODES, row?.email_mentions === 0 ? 'off' : 'now'),
+    other_mode: row?.email_updates === 0 ? 'off' : pick(row?.email_other_mode, OTHER_MODES, legacySummary ? 'daily' : 'off'),
+    roundup_hour: ROUNDUP_HOURS.includes(hour) ? hour : EMAIL_DEFAULTS.roundup_hour,
+    roundup_day: Number.isInteger(day) && day >= 0 && day <= 6 ? day : EMAIL_DEFAULTS.roundup_day,
+    roundup_workdays: row?.roundup_workdays === 0 ? false : true,
+  };
+}
+
+/** The next "twice a day" slot for asks at or after `at`: 9:00 or 14:00 Eastern on a working day. Returns a Date. */
+export function nextAsksSlot(at) {
+  const t = new Date(at).getTime();
+  let { ymd } = localParts(t, WORK_HOURS.tz);
+  for (let i = 0; i < 10; i++) {
+    if (isWorkingDay(ymd))
+      for (const h of ASKS_SLOTS) {
+        const slot = zonedTime(ymd, h, WORK_HOURS.tz).getTime();
+        if (slot >= t) return new Date(slot);
+      }
+    const d = new Date(ymd + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 1);
+    ymd = d.toISOString().slice(0, 10);
+  }
+  return new Date(t);
+}
+
+/**
+ * Is a daily or weekly roundup due at `at` (Eastern), given when the last one went? Due once its hour has come on a day
+ * it may go (weekly: the chosen weekday; "only on working days": not at the weekend), and none went that day. Pure.
+ */
+export function roundupDue(at, mode, choices, lastSent) {
+  if (mode !== 'daily' && mode !== 'weekly') return false;
+  const { ymd, hour } = localParts(at, WORK_HOURS.tz);
+  if (hour < choices.roundup_hour) return false;
+  if (choices.roundup_workdays && !isWorkingDay(ymd)) return false;
+  if (mode === 'weekly' && new Date(ymd + 'T12:00:00Z').getUTCDay() !== choices.roundup_day) return false;
+  return !(lastSent && localParts(lastSent, WORK_HOURS.tz).ymd === ymd);
+}
+
+/** What a one-click unsubscribe can turn off: mentions, everything else ('summary'), or a roundup email (both). */
+export const OPTIONAL_EMAILS = ['mentions', 'summary', 'roundup'];
 
 /** 'mention' | 'act' | 'bell' for a notification kind. Unknown kinds are 'bell'. */
 export function emailRule(kind) {
@@ -160,9 +246,6 @@ export function parseMutes(v) {
   }
   return Array.isArray(list) ? [...new Set(list.filter((g) => MUTABLE_GROUPS.includes(g)))] : [];
 }
-
-/** The defaults for a new person: calm. */
-export const EMAIL_DEFAULTS = { mentions: true, asks: true, summary: false, summary_hour: 16 }; // asks: always on
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

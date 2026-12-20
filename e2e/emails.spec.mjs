@@ -1,7 +1,7 @@
 // The platform's email rule (README "Emails"), in a real browser against staging: an approval request is emailed at
 // once; an @mention from the comment box waits, then is emailed with who wrote it, why, the Email settings link and a
 // one-click List-Unsubscribe; three mentions become one email; Settings → Email settings (asks locked on) saves the
-// choices, at 1280 and 375 px; the daily summary lists what wasn't emailed. Staging writes email to the Outbox; the
+// choices, at 1280 and 375 px; the daily roundup lists what wasn't emailed. Staging writes email to the Outbox; the
 // 5-minute cron sends the queue there, and /__staging/emails (CI key) sends it now. SHOTS_DIR=… saves screenshots.
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -94,48 +94,70 @@ test('three mentions close together become one email listing them', async ({ bro
   await sam.context().close();
 });
 
-test('Settings → Email settings: asks locked on, calm defaults, and the choices are saved (1280 and 375 px)', async ({ browser }) => {
+test('Settings → Email settings: three choices, roundup fields only when needed, saved (1280 and 375 px)', async ({ browser }) => {
   for (const width of [1280, 375]) {
     const casey = await pageAs(browser, P.casey, { viewport: { width, height: 900 } });
-    await casey.goto('/settings');
+    await casey.goto('/settings#email');
     await settle(casey);
     await expect(casey.getByRole('heading', { name: 'Email settings' })).toBeVisible();
-    const summary = casey.getByRole('switch', { name: 'Daily summary', exact: true });
+    const asks = casey.getByLabel('Asked to act');
+    const mentions = casey.getByLabel('Mentioned');
+    const other = casey.getByLabel('Everything else');
+    const time = casey.getByLabel('Roundup time (Eastern)');
     if (width === 1280) {
-      await expect(casey.getByRole('switch', { name: 'Mentions', exact: true })).toBeChecked();
-      const asks = casey.getByRole('switch', { name: 'Asked to act (always on)' });
-      await expect(asks).toBeChecked();
-      await expect(asks).toBeDisabled();
-      await expect(casey.getByText('work would stall without them')).toBeVisible();
-      await expect(summary).not.toBeChecked();
-      await expect(casey.getByRole('switch', { name: 'Mentions (always on)' })).toBeDisabled();
-      await summary.check({ force: true });
-      await casey.getByLabel('Send it at').selectOption({ label: '8:00 am' });
+      // The rule's defaults.
+      await expect(asks).toHaveValue('now');
+      await expect(mentions).toHaveValue('now');
+      await expect(other).toHaveValue('off');
+      await expect(casey.getByText('Never off: work would stall without these.')).toBeVisible();
+      await expect(asks.locator('option')).toHaveText(['Email right away', 'Email twice a day']);
+      await expect(time).toBeHidden();
+      await other.selectOption('weekly');
+      await expect(time).toBeVisible();
+      await expect(casey.getByLabel('Weekly on')).toBeVisible();
+      await other.selectOption('daily');
+      await expect(casey.getByLabel('Weekly on')).toBeHidden();
+      await time.selectOption({ label: '8:00 am' });
+      await mentions.selectOption('hourly');
+      await expect(casey.getByText('At most one email an hour')).toBeVisible();
       await casey.getByRole('switch', { name: 'Progress and decisions' }).uncheck({ force: true });
       await casey.getByRole('button', { name: 'Save settings' }).click();
       await expect(casey.getByText('Settings saved.')).toBeVisible();
       const me = (await (await casey.context().request.get('/api/me')).json()).me;
-      expect(me.email_prefs).toMatchObject({ mentions: true, asks: true, summary: true, summary_hour: 8, mutes: ['progress'] });
+      expect(me.email_prefs).toMatchObject({
+        asks_mode: 'now',
+        mentions_mode: 'hourly',
+        other_mode: 'daily',
+        roundup_hour: 8,
+        mutes: ['progress'],
+      });
       await casey.reload();
       await settle(casey);
     }
-    await expect(summary).toBeChecked();
-    await expect(casey.getByLabel('Send it at')).toBeVisible();
+    await expect(other).toHaveValue('daily');
+    await expect(time).toBeVisible();
     await expectCleanLayout(casey, `settings at ${width}px`, OPTS);
-    await shot(casey, `settings-email-alerts-${width}`);
+    await shot(casey, `settings-email-${width}`);
     await casey.context().close();
   }
+  // Back to the defaults for the other tests.
+  const casey = await pageAs(browser, P.casey);
+  await casey.context().request.patch('/api/me', {
+    headers: H,
+    data: { email_prefs: { mentions_mode: 'now', other_mode: 'off', roundup_hour: 9, mutes: [] } },
+  });
+  await casey.context().close();
 });
 
-test('the daily summary lists what wasn’t emailed', async ({ browser }) => {
+test('the daily roundup lists what wasn’t emailed', async ({ browser }) => {
   const morgan = await pageAs(browser, P.morgan);
-  await morgan.context().request.patch('/api/me', { headers: H, data: { email_prefs: { summary: true } } });
+  await morgan.context().request.patch('/api/me', { headers: H, data: { email_prefs: { other_mode: 'daily' } } });
   const res = await (await ci(morgan, { action: 'summary', email: P.morgan })).json();
   expect(res.sent).toBe(1);
   const mail = (await outbox(morgan, P.morgan)).find((m) => m.kind === 'daily_summary');
-  expect(mail.subject).toMatch(/^Your daily summary: \d+ updates? in Marketing requests$/);
+  expect(mail.subject).toMatch(/^Your daily roundup: \d+ updates? in Marketing requests$/);
   expect(mail.text).toContain('Sam Requester commented.');
-  expect(mail.text).toContain('You’re getting this because you switched on the daily summary.');
+  expect(mail.text).toContain('You’re getting this because you chose a daily roundup of everything else.');
   expect(JSON.parse(mail.headers)['List-Unsubscribe']).toContain('k=summary');
   await morgan.goto(`/__staging/outbox/${mail.id}`);
   await shot(morgan, 'email-daily-summary');
