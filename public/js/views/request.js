@@ -1039,6 +1039,29 @@ ${replies[q.id] || ''}</textarea>
     return parts.map((p, i) => (i % 2 ? html`<a href="${p}" target="_blank" rel="noopener noreferrer">${p}</a>` : p));
   }
 
+  /** A message with its links, and the people it @mentions highlighted (comments.mentions, worked out by the Worker). */
+  function messageText(c) {
+    let list = [];
+    try {
+      list = JSON.parse(c.mentions || '[]');
+    } catch {
+      list = [];
+    }
+    const forms = [...new Set(list.flatMap((e) => [nm(e), e, e.split('@')[0], first(nm(e))]).filter(Boolean))].sort(
+      (a, b) => b.length - a.length,
+    );
+    if (!forms.length) return linkify(c.body);
+    const re = new RegExp(`(@(?:${forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))(?![\\w-])`, 'gi');
+    return linkify(c.body).map((p) =>
+      typeof p === 'string' ? p.split(re).map((q, i) => (i % 2 ? html`<span class="mention">${q}</span>` : q)) : p,
+    );
+  }
+
+  /** People who may be @mentioned in this message (internal notes: the marketing team only). */
+  function mentionList() {
+    return (d.mentionable || []).filter((p) => composer.mode !== 'internal' || p.team);
+  }
+
   function canChange(c) {
     return c.author_email === me().email && c.kind !== 'system' && Date.now() - Date.parse(c.created_at) < 24 * 3600e3;
   }
@@ -1075,7 +1098,7 @@ ${replies[q.id] || ''}</textarea>
             >${ago(c.created_at)}${c.edited_at ? ' · edited' : ''}</time
           >
         </div>
-        <div class="msg-body rq-pre">${linkify(c.body)}</div>
+        <div class="msg-body rq-pre">${messageText(c)}</div>
         ${canChange(c) ? html`<div class="msg-tools"><button type="button" class="link-btn tiny" data-act="edit-msg" data-id="${c.id}">Edit</button><button type="button" class="link-btn tiny" data-act="del-msg" data-id="${c.id}">Delete</button></div>` : ''}
         ${
           replies.length
@@ -1128,7 +1151,7 @@ ${replies[c.id] || ''}</textarea>
     const modeBtn = (m, label, ic) =>
       html`<button type="button" aria-pressed="${composer.mode === m}" data-act="mode" data-mode="${m}">${icon(ic, 15)}${label}</button>`;
     const placeholder = {
-      comment: 'Write a comment for everyone on this request…',
+      comment: 'Write a comment for everyone on this request… @mention someone to email them.',
       question: 'Ask a clear question. They get an email.',
       internal: 'Only the marketing team sees internal notes.',
     }[composer.mode];
@@ -1166,7 +1189,18 @@ ${replies[c.id] || ''}</textarea>
           <textarea class="textarea" id="composer-text" rows="3" maxlength="10000" placeholder="${placeholder}" data-composer-text>
 ${composer.text}</textarea>
           <div class="spread composer-foot">
-            <span class="tiny muted">${isMac() ? '⌘' : 'Ctrl'} + Enter to send</span>
+            <span class="btn-row">
+              ${
+                mentionList().length
+                  ? html`<label class="visually-hidden" for="composer-mention">Mention someone</label
+                      ><select class="select sm composer-mention" id="composer-mention" data-mention>
+                        <option value="">@ Mention someone…</option>
+                        ${mentionList().map((p) => html`<option value="${p.name}">${p.name}</option>`)}
+                      </select>`
+                  : ''
+              }
+              <span class="tiny muted">${isMac() ? '⌘' : 'Ctrl'} + Enter to send</span>
+            </span>
             <button type="submit" class="btn sm primary">
               ${{ comment: 'Comment', question: 'Ask', internal: 'Add note' }[composer.mode]}
             </button>
@@ -1806,6 +1840,21 @@ ${composer.text}</textarea>
 
   function onChange(e) {
     const t = e.target;
+    if (t.matches('[data-mention]')) {
+      // Put "@Name " where the cursor is; they get an email (README "Emails").
+      const box = document.getElementById('composer-text');
+      if (box && t.value) {
+        const at = box.selectionStart ?? box.value.length;
+        const before = box.value.slice(0, at);
+        const insert = `${before && !/\s$/.test(before) ? ' ' : ''}@${t.value} `;
+        box.value = before + insert + box.value.slice(box.selectionEnd ?? at);
+        composer.text = box.value;
+        box.focus();
+        box.setSelectionRange(at + insert.length, at + insert.length);
+      }
+      t.value = '';
+      return;
+    }
     if (t.matches('[data-q-to]')) composer.to = t.value;
     else if (t.matches('[data-q-block]')) composer.blocking = t.checked;
     else if (t.matches('[data-due]')) {

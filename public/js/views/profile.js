@@ -35,6 +35,7 @@ export default async function profile(main) {
               <h1>Your profile</h1>
               <p class="lede">
                 Every request you make shows who asked and where you work, so marketing can pitch it right, and your manager approves it.
+                Choose which emails you get, and how often, in <a href="/settings#email" data-link>Email settings</a>.
               </p>
             </div>
           </div>

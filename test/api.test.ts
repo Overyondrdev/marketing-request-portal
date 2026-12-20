@@ -1,5 +1,6 @@
 // The API end to end, inside the Workers runtime with a local D1 and R2.
-import { exports } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
+import { flushEmailQueue } from '../src/lib/email-queue';
 import { describe, expect, it, beforeAll, vi } from 'vitest';
 
 const worker = (exports as unknown as { default: { fetch(r: Request): Promise<Response> } }).default;
@@ -187,9 +188,12 @@ describe('request lifecycle', () => {
   });
 
   it('emails the approver through Resend, one private message each, replying to the requester', async () => {
+    await flushEmailQueue(env as unknown as Env, { force: true }); // what earlier tests left waiting
     sent.length = 0;
     const ref = await submittedDeck();
-    await new Promise((r) => setTimeout(r, 50)); // email is sent in waitUntil
+    await new Promise((r) => setTimeout(r, 50)); // queued in waitUntil
+    // Approval requests wait in the email queue for the summary window (README "Emails"); send them now.
+    await flushEmailQueue(env as unknown as Env, { force: true });
     const call = sent.find((c) => c.body.some((m: any) => m.to[0].includes(MGR)));
     expect(call?.url).toBe('https://api.resend.com/emails/batch');
     expect(call?.headers.get('authorization')).toBe('Bearer re_test_key');

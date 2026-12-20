@@ -82,8 +82,12 @@
   // Reminders: approvals waiting, proofs waiting for review, due soon and overdue work. Weekdays 14:05 and 19:05 UTC
   // (9:05 and 14:05 US Eastern in winter).
   // Final review (src/lib/final-review.ts): hourly, on the hour. It closes the veto windows that are due and sends the
-  // daily email at the send hour in the settings' time zone (worked out per run, so daylight saving time needs nothing).
-  "triggers": { "crons": ["5 14,19 * * 1-5", "0 * * * *"] },
+  // daily email at the send hour in the settings' time zone (worked out per run, so daylight saving time needs nothing),
+  // and the daily summary emails (src/lib/email-queue.ts).
+  // Email queue (src/lib/email-queue.ts, README "Emails"): every 5 minutes, the emails that are due: mentions after their
+  // 10-minute wait (three or more as one email), and anything held by the one-email-per-request-per-hour limit. Asks to
+  // act are sent at once, not by this cron.
+  "triggers": { "crons": ["5 14,19 * * 1-5", "0 * * * *", "*/5 * * * *"] },
 
   "observability": { "enabled": true },
   "upload_source_maps": true,
@@ -135,8 +139,8 @@
         { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" },
       ],
       "ai": { "binding": "AI" },
-      // No reminder emails on staging.
-      "triggers": { "crons": [] },
+      // No reminders and no final review run on staging; only the email queue, which writes to the Outbox.
+      "triggers": { "crons": ["*/5 * * * *"] },
     },
   },
 }

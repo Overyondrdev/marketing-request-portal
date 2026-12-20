@@ -75,7 +75,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   need an admin:** the manager approves the person's requests, so once one is known (directory, an approved change, or
   the one they added while none was known) the person can only _suggest_ a different one (`POST /api/me/manager-suggestion`,
   withdraw with `DELETE`; `PATCH /api/me` answers 409). Portal admins see **Manager changes** at the top of People &
-  routing and get a bell/email; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
+  routing and get a bell notification; _Approve_ sets the manager (`users.manager_approved_at`: it then wins over the
   directory) and moves the person's drafts to the new manager, _Decline_ keeps the old one (with an optional note).
   `GET/POST /api/admin/manager-suggestions[/:id]`, `src/api/managers.ts`, table `manager_suggestions` (migration
   `0007_manager_suggestions_file_hashes.sql`). A manager a lead or admin sets in People counts as decided the same way.
@@ -106,7 +106,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
     none of the four fits confidently. Not the person's choice: My account and the brief's _Your details_ show it
     read-only (_Vertical: Education_, _From the staff directory_) with a quiet **Not right? Let us know**, which sends a
     correction that portal admins approve or decline, like a manager change (`POST/DELETE /api/me/vertical-suggestion`,
-    `GET/POST /api/admin/vertical-suggestions[/:id]`, table `vertical_suggestions`, bell/email to admins, _Vertical
+    `GET/POST /api/admin/vertical-suggestions[/:id]`, table `vertical_suggestions`, bell notification to admins, _Vertical
     corrections_ at the top of People & routing; approving sets it as an admin's). Leads and admins also set it in the
     People edit dialog (_Automatic (…)_ hands it back to the rules). Routing is unchanged (_Approver by vertical_):
     Inside Team is not a vertical there, so its requests go to the manager.
@@ -161,7 +161,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   and files only their own open requests into them; the marketing team, leads and admins see every project
   (`/projects?scope=all`, filters by requester, department and status); the owner and leads edit a project.
   **Collaborative projects** (`project_members`): the owner invites colleagues (_Invite people_, the directory picker;
-  `POST /api/projects/:ref/members`, an in-app and email notice `project_invite`) and removes them; a member may leave
+  `POST /api/projects/:ref/members`, an in-app notice `project_invite`) and removes them; a member may leave
   (`DELETE …/members?email=`). Members see every submitted request in the project (they are listed under Following),
   add their own and comment; only each request's requester accepts its work or answers for it, and approval stays
   with the approver (the UI says so). A project is private to its owner, its members and the marketing team, leads
@@ -234,6 +234,117 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   session but the header `X-Ops-Token` equal to the Worker secret `OPS_HEALTH_TOKEN` (constant-time comparison; the same
   value is `REQUESTS_OPS_HEALTH_TOKEN` on `yondr-ops`), reads one row of `requests` and answers `{ ok, db_ms }`, nothing
   else. A missing or wrong token, or no secret, is a 401 whoever is signed in. Staging has no token (always 401).
+
+## Emails
+
+The platform's email rule (owner, 20 Dec 2026: "I want to ensure that people aren't receiving too many emails. We need
+to follow best practices."), written in the handbook (overyondr-website-v1, `docs/handbook/06-operations.md`, "Emails to
+people: one rule for every portal"). **An email has to need the person**; everything else goes to the bell.
+
+**What is emailed.** One map decides it: `KINDS` in `public/js/shared/alerts.js` (shared by the Worker and the Settings
+page; a test fails if the code notifies a kind that isn't in it). Every notification still goes to the **bell**.
+
+| Rule      | When                                                 | Switch off?                   | Kinds                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | ---------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `act`     | Right away                                           | No (locked: work would stall) | `approval_requested` (approver), `question` (the person asked), `delivered` (requester: please review), `changes_requested` (assignee, or the leads when unassigned), `release_uploaded` (whoever checks releases), `release_changes` (requester: upload a different release), `release_form_asked` (the Operations contact), `ask_reminder` (an ask still waiting), `final_review_digest` (the final reviewer's daily email) |
+| `mention` | After 10 minutes; 3 or more waiting become one email | Yes (on by default)           | `mention`: someone @mentioned you in a comment, question or internal note                                                                                                                                                                                                                                                                                                                                                     |
+| `bell`    | Bell only, plus the optional daily summary           | n/a                           | everything else: status changes and decisions, `delivered_info` (followers), assignments, comments without a mention, answers, files, `release_verified`, due soon / overdue / quiet / past-estimate reminders, `ask_overdue`, roles …                                                                                                                                                                                        |
+
+Unknown kinds are `bell` (calm by default).
+
+**Limits** (`src/lib/email-queue.ts`, `src/cron.ts`; constants in `alerts.js`):
+
+- **Never about your own action** (`notify()` drops the actor).
+- **One email per item per person per hour** (`ITEM_GAP_MINUTES`) for mentions: a later mention about the same request
+  (or page) waits until an hour after the last email on it, then everything waiting goes in one email. **Asks are
+  exempt**: an ask always goes right away, and anything waiting on that request rides along under "Also on this
+  request". **The same ask is never sent twice** (an identical one waiting or sent in the last day isn't queued again).
+- **Reminders only for asks, at most two**: after 2 and 5 working days (`REMINDER_DAYS`) for an approval, a blocking
+  question or work waiting for the requester's review (`ask_reminder`, emailed). On the next working day (6) the person
+  who asked gets one bell note (`ask_overdue`: the requester and the marketing leads for an approval, the question's
+  author, or the assignee for a review); then nothing more. Counted per wait in the `reminders` table (`ask-<kind>-1`,
+  `-2`, `-overdue`, kept a year). Other reminders (due soon, overdue, past estimate, quiet) are bell only.
+- **At most 10 mention emails per person a day** (`MENTION_DAILY_CAP`, Eastern day, counted per email): the rest are
+  kept as `capped` and go in the next daily summary (and are in the bell).
+- **Reminders and daily summaries only on working days, 8:00–18:00 Eastern** (`WORK_HOURS`, `inWorkHours()`); asks and
+  mentions go when they happen.
+
+**Every email** has a subject naming the item and what is needed ("Approval needed: … (MR-…)", "Changes requested: …"),
+one button to the item, a plain-text part, a line saying why it was sent ("You're getting this because Dana asked you to
+approve it", `whyLine()` in `alerts.js`), a footer link to **Email settings** (`/settings#email`), From the portal's
+address and Reply-To the person who acted, and `List-Unsubscribe` headers (`src/lib/unsubscribe.ts`):
+
+- Optional kinds (mentions, the daily summary): `List-Unsubscribe: <https://…/api/email/unsubscribe?e=…&k=mentions|summary&s=…>`
+  and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058). The mail app POSTs there and that email is
+  switched off for that person. **No sign-in and no CSRF header on this one path**: mail apps POST without cookies, so
+  the HMAC-SHA256 signature over the person and the kind is the only authority, and all it can do is switch that one
+  optional email off. A GET only shows a page with a button (link scanners open links). The key is the optional
+  `UNSUBSCRIBE_SECRET` secret, else `RESEND_API_KEY` (staging: its test-session key), each with its own prefix; rotating
+  it only makes old links say "expired".
+- Asks: `List-Unsubscribe: <https://…/settings#email>` only (they can't be switched off; no one-click POST).
+
+**Mentions.** In a comment type `@` and a name ("@Dana Designer"; also `@first.last`, the full email, or a first name
+when only one person has it), or pick from **@ Mention someone…** under the message box. Only people who can already
+see the request count (everyone involved, the project's owner and members, the marketing team; in an internal note,
+the marketing team only: `mentionable()` in `src/lib/requests.ts`, `findMentions()` in `alerts.js`). The mentioned
+person gets one `mention` (bell + email) instead of the plain `comment` note; `comments.mentions` keeps who, and the page
+highlights them.
+
+**Who wrote it.** Comment, question and mention emails show the commenter's name and Google photo (from the people
+directory, only `https://lh3.googleusercontent.com/`; otherwise their initials) above their words, with **Reply**
+linking to the comment (`/requests/MR-…#c-<id>`). Replies go to the commenter.
+
+**The queue** (`src/lib/email-queue.ts`, table `email_queue`, migrations `0017_email_calm.sql` and `0018_email_rule.sql`):
+
+- Every email waits in `email_queue` first, with its `item` and `send_after` (now for an ask, +10 minutes for a mention,
+  or, for a mention, the hour since the last email on that item). An ask is sent from the queue straight away (`flushPeople`, in the
+  same `waitUntil`); the **5-minute cron** (`*/5 * * * *`) sends everything else that is due.
+- **Never twice:** a run claims the rows before sending and marks each email's rows sent once Resend accepts it
+  (`sent_key`); Resend's idempotency key is made from the row ids (`mrq-email-<id>`, `mrq-summary-<hash>`), so a retry of
+  something that did get through is ignored.
+- **Never lost:** if Resend fails, the rows go back to waiting and the next run tries again (`attempts`, `last_error`);
+  only rows still failing after 3 days stop (`failed_at`, logged).
+- Deactivated people get nothing; people who switched mentions off get no mention emails (checked when queued and
+  again when sent).
+
+**Each person's choices** (owner, 20 Dec 2026: "give them options in their profile for how they want to receive emails
+and how frequently so that it's not a one size fits all"; handbook 06 "Email settings: each person chooses"). **Settings
+→ Email settings** (`/settings#email`; linked from the avatar menu, Your profile and every email's footer;
+`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`, migration `0019_email_choices.sql`):
+
+| Kind            | Choices (default first)                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Asked to act    | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days). Never off                           |
+| Mentioned       | Email right away (after 10 minutes, bundled) · Hourly roundup · Daily roundup · Weekly roundup · Off (bell only) |
+| Everything else | Off (bell only) · Daily roundup · Weekly roundup                                                                 |
+
+- `email_prefs`: `asks_mode` (`now`/`twice`), `mentions_mode` (`now`/`hourly`/`daily`/`weekly`/`off`), `other_mode`
+  (`off`/`daily`/`weekly`), `roundup_hour` (8–18 Eastern, default 9), `roundup_day` (0–6, default 1 = Monday),
+  `roundup_workdays` (default on), `mutes`; plus read-only `mentions`, `asks`, `summary` for older pages. The older
+  booleans (`mentions`, `summary`, `summary_hour`) are still accepted on `PATCH` and mapped.
+- **Twice a day**: an ask is queued for the next 9:00 or 14:00 Eastern working-day slot (`nextAsksSlot`); the asks due
+  then go together in one email ("N things waiting for you"). Reminders stay at 2 and 5 working days.
+- **Hourly roundup** (mentions): the queue holds a mention until an hour after the last mention email, then sends one
+  email listing all waiting mentions (no 10-a-day cap: at most one an hour anyway).
+- **Daily / weekly roundups** (`sendRoundups`, the hourly cron; `roundupDue`): at or after the person's hour (Eastern),
+  weekly on their day, not at the weekend unless they switched "Only on working days" off; once a day at most. One email
+  with a Mentions section (unread mention notifications since the last mention roundup) and/or an Updates section
+  (unread bell notifications, plus mentions held back by the daily cap, since the last). Never empty. A person on a
+  roundup gets no separate emails for that kind. `users.mentions_roundup_sent_at` / `email_summary_sent_at` make each
+  once per period; a failed send is retried in a later hour.
+- **Subscribe** = picking an email or roundup here. **Unsubscribe** = the one-click link: `mentions` → Mentioned Off,
+  `summary` → Everything else Off, `roundup` (a roundup email with both) → both roundups Off. Asks: the link opens Email
+  settings.
+- **Older choices map over** without rewriting data (`emailChoices()`): `email_mentions = 0` → Mentioned Off;
+  `email_summary = 1` at `email_summary_hour` → Everything else Daily at that hour (outside 8–18: 9:00);
+  `email_updates = 0` (the old "Email me updates" off) → Everything else Off. `users.email_asks` is not read.
+- In-app alerts (the bell), per group, in their own card: Asks to act and Mentions (always on); Comments and answers,
+  Progress and decisions, Assignments and following, Reminders, Media releases, Your profile and role (on; turn off to
+  hide their plain updates, `users.alert_mutes`). Anything that needs you to act always shows.
+
+**Staging:** the 5-minute cron runs there too (into the Outbox, which also keeps each email's headers). The Outbox page
+shows what is waiting and has **Send what's waiting now**; CI: `POST /__staging/emails` (CI key) `{ action: 'flush' }`
+or `{ action: 'summary', email? }` (the roundups now, whatever the time).
 
 ## Roles
 
@@ -438,7 +549,7 @@ in Yondr Tasks** (tasks.overyondrdev.com), the marketing team's task manager (`s
   due date and **Open in Tasks**, read from Tasks **as the viewer** (only their `yondr_session` is forwarded). People
   who can't see the project in Tasks see the request's own status instead.
 - **Ready to deliver**: when every task in the project is done, the request is marked _ready to deliver_ and its
-  assignee is told (in-app and email, action needed). It does not move by itself: delivery here needs the work (files
+  assignee is told (in the bell, action needed). It does not move by itself: delivery here needs the work (files
   or a link) and the requester's acceptance, which a finished task list doesn't carry, so the assignee confirms with
   **Send for review** or **Mark delivered** as usual. If the project reopens, the mark is cleared.
 - **Delivered back to Tasks** (`pushTasksState`, migration 0013): when a request is accepted or marked delivered,
@@ -533,6 +644,7 @@ A single Cloudflare Worker (`yondr-marketing-requests`), no frameworks, no runti
 | `src/api/reports.ts`                                               | Report figures and CSV export                                                                                         |
 | `src/api/admin.ts`, `src/api/me.ts`                                | People, roles, routing per type; profile, directory                                                                   |
 | `src/lib/notify.ts`                                                | In-app notifications, email (Resend) and Slack                                                                        |
+| `src/lib/email-queue.ts`, `public/js/shared/alerts.js`             | Emails: which kinds are emailed, the email queue and summaries, the daily summary (README "Emails")                   |
 | `src/cron.ts`                                                      | Reminders (weekdays, twice a day)                                                                                     |
 | `src/lib/final-review.ts`, `public/js/shared/final-review.js`      | Final review: the hourly run (close windows, the daily email) and the window maths (time zones, DST)                  |
 | `public/js/shared/catalog.js`                                      | **The request catalog**: categories, types, questions, validation, brief score. Shared by browser and Worker          |
@@ -647,7 +759,8 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
   live widget (rewritten in `withRibbon`; the CSP allows that host instead of the live one, `secure()` in
   `src/lib/http.ts`), so feedback tried on staging never lands in live feedback. Pages are sent with
   `Cache-Control: … no-transform`, so Cloudflare doesn't add the zone's Web Analytics beacon, which the CSP would block;
-- **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders;
+- **no email**: every email is kept in the **Outbox** (`/__staging/outbox`) instead; no Slack, no reminders (the only
+  cron is the 5-minute email queue, into the Outbox; see _Emails_);
 - a **test sign-in** for the fictional people, used by the end-to-end tests and by owners trying other roles
   (**Staging tools**, `/__staging/`);
 - **reset**: `POST /__staging/reset` empties staging and recreates the test people;
@@ -672,6 +785,7 @@ which only the `staging` environment in `wrangler.jsonc` sets; `src/lib/staging.
   `npm run check:staging` fails if `public/` ever mentions it or the staging guards go. The end-to-end tests stand in for
   a real owner with a CI-key-only cookie (`POST /__staging/test-login` `{ as_owner: true }`), never a real account;
 - **final review** (CI key): `POST /__staging/final-review` `{ action: 'digest' | 'close' }` (see _Final review_);
+- **emails** (CI key): `POST /__staging/emails` `{ action: 'flush' | 'summary' }` (see _Emails_);
 - **age** (CI key): `POST /__staging/age` `{ ref, days, due_date? }` moves a request's history back, so the sample data
   and tests can show a quiet or overdue request.
 

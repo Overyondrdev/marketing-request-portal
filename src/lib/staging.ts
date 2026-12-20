@@ -131,6 +131,9 @@ export async function stagingTables(env: Env) {
         to_email TEXT NOT NULL, reply_to TEXT, subject TEXT NOT NULL, text TEXT NOT NULL, html TEXT NOT NULL)`,
     ),
   ]);
+  // The headers each email would have carried (List-Unsubscribe; README "Emails"), added later: once per database.
+  const cols = await env.DB.prepare("SELECT name FROM pragma_table_info('staging_outbox')").all<{ name: string }>();
+  if (!cols.results.some((c) => c.name === 'headers')) await env.DB.prepare('ALTER TABLE staging_outbox ADD COLUMN headers TEXT').run();
   tablesReady = true;
 }
 
@@ -138,7 +141,7 @@ export async function stagingTables(env: Env) {
 export async function captureEmails(
   env: Env,
   kind: string,
-  messages: { to: string; reply_to?: string; subject: string; html: string; text: string }[],
+  messages: { to: string; reply_to?: string; subject: string; html: string; text: string; headers?: Record<string, string> }[],
 ) {
   if (!messages.length) return;
   await stagingTables(env);
@@ -146,8 +149,8 @@ export async function captureEmails(
   await env.DB.batch(
     messages.map((m) =>
       env.DB.prepare(
-        'INSERT INTO staging_outbox (created_at, kind, to_email, reply_to, subject, text, html) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      ).bind(ts, kind, m.to, m.reply_to || null, m.subject, m.text, m.html),
+        'INSERT INTO staging_outbox (created_at, kind, to_email, reply_to, subject, text, html, headers) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(ts, kind, m.to, m.reply_to || null, m.subject, m.text, m.html, m.headers ? JSON.stringify(m.headers) : null),
     ),
   );
 }
@@ -429,6 +432,22 @@ export async function stagingRoute(
     return json({ error: 'action: digest or close' }, 400);
   }
 
+  // The email queue (src/lib/email-queue.ts, README "Emails"): the 5-minute cron sends it on staging too; tests and demos
+  // send it now here. CI key only. { action: 'flush' } sends everything waiting (as if the window had passed);
+  // { action: 'summary', email? } sends the daily summary now (as if it were their hour), to everyone who has it on.
+  if (path === '/__staging/emails' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b: any = await request.json().catch(() => ({}));
+    const q = await import('./email-queue');
+    if (b.action === 'flush') return json({ ok: true, ...(await q.flushEmailQueue(env, { force: true })) });
+    if (b.action === 'summary')
+      return json({
+        ok: true,
+        sent: await q.sendDailySummaries(env, { force: true, only: b.email ? String(b.email).toLowerCase() : undefined }),
+      });
+    return json({ error: 'action: flush or summary' }, 400);
+  }
+
   // ---- Everything else needs a sign-in (real or test), like the rest of the portal.
   if (!signedIn)
     return method === 'GET' && !path.endsWith('.json')
@@ -504,7 +523,7 @@ ${reset ? `<p class="card">The demo was reset: ${esc(reset)} fresh sample reques
   if (path === '/__staging/outbox.json' && method === 'GET') {
     const to = url.searchParams.get('to');
     const { results } = await env.DB.prepare(
-      `SELECT id, created_at, kind, to_email, reply_to, subject, text FROM staging_outbox ${to ? 'WHERE to_email = ?' : ''} ORDER BY id DESC LIMIT 200`,
+      `SELECT id, created_at, kind, to_email, reply_to, subject, text, headers FROM staging_outbox ${to ? 'WHERE to_email = ?' : ''} ORDER BY id DESC LIMIT 200`,
     )
       .bind(...(to ? [to.toLowerCase()] : []))
       .all();
@@ -523,24 +542,38 @@ ${reset ? `<p class="card">The demo was reset: ${esc(reset)} fresh sample reques
       },
     });
   }
+  if (path === '/__staging/outbox/send-now' && method === 'POST') {
+    if (!sameOrigin(request, url)) return json({ error: 'Request blocked.' }, 403);
+    const q = await import('./email-queue');
+    await q.flushEmailQueue(env, { force: true });
+    if (url.searchParams.get('summary')) await q.sendDailySummaries(env, { force: true, only: signedIn });
+    return new Response(null, { status: 303, headers: { location: '/__staging/outbox' } });
+  }
   if (path === '/__staging/outbox' && method === 'GET') {
+    const waiting = await env.DB.prepare('SELECT COUNT(*) AS n FROM email_queue WHERE sent_at IS NULL AND failed_at IS NULL')
+      .first<{ n: number }>()
+      .catch(() => ({ n: 0 }));
     const { results } = await env.DB.prepare(
       'SELECT id, created_at, kind, to_email, reply_to, subject, text FROM staging_outbox ORDER BY id DESC LIMIT 100',
     ).all<any>();
     return page(
       'Outbox',
       `<h1>Outbox</h1><p>Every email the staging portal would have sent. Nothing here was sent to anyone; the newest 100 are shown.
-       The outbox is emptied when staging is reset.</p>${
-         results.length
-           ? results
-               .map(
-                 (m) => `<div class="card"><div class="muted">${esc(m.created_at.replace('T', ' ').slice(0, 19))} UTC · ${esc(m.kind)}</div>
+       The outbox is emptied when staging is reset.</p>
+<div class="card"><p><strong>Waiting to send: ${waiting?.n || 0}.</strong> Asks to act go at once; mentions wait 10 minutes (three or more become one
+email); a second email about the same request waits until an hour after the first. The 5-minute cron sends them here.</p>
+<div class="row"><form method="post" action="/__staging/outbox/send-now"><button type="submit">Send what’s waiting now</button></form>
+<form method="post" action="/__staging/outbox/send-now?summary=1"><button type="submit" class="alt">…and my daily summary</button></form></div></div>${
+        results.length
+          ? results
+              .map(
+                (m) => `<div class="card"><div class="muted">${esc(m.created_at.replace('T', ' ').slice(0, 19))} UTC · ${esc(m.kind)}</div>
 <div><strong>To:</strong> ${esc(m.to_email)}${m.reply_to ? ` · <strong>Reply to:</strong> ${esc(m.reply_to)}` : ''}</div>
 <div><strong>${esc(m.subject)}</strong> · <a href="/__staging/outbox/${m.id}">View the email</a></div><pre>${esc(m.text)}</pre></div>`,
-               )
-               .join('')
-           : '<p class="card">No emails yet.</p>'
-       }`,
+              )
+              .join('')
+          : '<p class="card">No emails yet.</p>'
+      }`,
     );
   }
 

@@ -47,7 +47,9 @@ changes to these workflows go through the owner (CODEOWNERS `.github/`).
 - **Database:** add a new numbered migration; never edit an applied one. Keep changes additive so a deploy can't break
   running requests.
 - **Security:** every route except the token-only `GET /api/ops/health` (Yondr Ops' deep check, `src/lib/ops-health.ts`:
-  `X-Ops-Token` = the `OPS_HEALTH_TOKEN` secret, `{ ok, db_ms }` only, otherwise 401) goes through the sign-in check in `src/index.ts` (`src/lib/access.ts` →
+  `X-Ops-Token` = the `OPS_HEALTH_TOKEN` secret, `{ ok, db_ms }` only, otherwise 401) and `GET/POST /api/email/unsubscribe`
+  (one-click unsubscribe, owner-approved 20 Dec 2026, `src/lib/unsubscribe.ts`: a signed link that can only switch one optional
+  email kind off for the person it names; a plain visit redirects to Email settings) goes through the sign-in check in `src/index.ts` (`src/lib/access.ts` →
   `src/lib/yondr-session.js`, a copy of overyondr-website-v1 `auth/src/session.js`; keep it the same). Keep `workers_dev`/`preview_urls` false,
   `run_worker_first` true and the CSRF header on mutating calls. `DEV_EMAIL` is local-only. Secrets
   (`OWNER_EMAILS`, `RESEND_API_KEY`, `SLACK_WEBHOOK_URL`) go in `wrangler secret put`, never in `wrangler.jsonc`. Don't put personal

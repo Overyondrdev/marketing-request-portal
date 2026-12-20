@@ -5,9 +5,11 @@ import { TYPES } from '../../public/js/shared/catalog.js';
 import { atLeast, statusSql } from '../../public/js/shared/workflow.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
-import { emailEnabled } from '../lib/notify';
+import { emailEnabled, muteFilter } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
-import { ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
+import { emailPrefs, ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
+import { ASKS_MODES, MENTIONS_MODES, OTHER_MODES, ROUNDUP_HOURS, parseMutes } from '../../public/js/shared/alerts.js';
+import { validTimezone } from '../../public/js/shared/final-review.js';
 import { usualDays } from './requests';
 import { profileOf } from '../lib/profile';
 import { DEPARTMENTS } from '../../public/js/shared/catalog.js';
@@ -15,14 +17,16 @@ import { canonical } from '../../public/js/shared/departments.js';
 import { profileRules } from '../lib/placement';
 
 export async function whoami(env: Env, me: Me) {
+  // The bell's count leaves out muted groups' plain updates (Settings → Email and alerts).
+  const unreadFilter = muteFilter(me.email_prefs?.mutes, '');
   const counts = await env.DB.prepare(
     `SELECT
       (SELECT COUNT(*) FROM requests WHERE approver_email = ?1 AND ${statusSql('pending_approval')}) AS approvals,
       (SELECT COUNT(*) FROM requests WHERE requester_email <> ?1 AND ${statusSql('final_review')}) AS final_review,
-      (SELECT COUNT(*) FROM notifications WHERE email = ?1 AND read_at IS NULL) AS unread,
+      (SELECT COUNT(*) FROM notifications WHERE email = ?1 AND read_at IS NULL${unreadFilter.sql}) AS unread,
       (SELECT COUNT(*) FROM requests WHERE status = 'approved' AND assignee_email IS NULL) AS unassigned`,
   )
-    .bind(me.email)
+    .bind(me.email, ...unreadFilter.args)
     .first<any>();
   return json({
     me,
@@ -67,6 +71,37 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if ('region' in b) set('region', str(b.region, 60) || null);
   if (b.profile_confirmed === true) set('profile_confirmed_at', now());
   if ('email_updates' in b) set('email_updates', b.email_updates ? 1 : 0);
+  // Settings → Email settings (README "Emails"; alerts.js). Each field optional; unknown bell groups are dropped. The
+  // older booleans (mentions, summary, summary_hour) are still accepted and mapped onto the choices.
+  if (b.email_prefs && typeof b.email_prefs === 'object') {
+    const p = b.email_prefs;
+    const mode = (v: unknown, modes: { id: string }[], what: string) => {
+      if (!modes.some((m) => m.id === v)) fail(400, `Choose how to get ${what}.`);
+      return v as string;
+    };
+    if ('mentions' in p && !('mentions_mode' in p)) set('email_mentions_mode', p.mentions ? 'now' : 'off');
+    if ('summary' in p && !('other_mode' in p)) set('email_other_mode', p.summary ? 'daily' : 'off');
+    if ('summary_hour' in p && !('roundup_hour' in p)) p.roundup_hour = p.summary_hour;
+    // Asked to act is never off: 'now' or 'twice'. A plain { asks: false } is ignored.
+    if ('asks_mode' in p) set('email_asks_mode', mode(p.asks_mode, ASKS_MODES, 'emails asking you to act'));
+    if ('mentions_mode' in p) set('email_mentions_mode', mode(p.mentions_mode, MENTIONS_MODES, 'mentions'));
+    if ('other_mode' in p) set('email_other_mode', mode(p.other_mode, OTHER_MODES, 'everything else'));
+    // A roundup switched on also switches the old "Email me updates" flag back on (off still means bell only).
+    if ((('other_mode' in p && p.other_mode !== 'off') || (p.summary && !('other_mode' in p))) && !('email_updates' in b))
+      set('email_updates', 1);
+    if ('roundup_hour' in p) {
+      const h = Number(p.roundup_hour);
+      if (!ROUNDUP_HOURS.includes(h)) fail(400, 'Choose a roundup time between 8 am and 6 pm Eastern.');
+      set('roundup_hour', h);
+    }
+    if ('roundup_day' in p) {
+      const d = Number(p.roundup_day);
+      if (!Number.isInteger(d) || d < 0 || d > 6) fail(400, 'Choose a day for the weekly roundup.');
+      set('roundup_day', d);
+    }
+    if ('roundup_workdays' in p) set('roundup_workdays', p.roundup_workdays ? 1 : 0);
+    if ('mutes' in p) set('alert_mutes', JSON.stringify(parseMutes(Array.isArray(p.mutes) ? p.mutes : [])));
+  }
   if ('tour_done' in b) set('tour_done_at', b.tour_done ? now() : null);
   if ('manager_email' in b) {
     const m = b.manager_email ? String(b.manager_email).trim().toLowerCase() : null;
@@ -92,6 +127,7 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
     is_approver: me.is_approver,
     no_approval: me.no_approval,
     email_updates: !!row.email_updates,
+    email_prefs: emailPrefs(row),
   };
   return json({ me: fresh, profile: await profileOf(env, fresh) });
 }

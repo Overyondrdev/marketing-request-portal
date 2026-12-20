@@ -9,6 +9,7 @@
 // no approver flag, no actions.
 
 import { atLeast } from '../../public/js/shared/workflow.js';
+import { emailChoices, parseMutes } from '../../public/js/shared/alerts.js';
 import { now } from './http';
 import { quietly, retry } from './resilience';
 
@@ -35,10 +36,33 @@ export interface Me {
   territory?: string | null;
   profile_confirmed_at: string | null;
   email_updates: boolean;
+  // Settings → Email and alerts (README "Emails"; public/js/shared/alerts.js).
+  email_prefs: EmailPrefs;
   tour_done_at: string | null;
   first_visit: boolean;
   // Named in Process → Final reviewers (set per request in src/index.ts; workflow.js relation()).
   final_reviewer?: boolean;
+}
+
+export interface EmailPrefs {
+  // Settings → Email settings (public/js/shared/alerts.js emailChoices; handbook 06 "Email settings: each person chooses").
+  asks_mode: 'now' | 'twice'; // asked to act: never off
+  mentions_mode: 'now' | 'hourly' | 'daily' | 'weekly' | 'off';
+  other_mode: 'off' | 'daily' | 'weekly'; // everything else
+  roundup_hour: number; // 8-18, Eastern
+  roundup_day: number; // 0-6 (Sunday = 0), for weekly roundups
+  roundup_workdays: boolean; // roundups only on working days
+  mutes: string[]; // bell groups turned off
+  // Read-only summaries for older pages: mentions emailed at all, asks always, everything else in a roundup.
+  mentions: boolean;
+  asks: true;
+  summary: boolean;
+}
+
+/** A users row → the person's email and alert choices (older choices mapped over; the rule's defaults otherwise). */
+export function emailPrefs(row: any): EmailPrefs {
+  const c = emailChoices(row) as Omit<EmailPrefs, 'mutes' | 'mentions' | 'asks' | 'summary'>;
+  return { ...c, mutes: parseMutes(row?.alert_mutes), mentions: c.mentions_mode !== 'off', asks: true, summary: c.other_mode !== 'off' };
 }
 
 export function owners(env: Env): string[] {
@@ -116,6 +140,7 @@ function toMe(env: Env, row: any): Me {
     territory: row.territory ?? null,
     profile_confirmed_at: row.profile_confirmed_at ?? null,
     email_updates: !!row.email_updates,
+    email_prefs: emailPrefs(row),
     tour_done_at: row.tour_done_at,
     first_visit: !!row.first_visit,
   };

@@ -522,7 +522,7 @@ function renderMeMenu() {
         </div>
       </div>
       <a href="/profile" data-link role="menuitem">${icon('user', 18)}Your profile</a>
-      <a href="/settings" data-link role="menuitem">${icon('settings', 18)}Settings &amp; notifications</a>
+      <a href="/settings" data-link role="menuitem">${icon('settings', 18)}Settings &amp; email</a>
       <a href="/help" data-link role="menuitem">${icon('help', 18)}Help &amp; how it works</a>
       <a href="https://auth.overyondrdev.com/logout?return=https%3A%2F%2Frequests.overyondrdev.com%2F" role="menuitem"
         >${icon('logout', 18)}Sign out</a

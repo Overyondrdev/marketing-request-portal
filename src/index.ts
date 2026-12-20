@@ -41,6 +41,8 @@ import { assistBrief, assistStatus } from './api/assist';
 import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
 import { finalReviewRun, FINAL_REVIEW_CRON } from './lib/final-review';
+import { EMAIL_QUEUE_CRON, flushEmailQueue, sendRoundups } from './lib/email-queue';
+import { handleUnsubscribe, UNSUBSCRIBE_PATH } from './lib/unsubscribe';
 import { finalReviewSettings } from './lib/requests';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
@@ -90,7 +92,7 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, ctx, me, req, _u, [ref]) => addMember(env, ctx, me, ref, req)],
   ['DELETE', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, _c, me, _r, url, [ref]) => removeMember(env, me, ref, url)],
   ['POST', /^\/api\/assist\/brief$/, (env, _c, me, req) => assistBrief(env, me, req)],
-  ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email))],
+  ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email, me.email_prefs?.mutes))],
   [
     'POST',
     /^\/api\/notifications\/read$/,
@@ -181,6 +183,11 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // Yondr Ops' token-only deep health check (src/lib/ops-health.ts): no session, 401 without the right token.
   if (url.pathname === OPS_HEALTH_PATH) return opsHealth(request, env);
 
+  // One-click unsubscribe from an optional email (mentions, the daily summary; src/lib/unsubscribe.ts, README "Emails"):
+  // mail apps POST here without cookies, so no session and no CSRF header; the signed link is the only authority, and
+  // all it can do is switch that one optional email off for that person. GET only shows a page.
+  if (url.pathname === UNSUBSCRIBE_PATH) return handleUnsubscribe(request, env);
+
   const who = await identify(request, env);
   // The staging twin's tools (test sign-in, reset, Outbox). A plain 404 in production: see src/lib/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
@@ -255,6 +262,12 @@ export default {
     }
   },
   async scheduled(event, env, ctx): Promise<void> {
+    // Every 5 minutes: the email queue (README "Emails"): mentions after their 10-minute wait (three or more as one email)
+    // and emails held by the one-per-request-per-hour limit. Staging runs only this cron (into the Outbox).
+    if (event.cron === EMAIL_QUEUE_CRON) {
+      await flushEmailQueue(env).catch((e) => console.error('email queue failed', e));
+      return;
+    }
     // Hourly: final review (close the veto windows that are due, and send the daily email at the set local time).
     if (event.cron === FINAL_REVIEW_CRON) {
       await finalReviewRun(env, ctx).catch((e) => console.error('final review run failed', e));
@@ -264,6 +277,8 @@ export default {
       // Also hourly: fill in vertical and department from the staff directory where nobody chose them (the first run
       // after the Dec 2026 deploy is the one-time backfill; audited; never over a person's, an admin's or an import's).
       await syncPlacements(env).catch((e) => console.error('vertical/department sync failed', e));
+      // Also hourly: the daily and weekly roundup emails, for people who chose them, at their hour (README "Emails").
+      await sendRoundups(env).catch((e) => console.error('roundups failed', e));
       return;
     }
     // Logged, not thrown: tomorrow's run picks up anything missed (each reminder is once a day per request).
