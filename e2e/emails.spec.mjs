@@ -40,7 +40,7 @@ test('an @mention from the comment box is emailed, with who wrote it and a Reply
     .toBe(1);
   const ask = (await outbox(sam, P.morgan)).find((m) => m.kind === 'approval_requested' && m.subject.includes(state.ref));
   expect(ask.text).toContain('You’re getting this because Sam Requester asked you to approve it.');
-  expect(JSON.parse(ask.headers)).toEqual({ 'List-Unsubscribe': '<https://staging-requests.overyondrdev.com/settings#email>' });
+  expect(JSON.parse(ask.headers)).toEqual({ 'List-Unsubscribe': '<https://staging-requests.overyondrdev.com/profile#email>' });
 
   await sam.goto(`/requests/${state.ref}`);
   await settle(sam);
@@ -62,7 +62,7 @@ test('an @mention from the comment box is emailed, with who wrote it and a Reply
   expect(mail.text).toContain('could you take a first look at the subject lines?');
   expect(mail.text).toMatch(new RegExp(`Reply: https://staging-requests\\.overyondrdev\\.com/requests/${state.ref}#c-\\d+`));
   expect(mail.text).toContain('You’re getting this because Sam Requester mentioned you.');
-  expect(mail.text).toContain('Email settings: https://staging-requests.overyondrdev.com/settings#email');
+  expect(mail.text).toContain('Email settings: https://staging-requests.overyondrdev.com/profile#email');
   const headers = JSON.parse(mail.headers);
   expect(headers['List-Unsubscribe']).toMatch(/^<https:\/\/staging-requests\.overyondrdev\.com\/api\/email\/unsubscribe\?.*k=mentions/);
   expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
@@ -94,11 +94,15 @@ test('three mentions close together become one email listing them', async ({ bro
   await sam.context().close();
 });
 
-test('Settings → Email settings: three choices, roundup fields only when needed, saved (1280 and 375 px)', async ({ browser }) => {
+test('Your profile → Email settings (the old /settings#email opens it): three choices, roundup fields only when needed, saved (1280 and 375 px)', async ({
+  browser,
+}) => {
   for (const width of [1280, 375]) {
     const casey = await pageAs(browser, P.casey, { viewport: { width, height: 900 } });
     await casey.goto('/settings#email');
     await settle(casey);
+    await expect(casey).toHaveURL(/\/profile#email$/);
+    await expect(casey.getByRole('heading', { level: 1, name: 'Your profile' })).toBeVisible();
     await expect(casey.getByRole('heading', { name: 'Email settings' })).toBeVisible();
     const asks = casey.getByLabel('Asked to act');
     const mentions = casey.getByLabel('Mentioned');
@@ -120,6 +124,11 @@ test('Settings → Email settings: three choices, roundup fields only when neede
       await time.selectOption({ label: '8:00 am' });
       await mentions.selectOption('hourly');
       await expect(casey.getByText('At most one email an hour')).toBeVisible();
+      await casey.getByRole('button', { name: 'Save email settings' }).click();
+      await expect(casey.getByText('Email settings saved.')).toBeVisible();
+      // The bell's switches stay on Settings.
+      await casey.goto('/settings');
+      await settle(casey);
       await casey.getByRole('switch', { name: 'Progress and decisions' }).uncheck({ force: true });
       await casey.getByRole('button', { name: 'Save settings' }).click();
       await expect(casey.getByText('Settings saved.')).toBeVisible();
@@ -131,12 +140,12 @@ test('Settings → Email settings: three choices, roundup fields only when neede
         roundup_hour: 8,
         mutes: ['progress'],
       });
-      await casey.reload();
+      await casey.goto('/profile#email');
       await settle(casey);
     }
     await expect(other).toHaveValue('daily');
     await expect(time).toBeVisible();
-    await expectCleanLayout(casey, `settings at ${width}px`, OPTS);
+    await expectCleanLayout(casey, `profile email settings at ${width}px`, OPTS);
     await shot(casey, `settings-email-${width}`);
     await casey.context().close();
   }

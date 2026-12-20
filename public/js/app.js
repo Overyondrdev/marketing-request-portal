@@ -67,6 +67,8 @@ async function render() {
     } catch {}
   cleanup = null;
   const path = location.pathname.replace(/\/+$/, '') || '/';
+  // Email settings moved to Your profile: older emails and links still open them (/settings#email → /profile#email).
+  if (path === '/settings' && location.hash === '#email') return navigate('/profile#email', { replace: true });
   const route = match(path);
   updateNav(path);
   closeWork();
@@ -109,7 +111,7 @@ async function render() {
 // Same destinations and role rules as before (the Worker enforces them; the sidebar only hides): Home, My requests,
 // Projects, Approvals (approvers and final reviewers), "Your work"; Marketing team: Work queue, Reports, People &
 // routing, Media release forms (leads and admins); Help. Foot: Tour (replays the tour), Notifications, the
-// signed-in person (opens the account menu: profile, settings, help, sign out).
+// signed-in person's picture (opens Your profile, with Email settings, Settings, Help and Sign out).
 const SB = { logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' } };
 let shell = null;
 let shellSig = '';
@@ -211,7 +213,6 @@ function updateNav(path) {
     shell?.destroy();
     shell = globalThis.YondrShell.mount(cfg);
     shellSig = sig;
-    document.querySelector('.y-sb-me')?.setAttribute('aria-haspopup', 'menu');
     addPhoneButtons();
   } else {
     shell.setActive(cfg.active);
@@ -425,17 +426,13 @@ function closeSearch(focusBack = false) {
 
 // ------------------------------------------------------------------ notifications popover
 const inboxEl = document.querySelector('[data-inbox]');
-const meMenu = document.querySelector('[data-me-menu]');
-// Who opened the bell or the account menu (sidebar entry or phone bar button): focus goes back there.
+// Who opened the bell (sidebar entry or phone bar button): focus goes back there.
 let bellBtn = null;
-let meBtn = null;
 const bellBtns = () => document.querySelectorAll('[data-bell], .y-sb [data-y-id="notifications"]');
 
 function closePopovers() {
   inboxEl.hidden = true;
-  meMenu.hidden = true;
   bellBtns().forEach((b) => b.setAttribute('aria-expanded', 'false'));
-  document.querySelector('.y-sb-me')?.setAttribute('aria-expanded', 'false');
 }
 function toggleInbox(from) {
   if (!inboxEl.hidden) return closePopovers();
@@ -508,59 +505,17 @@ inboxEl.addEventListener('click', (e) => {
       .catch(() => {});
 });
 
-function renderMeMenu() {
-  const me = store.me;
-  meMenu.innerHTML = String(
-    html`<div class="menu-head">
-        <div class="row">
-          ${avatar(me.email, me.name, 'lg')}
-          <div style="min-width:0">
-            <strong>${me.name}</strong>
-            <div class="tiny muted">${me.email}</div>
-            <div class="tiny muted">${ROLE_LABELS[me.role]}${me.is_approver ? ' · Approver' : ''}</div>
-          </div>
-        </div>
-      </div>
-      <a href="/profile" data-link role="menuitem">${icon('user', 18)}Your profile</a>
-      <a href="/settings" data-link role="menuitem">${icon('settings', 18)}Settings &amp; email</a>
-      <a href="/help" data-link role="menuitem">${icon('help', 18)}Help &amp; how it works</a>
-      <a href="https://auth.overyondrdev.com/logout?return=https%3A%2F%2Frequests.overyondrdev.com%2F" role="menuitem"
-        >${icon('logout', 18)}Sign out</a
-      >`,
-  );
-}
-// The signed-in person at the foot of the sidebar opens the account menu (its link, /profile, works without script).
-document.addEventListener(
-  'click',
-  (e) => {
-    const me = e.target.closest?.('.y-sb .y-sb-me');
-    if (!me || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (!meMenu.hidden) return closePopovers();
-    closePopovers();
-    closeSearch();
-    shell?.closeDrawer();
-    meBtn = me;
-    renderMeMenu();
-    meMenu.hidden = false;
-    me.setAttribute('aria-expanded', 'true');
-    meMenu.querySelector('a')?.focus();
-  },
-  true,
-);
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('[data-inbox], [data-me-menu], [data-bell], .y-sb [data-y-id="notifications"]')) closePopovers();
+  if (!e.target.closest('[data-inbox], [data-bell], .y-sb [data-y-id="notifications"]')) closePopovers();
   if (!e.target.closest('[data-search-pop], .y-sb-search')) closeSearch();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (rail.classList.contains('open')) return closeWork(true);
     if (!searchPop.hidden) return closeSearch(true);
-    if (!inboxEl.hidden || !meMenu.hidden) {
-      const opener = !inboxEl.hidden ? bellBtn : meBtn;
+    if (!inboxEl.hidden) {
       closePopovers();
-      if (opener?.isConnected) opener.focus();
+      if (bellBtn?.isConnected) bellBtn.focus();
     }
   }
   // "/" opens the search (unless typing somewhere).

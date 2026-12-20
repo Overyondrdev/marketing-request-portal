@@ -209,7 +209,7 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
   pick from up to 6 matching people (name and title). The Worker still checks every address server-side. See
   [platform guide §8](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/PLATFORM.md).
   **Faces, not just names** (owner, Dec 2026): wherever a person appears (requester, approver, assignee and manager,
-  who's in the loop, comments and the activity history, queue cards, My account and the account menu, People &
+  who's in the loop, comments and the activity history, queue cards, Your profile and the sidebar's foot, People &
   routing, and staging's role bar) their avatar is their **Google profile photo**. The sign-in keeps it when they sign
   in, and the browser loads the map (and directory names) once per visit from `https://auth.overyondrdev.com/api/people/photos`
   (the UI kit's `public/js/lib/yondr-avatar.js`, cached for the tab for 15 minutes). The image comes straight from
@@ -271,7 +271,7 @@ Unknown kinds are `bell` (calm by default).
 
 **Every email** has a subject naming the item and what is needed ("Approval needed: … (MR-…)", "Changes requested: …"),
 one button to the item, a plain-text part, a line saying why it was sent ("You're getting this because Dana asked you to
-approve it", `whyLine()` in `alerts.js`), a footer link to **Email settings** (`/settings#email`), From the portal's
+approve it", `whyLine()` in `alerts.js`), a footer link to **Email settings** (`/profile#email`), From the portal's
 address and Reply-To the person who acted, and `List-Unsubscribe` headers (`src/lib/unsubscribe.ts`):
 
 - Optional kinds (mentions, the daily summary): `List-Unsubscribe: <https://…/api/email/unsubscribe?e=…&k=mentions|summary&s=…>`
@@ -308,9 +308,10 @@ linking to the comment (`/requests/MR-…#c-<id>`). Replies go to the commenter.
   again when sent).
 
 **Each person's choices** (owner, 20 Dec 2026: "give them options in their profile for how they want to receive emails
-and how frequently so that it's not a one size fits all"; handbook 06 "Email settings: each person chooses"). **Settings
-→ Email settings** (`/settings#email`; linked from the avatar menu, Your profile and every email's footer;
-`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`, migration `0019_email_choices.sql`):
+and how frequently so that it's not a one size fits all"; handbook 06 "Email settings: each person chooses"). **Your
+profile → Email settings** (`/profile#email`, shown in place on Your profile, which your picture at the foot of the sidebar
+opens; owner, 20 Dec 2026: "my profile access should be through my profile picture in the bottom of the nav". Linked
+from Settings and every email's footer; the old `/settings#email` opens it too; `public/js/lib/email-settings-ui.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`, migration `0019_email_choices.sql`):
 
 | Kind            | Choices (default first)                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -669,7 +670,7 @@ portal: page `#FCFDF8`, title areas on the band colour, white cards with hairlin
 light, collapsible sidebar is the kit's (`YondrShell.mount` in `public/js/app.js`): Search (`/`), **New request**, Home,
 My requests, Projects, Approvals (approvers and final reviewers; count), Your work (count); _Marketing team_: Work queue
 (count), Reports, People & routing and Media release forms (leads and admins); Help; at the foot Tour (puts "How it
-works" back on Home), Notifications (count) and you (the account menu: profile, settings, help, sign out). Collapse it
+works" back on Home), Notifications (count) and your picture, which opens **Your profile** (who you are, Email settings, your details, and links to Settings, Help and Sign out). Collapse it
 to a 64 px rail with the button or `[` (remembered per person; it starts collapsed below 1024 px); on phones it is a
 drawer from the menu button, and the phone bar also has Your work and the bell. The sidebar only hides: the Worker
 checks every permission. Dark mode is off for now (`data-theme="light"` on `<html>`) until the screens' own CSS uses

@@ -60,7 +60,7 @@ export async function verifyUnsubscribe(env: Env, email: string, kind: string, s
   }
 }
 
-export const settingsUrl = (env: Env) => `${env.APP_URL || ''}/settings#email`;
+export const settingsUrl = (env: Env) => `${env.APP_URL || ''}/profile#email`;
 
 /**
  * The List-Unsubscribe headers for one email. `optional`: the setting it can turn off ('mentions' | 'summary'), or null

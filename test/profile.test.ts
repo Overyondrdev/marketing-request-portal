@@ -224,3 +224,33 @@ describe('files, drafts and groups', () => {
     expect(stageTag(me, { status: 'in_progress', requester_email: SAM, quiet_days: 6 }).flag).toBe('No update for 6 days');
   });
 });
+
+// Owner, 20 Dec 2026: "my profile access should be through my profile picture in the bottom of the nav". The picture
+// at the foot of the sidebar links to Your profile, which shows Email settings in place; old links still get there.
+describe('the profile picture opens Your profile with Email settings', () => {
+  const file = async (path: string) => {
+    const res = await worker.fetch(new Request('https://requests.example' + path, { headers: { 'x-dev-email': SAM } }));
+    expect(res.status, path).toBe(200);
+    return res.text();
+  };
+  it('links the picture to /profile and no longer turns it into a menu', async () => {
+    const app = await file('/js/app.js');
+    expect(app).toMatch(/me: \{[^}]*href: '\/profile' \}/);
+    expect(app).not.toContain('data-me-menu');
+    expect(app).not.toMatch(/closest\?\.\('\.y-sb \.y-sb-me'\)/);
+    expect(await file('/')).not.toContain('data-me-menu');
+  });
+  it('shows Email settings in place on Your profile, and sends /settings#email there', async () => {
+    const profile = await file('/js/views/profile.js');
+    expect(profile).toContain('emailSettingsHtml(store.me)');
+    const ui = await file('/js/lib/email-settings-ui.js');
+    for (const name of ['asks_mode', 'mentions_mode', 'other_mode']) expect(ui).toContain(`'${name}'`);
+    for (const name of ['roundup_hour', 'roundup_day', 'roundup_workdays']) expect(ui).toContain(`name="${name}"`);
+    expect(ui).toContain('id="email"');
+    expect(await file('/js/app.js')).toContain(
+      "if (path === '/settings' && location.hash === '#email') return navigate('/profile#email', { replace: true });",
+    );
+    // The page itself still loads at the old address (the redirect happens in the browser: a #hash never reaches us).
+    expect(await file('/settings')).toContain('<main id="main"');
+  });
+});

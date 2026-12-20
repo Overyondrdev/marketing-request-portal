@@ -2400,3 +2400,28 @@
     border: 0;
   }
 }
+
+/* Your profile (public/js/views/profile.js): who you are, Email settings, then your details. */
+.pf-who {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.pf-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+}
+.pf-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pf-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.pf-sub-lede {
+  margin: 4px 0 12px;
+}
