@@ -67,10 +67,12 @@ test('Your profile: the directory’s details and the vertical are read-only; th
   me = await (await kai.context().request.get('/api/me')).json();
   expect(me.profile.department).toEqual({ value: 'Partnerships', source: 'you' });
   expect(me.profile.needs_confirm).toBe(false);
-  // Reached from the menu too.
-  await kai.locator('.y-sb-me').click(); // the person at the foot of the sidebar
-  await expect(kai.getByRole('menuitem', { name: 'Your profile' })).toBeVisible();
-  await kai.keyboard.press('Escape');
+  // The picture at the foot of the sidebar opens it, with Email settings in place.
+  await kai.goto('/');
+  await settle(kai);
+  await kai.locator('.y-sb-me').click();
+  await expect(kai).toHaveURL(/\/profile$/);
+  await expect(kai.getByRole('heading', { name: 'Email settings' })).toBeVisible();
   await kai.context().close();
 
   // Jo works in Sales: the directory gives the region.

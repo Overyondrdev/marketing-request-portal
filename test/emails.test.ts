@@ -176,10 +176,10 @@ describe('asks to act', () => {
     expect(mail[0].msg.subject).toBe(`Approval needed: Queue deck (${ref})`);
     expect(mail[0].msg.reply_to[0]).toContain(REQ);
     expect(mail[0].msg.text).toContain('You’re getting this because Remy Requester asked you to approve it.');
-    expect(mail[0].msg.text).toMatch(/Email settings: https?:\/\/.*\/settings#email/);
-    expect(mail[0].msg.html).toContain('/settings#email');
+    expect(mail[0].msg.text).toMatch(/Email settings: https?:\/\/.*\/profile#email/);
+    expect(mail[0].msg.html).toContain('/profile#email');
     // Asks can't be switched off: the header only opens Settings, no one-click POST.
-    expect(mail[0].msg.headers['List-Unsubscribe']).toMatch(/^<.*\/settings#email>$/);
+    expect(mail[0].msg.headers['List-Unsubscribe']).toMatch(/^<.*\/profile#email>$/);
     expect(mail[0].msg.headers['List-Unsubscribe-Post']).toBeUndefined();
     // Approve: the requester is told in the bell, by no email.
     sent.length = 0;
@@ -671,7 +671,7 @@ describe('one-click unsubscribe (List-Unsubscribe-Post)', () => {
     // A plain visit with no token goes to Email settings.
     const plain = await hit('https://requests.example/api/email/unsubscribe', 'GET');
     expect(plain.status).toBe(302);
-    expect(plain.headers.get('location')).toMatch(/\/settings#email$/);
+    expect(plain.headers.get('location')).toMatch(/\/profile#email$/);
     // A roundup email's link turns the roundups off (mentions only when they were in a roundup).
     await call(FAN, 'PATCH', '/api/me', { email_prefs: { mentions_mode: 'daily', other_mode: 'weekly' } });
     expect((await hit((await unsubscribeUrl(E, FAN, 'roundup'))!)).status).toBe(200);
