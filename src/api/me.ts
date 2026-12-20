@@ -8,7 +8,7 @@ import { body, fail, isEmail, json, now, str } from '../lib/http';
 import { emailEnabled, muteFilter } from '../lib/notify';
 import { effective, processConfig, typeSettings } from '../lib/requests';
 import { emailPrefs, ensureUser, nameFromEmail, owners, type Me } from '../lib/users';
-import { parseMutes } from '../../public/js/shared/alerts.js';
+import { SUMMARY_HOURS, parseMutes } from '../../public/js/shared/alerts.js';
 import { validTimezone } from '../../public/js/shared/final-review.js';
 import { usualDays } from './requests';
 import { profileOf } from '../lib/profile';
@@ -75,7 +75,7 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
   if (b.email_prefs && typeof b.email_prefs === 'object') {
     const p = b.email_prefs;
     if ('mentions' in p) set('email_mentions', p.mentions ? 1 : 0);
-    if ('asks' in p) set('email_asks', p.asks ? 1 : 0);
+    // 'asks' is ignored: being asked to act is always emailed (the platform's email rule).
     if ('summary' in p) {
       set('email_summary', p.summary ? 1 : 0);
       // Switching the summary on also switches the old "updates" flag back on (it gates the summary).
@@ -83,7 +83,7 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
     }
     if ('summary_hour' in p) {
       const h = Number(p.summary_hour);
-      if (!Number.isInteger(h) || h < 0 || h > 23) fail(400, 'Choose an hour for the daily summary.');
+      if (!SUMMARY_HOURS.includes(h)) fail(400, 'Choose an hour between 8 am and 5 pm for the daily summary.');
       set('email_summary_hour', h);
     }
     if ('time_zone' in p) {

@@ -1022,8 +1022,9 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
       detail.round = r.revision_count + 1;
       detail.files = deliverables?.n || 0;
       const adLink = links.find((l) => /ads\.overyondrdev\.com/.test(l.url));
-      after.push(async () =>
-        notify(env, ctx, [r.requester_email, ...(await participants(env, r)).filter((e) => e !== r.assignee_email)], {
+      // The requester is asked to review it (emailed); everyone else following the request only hears in the bell.
+      after.push(async () => {
+        await notify(env, ctx, [r.requester_email], {
           kind: 'delivered',
           actor: me.email,
           request: rq,
@@ -1034,8 +1035,19 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
             : `${myName} sent ${r.revision_count ? `round ${r.revision_count + 1} of ` : ''}the work for your review. Accept it, or ask for changes.`,
           quote: note,
           cta: 'Review the work',
-        }),
-      );
+        });
+        await notify(
+          env,
+          ctx,
+          (await participants(env, r)).filter((e) => e !== r.assignee_email && e !== r.requester_email),
+          {
+            kind: 'delivered_info',
+            actor: me.email,
+            request: rq,
+            text: `${myName} sent ${r.revision_count ? `round ${r.revision_count + 1} of ` : ''}the work to ${who(r.requester_email)} for review.`,
+          },
+        );
+      });
       break;
     }
 
@@ -1048,6 +1060,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
           actor: me.email,
           request: rq,
           actionNeeded: true,
+          subject: `Changes requested: ${r.title} (${r.ref})`,
           text: `${myName} asked for changes (round ${r.revision_count + 2}).`,
           quote: note,
           cta: 'See the changes',
@@ -1060,6 +1073,7 @@ export async function act(env: Env, ctx: ExecutionContext, me: Me, ref: string, 
             actor: me.email,
             request: rq,
             actionNeeded: true,
+            subject: `Changes requested, nobody assigned: ${r.title} (${r.ref})`,
             text: `${myName} asked for changes on an unassigned request.`,
             quote: note,
           }),

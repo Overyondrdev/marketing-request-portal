@@ -237,21 +237,51 @@ and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade
 
 ## Emails
 
-Owner's rule (19 Dec 2026): "only send direct mention emails, and summaries if there are a lot". The same rule is meant
-for every portal that emails people (Tasks, the Feedback tool, the Asset Library next), so it is written here to copy.
+The platform's email rule (owner, 20 Dec 2026: "I want to ensure that people aren't receiving too many emails. We need
+to follow best practices."), written in the handbook (overyondr-website-v1, `docs/handbook/06-operations.md`, "Emails to
+people: one rule for every portal"). **An email has to need the person**; everything else goes to the bell.
 
 **What is emailed.** One map decides it: `KINDS` in `public/js/shared/alerts.js` (shared by the Worker and the Settings
-page; a test fails if the code notifies a kind that isn't in it). Every notification still goes to the **bell**, as
-before.
+page; a test fails if the code notifies a kind that isn't in it). Every notification still goes to the **bell**.
 
-| Rule      | Emailed?                                  | Kinds                                                                                                                                                    |
-| --------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mention` | Yes (setting "When someone @mentions me") | `mention`: someone @mentioned you in a comment, question or internal note                                                                                |
-| `act`     | Yes (setting "When I'm asked to act")     | `approval_requested` (to the approver), `question` (to the person asked)                                                                                 |
-| `digest`  | Yes, at once, never batched               | `final_review_digest`: the final reviewer's end-of-day email (she asked for it)                                                                          |
-| `bell`    | No: bell, plus the optional daily summary | everything else: status changes and decisions, assignments, comments without a mention, answers, files, releases, reminders, overdue, delivered, roles … |
+| Rule      | When                                                 | Switch off?                   | Kinds                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | ---------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `act`     | Right away                                           | No (locked: work would stall) | `approval_requested` (approver), `question` (the person asked), `delivered` (requester: please review), `changes_requested` (assignee, or the leads when unassigned), `release_uploaded` (whoever checks releases), `release_changes` (requester: upload a different release), `release_form_asked` (the Operations contact), `ask_reminder` (an ask still waiting), `final_review_digest` (the final reviewer's daily email) |
+| `mention` | After 10 minutes; 3 or more waiting become one email | Yes (on by default)           | `mention`: someone @mentioned you in a comment, question or internal note                                                                                                                                                                                                                                                                                                                                                     |
+| `bell`    | Bell only, plus the optional daily summary           | n/a                           | everything else: status changes and decisions, `delivered_info` (followers), assignments, comments without a mention, answers, files, `release_verified`, due soon / overdue / quiet / past-estimate reminders, `ask_overdue`, roles …                                                                                                                                                                                        |
 
 Unknown kinds are `bell` (calm by default).
+
+**Limits** (`src/lib/email-queue.ts`, `src/cron.ts`; constants in `alerts.js`):
+
+- **Never about your own action** (`notify()` drops the actor).
+- **One email per item per person per hour** (`ITEM_GAP_MINUTES`): a later email about the same request (or page) waits
+  until an hour after the last one, and then everything waiting on it goes in one email (the ask first, the rest under
+  "Also on this request"). This applies to asks too: an ask right after another email on the same request waits for the
+  hour. **The same ask is never sent twice** (an identical one waiting or sent in the last day isn't queued again).
+- **Reminders only for asks, at most two**: after 2 and 5 working days (`REMINDER_DAYS`) for an approval, a blocking
+  question or work waiting for the requester's review (`ask_reminder`, emailed). On the next working day (6) the person
+  who asked gets one bell note (`ask_overdue`: the requester and the marketing leads for an approval, the question's
+  author, or the assignee for a review); then nothing more. Counted per wait in the `reminders` table (`ask-<kind>-1`,
+  `-2`, `-overdue`, kept a year). Other reminders (due soon, overdue, past estimate, quiet) are bell only.
+- **At most 10 mention emails per person a day** (`MENTION_DAILY_CAP`, Eastern day, counted per email): the rest are
+  kept as `capped` and go in the next daily summary (and are in the bell).
+- **Reminders and daily summaries only on working days, 8:00–18:00 Eastern** (`WORK_HOURS`, `inWorkHours()`); asks and
+  mentions go when they happen.
+
+**Every email** has a subject naming the item and what is needed ("Approval needed: … (MR-…)", "Changes requested: …"),
+one button to the item, a plain-text part, a line saying why it was sent ("You're getting this because Dana asked you to
+approve it", `whyLine()` in `alerts.js`), a footer link to **Email settings** (`/settings#email`), From the portal's
+address and Reply-To the person who acted, and `List-Unsubscribe` headers (`src/lib/unsubscribe.ts`):
+
+- Optional kinds (mentions, the daily summary): `List-Unsubscribe: <https://…/api/email/unsubscribe?e=…&k=mentions|summary&s=…>`
+  and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058). The mail app POSTs there and that email is
+  switched off for that person. **No sign-in and no CSRF header on this one path**: mail apps POST without cookies, so
+  the HMAC-SHA256 signature over the person and the kind is the only authority, and all it can do is switch that one
+  optional email off. A GET only shows a page with a button (link scanners open links). The key is the optional
+  `UNSUBSCRIBE_SECRET` secret, else `RESEND_API_KEY` (staging: its test-session key), each with its own prefix; rotating
+  it only makes old links say "expired".
+- Asks: `List-Unsubscribe: <https://…/settings#email>` only (they can't be switched off; no one-click POST).
 
 **Mentions.** In a comment type `@` and a name ("@Dana Designer"; also `@first.last`, the full email, or a first name
 when only one person has it), or pick from **@ Mention someone…** under the message box. Only people who can already
@@ -264,40 +294,39 @@ highlights them.
 directory, only `https://lh3.googleusercontent.com/`; otherwise their initials) above their words, with **Reply**
 linking to the comment (`/requests/MR-…#c-<id>`). Replies go to the commenter.
 
-**Summaries when there are many** (`src/lib/email-queue.ts`, table `email_queue`, migration `0017_email_calm.sql`):
+**The queue** (`src/lib/email-queue.ts`, table `email_queue`, migrations `0017_email_calm.sql` and `0018_email_rule.sql`):
 
-- Mention and ask emails don't go at once: they wait in `email_queue`. The **5-minute cron** (`*/5 * * * *`) sends a
-  person's emails once their oldest has waited **10 minutes** (`SUMMARY_WINDOW_MINUTES`): **one or two** go as their own
-  emails; **three or more** (`SUMMARY_THRESHOLD`) go as **one summary email** listing each (who, what, a link). So an
-  email arrives 10–15 minutes after the event.
-- **Never twice:** a run claims the rows before sending and marks them sent after; Resend's idempotency key is made
-  from the row ids (`mrq-email-<id>`, `mrq-summary-<hash>`), so a retry of something that did get through is ignored.
+- Every email waits in `email_queue` first, with its `item` and `send_after` (now for an ask, +10 minutes for a mention,
+  or the hour since the last email on that item). An ask is sent from the queue straight away (`flushPeople`, in the
+  same `waitUntil`); the **5-minute cron** (`*/5 * * * *`) sends everything else that is due.
+- **Never twice:** a run claims the rows before sending and marks each email's rows sent once Resend accepts it
+  (`sent_key`); Resend's idempotency key is made from the row ids (`mrq-email-<id>`, `mrq-summary-<hash>`), so a retry of
+  something that did get through is ignored.
 - **Never lost:** if Resend fails, the rows go back to waiting and the next run tries again (`attempts`, `last_error`);
   only rows still failing after 3 days stop (`failed_at`, logged).
-- Deactivated people, and people who switched that kind of email off (checked when queued and again when sent), get
-  nothing.
+- Deactivated people get nothing; people who switched mentions off get no mention emails (checked when queued and
+  again when sent).
 
 **The daily summary** (optional, off by default): the hourly cron sends each person who switched it on one email a
-day, at their chosen hour in their time zone, listing their **unread** bell notifications that weren't emailed (only
-when there are some; muted groups' plain updates left out). `users.email_summary_sent_at` makes it once a day; a failed
-send is retried in a later hour.
+working day, at or after their chosen hour (8 am–5 pm) in their time zone and only between 8:00 and 18:00 Eastern,
+listing their **unread** bell notifications that weren't emailed, and mentions held back by the daily cap (only when
+there are some; muted groups' plain updates left out). `users.email_summary_sent_at` makes it once a day; a failed send
+is retried in a later hour.
 
-**Settings → Email and alerts** (`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`):
+**Settings → Email settings** (`public/js/views/settings.js`, `PATCH /api/me` `{ email_prefs }`, columns on `users`):
 
-- Emails: _When someone @mentions me_ (on), _When I'm asked to act_ (on), _A daily summary of everything else_ (off)
-  with its time (default 4:00 pm) and time zone (default: the browser's).
+- Emails: _Asked to act_ (always on, locked, with the reason), _Mentions_ (on), _Daily summary_ (off) with its time
+  (8:00 am–5:00 pm, default 4:00 pm) and time zone (default: the browser's). `email_prefs.asks` is always `true`;
+  `users.email_asks` is no longer read.
 - In-app alerts (the bell), per group: Asks to act and Mentions (always on); Comments and answers, Progress and
   decisions, Assignments and following, Reminders, Media releases, Your profile and role (on; turn off to hide their
   plain updates, `users.alert_mutes`). Anything that needs you to act always shows.
 - Backwards compatible: `users.email_updates` (the old "Email me updates") still works; off also means no daily summary.
   `GET /api/me` returns `me.email_prefs`.
 
-**To copy this into another portal:** the same four rules and one map of kinds; a queue table with
-`claim`/`sent_at`/`attempts`; a 5-minute flush (10-minute window, 3 = a summary); the daily summary on an hourly job;
-the same Settings section and footer ("Change this in Settings → Email and alerts").
-
-**Staging:** the 5-minute cron runs there too (into the Outbox). The Outbox page shows what is waiting and has **Send
-what's waiting now**; CI: `POST /__staging/emails` (CI key) `{ action: 'flush' }` or `{ action: 'summary', email? }`.
+**Staging:** the 5-minute cron runs there too (into the Outbox, which also keeps each email's headers). The Outbox page
+shows what is waiting and has **Send what's waiting now**; CI: `POST /__staging/emails` (CI key) `{ action: 'flush' }`
+or `{ action: 'summary', email? }`.
 
 ## Roles
 

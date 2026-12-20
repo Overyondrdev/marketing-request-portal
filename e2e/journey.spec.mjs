@@ -90,13 +90,12 @@ test('requester sees it in review, accepts it and sees it delivered', async ({ b
 
 test('emails went to the staging Outbox, not to anyone', async ({ browser }) => {
   const page = await pageAs(browser, P.sam);
-  // The approval email waits in the email queue for the summary window (README "Emails"); send what's waiting now.
+  // Asks to act go at once; anything still waiting in the email queue (README "Emails") is sent now.
   const flush = await page.context().request.post('/__staging/emails', { headers: { 'x-staging-key': KEY }, data: { action: 'flush' } });
   expect(flush.ok()).toBeTruthy();
   const res = await page.context().request.get(`/__staging/outbox.json?to=${encodeURIComponent(P.morgan)}`);
   expect(res.ok()).toBeTruthy();
   const { items } = await res.json();
-  // On its own, or inside a summary when several were waiting for Morgan (README "Emails").
   expect(items.some((m) => m.subject.includes(ref) || m.text.includes(ref))).toBeTruthy();
   await page.goto('/__staging/outbox');
   await expect(page.getByRole('heading', { name: 'Outbox' })).toBeVisible();

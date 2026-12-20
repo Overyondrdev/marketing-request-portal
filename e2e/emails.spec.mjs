@@ -1,7 +1,8 @@
-// Calmer email (README "Emails"), in a real browser against staging: an @mention from the comment box is emailed with
-// who wrote it; three mentions close together become one summary; Settings → Email and alerts saves the choices, at
-// 1280 and 375 px; the daily summary lists what wasn't emailed. Staging writes email to the Outbox; the 5-minute cron
-// sends the queue there, and /__staging/emails (CI key) sends it now. SHOTS_DIR=… saves screenshots.
+// The platform's email rule (README "Emails"), in a real browser against staging: an approval request is emailed at
+// once; an @mention from the comment box waits, then is emailed with who wrote it, why, the Email settings link and a
+// one-click List-Unsubscribe; three mentions become one email; Settings → Email settings (asks locked on) saves the
+// choices, at 1280 and 375 px; the daily summary lists what wasn't emailed. Staging writes email to the Outbox; the
+// 5-minute cron sends the queue there, and /__staging/emails (CI key) sends it now. SHOTS_DIR=… saves screenshots.
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { KEY, P, day, pageAs } from './helpers.mjs';
@@ -33,7 +34,13 @@ test('an @mention from the comment box is emailed, with who wrote it and a Reply
   });
   expect((await r.post(`/api/requests/${request.ref}/actions/submit`, { headers: H, data: {} })).ok()).toBeTruthy();
   state.ref = request.ref;
-  await ci(sam, { action: 'flush' }); // the approval email, out of the way
+  // Asked to act: the approval email went at once (no queue run needed), and only opens Settings to unsubscribe.
+  await expect
+    .poll(async () => (await outbox(sam, P.morgan)).filter((m) => m.kind === 'approval_requested' && m.subject.includes(state.ref)).length)
+    .toBe(1);
+  const ask = (await outbox(sam, P.morgan)).find((m) => m.kind === 'approval_requested' && m.subject.includes(state.ref));
+  expect(ask.text).toContain('You’re getting this because Sam Requester asked you to approve it.');
+  expect(JSON.parse(ask.headers)).toEqual({ 'List-Unsubscribe': '<https://staging-requests.overyondrdev.com/settings#email>' });
 
   await sam.goto(`/requests/${state.ref}`);
   await settle(sam);
@@ -44,7 +51,7 @@ test('an @mention from the comment box is emailed, with who wrote it and a Reply
   await expect(sam.locator('.msg .mention', { hasText: '@Dana Designer' })).toBeVisible();
   await shot(sam, 'mention-in-conversation');
 
-  // Waiting in the queue (the summary window), then sent to the Outbox.
+  // Waiting in the queue (the 10-minute wait), then sent to the Outbox.
   expect((await outbox(sam, P.dana)).filter((m) => m.kind === 'mention')).toHaveLength(0);
   const res = await ci(sam, { action: 'flush' });
   expect((await res.json()).emails).toBeGreaterThanOrEqual(1);
@@ -54,7 +61,11 @@ test('an @mention from the comment box is emailed, with who wrote it and a Reply
   expect(mail.text).toContain('Sam Requester:');
   expect(mail.text).toContain('could you take a first look at the subject lines?');
   expect(mail.text).toMatch(new RegExp(`Reply: https://staging-requests\\.overyondrdev\\.com/requests/${state.ref}#c-\\d+`));
-  expect(mail.text).toContain('Settings → Email and alerts');
+  expect(mail.text).toContain('You’re getting this because Sam Requester mentioned you.');
+  expect(mail.text).toContain('Email settings: https://staging-requests.overyondrdev.com/settings#email');
+  const headers = JSON.parse(mail.headers);
+  expect(headers['List-Unsubscribe']).toMatch(/^<https:\/\/staging-requests\.overyondrdev\.com\/api\/email\/unsubscribe\?.*k=mentions/);
+  expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
   // Morgan (the approver) got the plain comment in the bell, by no email.
   expect((await outbox(sam, P.morgan)).filter((m) => m.kind === 'comment')).toHaveLength(0);
   await sam.goto(`/__staging/outbox/${mail.id}`);
@@ -63,7 +74,7 @@ test('an @mention from the comment box is emailed, with who wrote it and a Reply
   await sam.context().close();
 });
 
-test('three mentions close together become one summary email', async ({ browser }) => {
+test('three mentions close together become one email listing them', async ({ browser }) => {
   const sam = await pageAs(browser, P.sam);
   const r = sam.context().request;
   for (const n of [1, 2, 3])
@@ -72,27 +83,30 @@ test('three mentions close together become one summary email', async ({ browser 
     ).toBeTruthy();
   const res = await (await ci(sam, { action: 'flush' })).json();
   expect(res.summaries).toBeGreaterThanOrEqual(1);
-  const mails = (await outbox(sam, P.casey)).filter((m) => m.kind === 'summary' || m.kind === 'mention');
+  const mails = (await outbox(sam, P.casey)).filter((m) => m.kind === 'mention_bundle' || m.kind === 'mention');
   expect(mails).toHaveLength(1);
-  expect(mails[0].kind).toBe('summary');
-  expect(mails[0].subject).toBe('3 mentions in Marketing requests');
+  expect(mails[0].kind).toBe('mention_bundle');
+  expect(mails[0].subject).toBe('3 mentions for you: E2E mention email');
   for (const n of [1, 2, 3]) expect(mails[0].text).toContain(`note ${n} on the headline`);
   await sam.goto(`/__staging/outbox/${mails[0].id}`);
-  await expect(sam.getByText('3 mentions in Marketing requests')).toBeVisible();
+  await expect(sam.getByText('3 mentions for you: E2E mention email')).toBeVisible();
   await shot(sam, 'email-summary');
   await sam.context().close();
 });
 
-test('Settings → Email and alerts: calm defaults, and the choices are saved (1280 and 375 px)', async ({ browser }) => {
+test('Settings → Email settings: asks locked on, calm defaults, and the choices are saved (1280 and 375 px)', async ({ browser }) => {
   for (const width of [1280, 375]) {
     const casey = await pageAs(browser, P.casey, { viewport: { width, height: 900 } });
     await casey.goto('/settings');
     await settle(casey);
-    await expect(casey.getByRole('heading', { name: 'Email and alerts' })).toBeVisible();
-    const summary = casey.getByRole('switch', { name: 'A daily summary of everything else' });
+    await expect(casey.getByRole('heading', { name: 'Email settings' })).toBeVisible();
+    const summary = casey.getByRole('switch', { name: 'Daily summary', exact: true });
     if (width === 1280) {
-      await expect(casey.getByRole('switch', { name: 'When someone @mentions me' })).toBeChecked();
-      await expect(casey.getByRole('switch', { name: /When I’m asked to act/ })).toBeChecked();
+      await expect(casey.getByRole('switch', { name: 'Mentions', exact: true })).toBeChecked();
+      const asks = casey.getByRole('switch', { name: 'Asked to act (always on)' });
+      await expect(asks).toBeChecked();
+      await expect(asks).toBeDisabled();
+      await expect(casey.getByText('work would stall without them')).toBeVisible();
       await expect(summary).not.toBeChecked();
       await expect(casey.getByRole('switch', { name: 'Mentions (always on)' })).toBeDisabled();
       await summary.check({ force: true });
@@ -121,6 +135,8 @@ test('the daily summary lists what wasn’t emailed', async ({ browser }) => {
   const mail = (await outbox(morgan, P.morgan)).find((m) => m.kind === 'daily_summary');
   expect(mail.subject).toMatch(/^Your daily summary: \d+ updates? in Marketing requests$/);
   expect(mail.text).toContain('Sam Requester commented.');
+  expect(mail.text).toContain('You’re getting this because you switched on the daily summary.');
+  expect(JSON.parse(mail.headers)['List-Unsubscribe']).toContain('k=summary');
   await morgan.goto(`/__staging/outbox/${mail.id}`);
   await shot(morgan, 'email-daily-summary');
   await morgan.context().close();

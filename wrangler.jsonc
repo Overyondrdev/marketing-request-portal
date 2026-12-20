@@ -84,8 +84,9 @@
   // Final review (src/lib/final-review.ts): hourly, on the hour. It closes the veto windows that are due and sends the
   // daily email at the send hour in the settings' time zone (worked out per run, so daylight saving time needs nothing),
   // and the daily summary emails (src/lib/email-queue.ts).
-  // Email queue (src/lib/email-queue.ts, README "Emails"): every 5 minutes, the mentions and asks to act that have waited
-  // out the 10-minute summary window are sent (one or two alone, three or more as one summary).
+  // Email queue (src/lib/email-queue.ts, README "Emails"): every 5 minutes, the emails that are due: mentions after their
+  // 10-minute wait (three or more as one email), and anything held by the one-email-per-request-per-hour limit. Asks to
+  // act are sent at once, not by this cron.
   "triggers": { "crons": ["5 14,19 * * 1-5", "0 * * * *", "*/5 * * * *"] },
 
   "observability": { "enabled": true },

@@ -46,9 +46,9 @@ export interface Me {
 
 export interface EmailPrefs {
   mentions: boolean; // email me when someone @mentions me
-  asks: boolean; // email me when I'm asked to act
+  asks: true; // asked to act: always emailed (can't be switched off; handbook 06 "Emails to people")
   summary: boolean; // a daily summary email of everything else
-  summary_hour: number; // its local hour, 0-23
+  summary_hour: number; // its local hour (8-17: it only goes out in working hours)
   time_zone: string | null; // IANA zone (null: the portal's)
   mutes: string[]; // bell groups turned off
 }
@@ -58,7 +58,7 @@ export function emailPrefs(row: any): EmailPrefs {
   const hour = Number(row?.email_summary_hour);
   return {
     mentions: row?.email_mentions === undefined || row?.email_mentions === null ? true : !!row.email_mentions,
-    asks: row?.email_asks === undefined || row?.email_asks === null ? true : !!row.email_asks,
+    asks: true,
     // The old "Email me updates" switch off also means no summary (users.email_updates keeps working).
     summary: !!row?.email_summary && row?.email_updates !== 0,
     summary_hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : EMAIL_DEFAULTS.summary_hour,

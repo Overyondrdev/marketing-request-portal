@@ -80,7 +80,7 @@ const FAQ = [
   ],
   [
     'Which emails will I get?',
-    'Only two kinds, so email stays for what needs you: when someone @mentions you in a comment (the email shows who wrote it, with their photo, and what they said), and when you’re asked to act, such as approving a request or answering a question. If three or more come within about 10 minutes, you get one email listing them. Everything else, like status changes, new comments and reminders, is in the bell in the top bar. You can also switch on a daily summary email of everything else. Change all of this in Settings → Email and alerts.',
+    'Only emails that need you. When you’re asked to act (approve a request, answer a question put to you, review work delivered to you, make the changes asked for, check or upload a media release), you get an email right away, and a reminder after 2 and 5 working days if it’s still waiting; these can’t be switched off, because work would stall. When someone @mentions you, you get an email after 10 minutes (three or more come as one email, at most 10 a day). Never about something you did yourself, and at most one email an hour about the same request. Everything else, like status changes and new comments, is in the bell in the top bar; you can also switch on a daily summary email of it. Change this in Settings → Email settings, or use the link at the bottom of any email.',
   ],
   [
     'How do I mention someone?',

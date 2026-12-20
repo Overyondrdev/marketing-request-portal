@@ -1,60 +1,128 @@
-// The email queue and the daily summary (owner, 19 Dec 2026; README "Emails").
+// The email queue and the daily summary (the platform's email rule, owner 20 Dec 2026; README "Emails").
 //
-//   - enqueueEmails: a mention or ask-to-act email (public/js/shared/alerts.js) is not sent at once: it waits here, for
-//     people who want that kind of email (Settings → Email and alerts) and are not deactivated.
-//   - flushEmailQueue (the 5-minute cron): once a person's oldest waiting email is SUMMARY_WINDOW_MINUTES old, everything
-//     waiting for them goes: one or two as their own emails, SUMMARY_THRESHOLD (3) or more as ONE summary email.
-//     A run claims the rows first (so two runs never send the same email), marks them sent after Resend accepts them,
-//     and on a failure lets them go back to waiting for the next run (Resend's idempotency key, made from the row ids,
-//     stops a repeat if the first try did get through). Rows that still fail after 3 days are marked failed (logged).
-//   - sendDailySummaries (the hourly cron): people who switched the daily summary on get one email a day, at their
-//     chosen hour in their time zone, listing the unread bell notifications that weren't emailed (only when there are
-//     some).
+//   - enqueueEmails: every email waits here first, for people who may get it (asks: everyone active; mentions: people
+//     who haven't switched them off). Asks to act may go at once; a mention waits MENTION_DELAY_MINUTES. If this person
+//     had an email about the same item (request) in the last ITEM_GAP_MINUTES, it waits until the hour is up. The same
+//     ask (identical notification) is never queued twice.
+//   - flushPeople (right after an ask) and flushEmailQueue (the 5-minute cron) send what is due: one email per item
+//     (other waiting updates on that item go in the same email, "Also on this request"); BUNDLE_THRESHOLD (3) or more
+//     mentions become one email listing them; at most MENTION_DAILY_CAP mention emails a person a day (Eastern day),
+//     the rest are marked 'capped' and go in the daily summary (they are in the bell anyway).
+//     A run claims the rows first (so two runs never send the same email), marks each email's rows sent once Resend
+//     accepts it, and on a failure lets the rest go back to waiting for the next run (Resend's idempotency key, made
+//     from the row ids, stops a repeat if the first try did get through). Rows still failing after 3 days stop (logged).
+//   - sendDailySummaries (the hourly cron): people who switched the daily summary on get one email a day, at or after
+//     their chosen hour in their time zone, only on working days 8:00–18:00 Eastern, listing the unread bell
+//     notifications (and capped mentions) since the last one. Nothing to say: no email.
 // Staging: the same, into the Outbox (src/lib/staging.ts), with the 5-minute cron and the staging tools to run it now.
 
-import { SUMMARY_THRESHOLD, SUMMARY_WINDOW_MINUTES, emailRule, kindsIn, parseMutes } from '../../public/js/shared/alerts.js';
+import {
+  BUNDLE_THRESHOLD,
+  ITEM_GAP_MINUTES,
+  MENTION_DAILY_CAP,
+  MENTION_DELAY_MINUTES,
+  emailRule,
+  inWorkHours,
+  kindsIn,
+  parseMutes,
+  workDay,
+} from '../../public/js/shared/alerts.js';
 import { localParts, validTimezone } from '../../public/js/shared/final-review.js';
 import { now } from './http';
-import { emailEnabled, emailFace, noteUrl, renderEmail, requestUrl, sendMessages, type Message, type Note } from './notify';
+import {
+  emailEnabled,
+  emailFace,
+  footerParts,
+  noteUrl,
+  renderEmail,
+  requestUrl,
+  sendMessages,
+  type Also,
+  type From,
+  type Message,
+  type Note,
+} from './notify';
 import { directoryPhotos } from './profile';
 import { processConfig } from './requests';
 import { quietly, retry } from './resilience';
 import { isStaging } from './staging';
+import { listHeaders } from './unsubscribe';
 import { nameFromEmail, namesFor } from './users';
 
 /** wrangler.jsonc: the 5-minute cron that sends the queue (production and staging). */
 export const EMAIL_QUEUE_CRON = '*/5 * * * *';
 const CLAIM_MINUTES = 5; // a claim older than this is from a run that died: the rows wait again
 const GIVE_UP_DAYS = 3;
+const SENT = "('single','summary')"; // rows that went in an email (not 'skipped' or 'capped')
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const iso = (ms: number) => new Date(ms).toISOString();
+const marks = (n: number) => Array.from({ length: n }, () => '?').join(',');
 
-/** Queue a mention or ask-to-act email for each person who wants it. Never sends; the cron does. */
-export async function enqueueEmails(env: Env, people: string[], n: Note, rule: 'mention' | 'act') {
-  if (!people.length) return;
-  const col = rule === 'mention' ? 'email_mentions' : 'email_asks';
-  // People with no row yet (asked before they ever signed in) get the defaults: on.
+/** What an email is about, for "one email per item per person per hour": the request, or the page it links to. */
+export const itemKey = (n: Note) => n.request.ref || n.link || '';
+
+/**
+ * Queue an ask-to-act or mention email for each person who may get it. Returns the people with an email due now (an ask
+ * with no email on that item in the last hour), for the caller to send at once (flushPeople).
+ */
+export async function enqueueEmails(env: Env, people: string[], n: Note, rule: 'mention' | 'act'): Promise<string[]> {
+  if (!people.length) return [];
+  // Asks can't be switched off; mentions can. Deactivated people get nothing. No row yet (asked before they ever
+  // signed in): the defaults, on.
   const { results } = await env.DB.prepare(
-    `SELECT email FROM users WHERE email IN (${people.map(() => '?').join(',')}) AND (active = 0 OR ${col} = 0)`,
+    `SELECT email FROM users WHERE email IN (${marks(people.length)}) AND (active = 0${rule === 'mention' ? ' OR email_mentions = 0' : ''})`,
   )
     .bind(...people)
     .all<{ email: string }>();
   const off = new Set(results.map((r) => r.email));
-  const to = people.filter((e) => !off.has(e));
-  if (!to.length) return;
+  let to = people.filter((e) => !off.has(e));
+  if (!to.length) return [];
   const note = JSON.stringify({ ...n, quote: n.quote?.slice(0, 1500), slack: undefined });
-  const ts = now();
+  const item = itemKey(n);
+  const at = Date.now();
+  const last: Record<string, string> = {};
+  if (item) {
+    // The same ask is never sent twice: an identical one waiting, or sent in the last day, isn't queued again.
+    if (rule === 'act') {
+      const { results: dup } = await env.DB.prepare(
+        `SELECT DISTINCT email FROM email_queue WHERE item = ? AND kind = ? AND note = ? AND email IN (${marks(to.length)})
+          AND failed_at IS NULL AND (sent_at IS NULL OR (sent_at > ? AND sent_as IN ${SENT}))`,
+      )
+        .bind(item, n.kind, note, ...to, iso(at - 864e5))
+        .all<{ email: string }>();
+      const seen = new Set(dup.map((d) => d.email));
+      to = to.filter((e) => !seen.has(e));
+      if (!to.length) return [];
+    }
+    const { results: prev } = await env.DB.prepare(
+      `SELECT email, MAX(sent_at) AS last FROM email_queue WHERE item = ? AND email IN (${marks(to.length)}) AND sent_as IN ${SENT}
+        AND sent_at > ? GROUP BY email`,
+    )
+      .bind(item, ...to, iso(at - ITEM_GAP_MINUTES * 60_000))
+      .all<{ email: string; last: string }>();
+    for (const p of prev) last[p.email] = p.last;
+  }
+  const base = at + (rule === 'mention' ? MENTION_DELAY_MINUTES * 60_000 : 0);
+  const ts = iso(at);
+  const rows = to.map((email) => {
+    const gap = last[email] ? Date.parse(last[email]) + ITEM_GAP_MINUTES * 60_000 : 0;
+    return { email, after: iso(Math.max(base, gap)) };
+  });
   await env.DB.batch(
-    to.map((email) =>
-      env.DB.prepare('INSERT INTO email_queue (email, kind, rule, note, created_at) VALUES (?, ?, ?, ?, ?)').bind(
-        email,
+    rows.map((r) =>
+      env.DB.prepare('INSERT INTO email_queue (email, kind, rule, note, created_at, item, send_after) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(
+        r.email,
         n.kind,
         rule,
         note,
         ts,
+        item || null,
+        r.after,
       ),
     ),
   );
+  return rows.filter((r) => r.after <= ts).map((r) => r.email);
 }
 
 interface Row {
@@ -63,6 +131,7 @@ interface Row {
   kind: string;
   rule: string;
   note: string;
+  item: string | null;
   created_at: string;
 }
 
@@ -74,29 +143,40 @@ async function sha(s: string) {
     .slice(0, 32);
 }
 
+type Result = { emails: number; summaries: number; people: number; failed: number };
+
+/** Send what is due for these people now (right after an ask to act). */
+export async function flushPeople(env: Env, people: string[]) {
+  const at = new Date();
+  const stale = iso(at.getTime() - CLAIM_MINUTES * 60_000);
+  for (const email of [...new Set(people)])
+    await flushPerson(env, email, at, stale, false).catch((e) => console.error('email queue', String((e as Error)?.message || e)));
+}
+
 /**
- * Send what has waited long enough. `force` sends everything waiting now (the staging tools and tests). Returns how many
- * emails went (a summary counts once) and how many people they went to.
+ * Send what is due. `force` sends everything waiting now, whatever its wait (the staging tools and tests). Returns how
+ * many emails went (a mention bundle counts once) and how many people they went to.
  */
 export async function flushEmailQueue(env: Env, opts: { at?: Date; force?: boolean } = {}) {
-  const out = { emails: 0, summaries: 0, people: 0, failed: 0 };
+  const out: Result = { emails: 0, summaries: 0, people: 0, failed: 0 };
   if (!emailEnabled(env) && !isStaging(env)) return out;
   const at = opts.at || new Date();
-  const due = new Date(at.getTime() - SUMMARY_WINDOW_MINUTES * 60_000).toISOString();
-  const stale = new Date(at.getTime() - CLAIM_MINUTES * 60_000).toISOString();
+  const ts = at.toISOString();
+  const stale = iso(at.getTime() - CLAIM_MINUTES * 60_000);
+  // Rows queued before send_after existed (PR #39, staging only) wait the mention delay from created_at.
   const { results: waiting } = await env.DB.prepare(
-    `SELECT email, MIN(created_at) AS first FROM email_queue
+    `SELECT email, MIN(COALESCE(send_after, created_at)) AS first FROM email_queue
       WHERE sent_at IS NULL AND failed_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)
+        ${opts.force ? '' : 'AND ((send_after IS NOT NULL AND send_after <= ?) OR (send_after IS NULL AND created_at <= ?))'}
       GROUP BY email ORDER BY first LIMIT 200`,
   )
-    .bind(stale)
+    .bind(stale, ...(opts.force ? [] : [ts, iso(at.getTime() - MENTION_DELAY_MINUTES * 60_000)]))
     .all<{ email: string; first: string }>();
   for (const w of waiting) {
-    if (!opts.force && w.first > due) continue; // still inside the window: more may come
     try {
-      const r = await flushPerson(env, w.email, at, stale);
+      const r = await flushPerson(env, w.email, at, stale, !!opts.force);
       out.emails += r.emails;
-      out.summaries += r.summary ? 1 : 0;
+      out.summaries += r.summaries;
       out.people += r.emails ? 1 : 0;
       out.failed += r.failed ? 1 : 0;
     } catch (e) {
@@ -105,114 +185,208 @@ export async function flushEmailQueue(env: Env, opts: { at?: Date; force?: boole
     }
   }
   if (out.emails || out.failed)
-    console.log(`email queue: ${out.emails} sent (${out.summaries} summaries) to ${out.people}, ${out.failed} failed`);
+    console.log(`email queue: ${out.emails} sent (${out.summaries} mention bundles) to ${out.people}, ${out.failed} failed`);
   return out;
 }
 
-async function flushPerson(env: Env, email: string, at: Date, stale: string) {
+/** Mention emails this person got today (Eastern day), counted per email. */
+async function mentionEmailsToday(env: Env, email: string, at: Date) {
+  const { results } = await env.DB.prepare(
+    `SELECT sent_key, MIN(sent_at) AS sent_at FROM email_queue WHERE email = ? AND rule = 'mention' AND sent_as IN ${SENT}
+      AND sent_at > ? AND sent_key IS NOT NULL GROUP BY sent_key`,
+  )
+    .bind(email, iso(at.getTime() - 30 * 3600e3))
+    .all<{ sent_key: string; sent_at: string }>();
+  const today = workDay(at);
+  return results.filter((r) => workDay(r.sent_at) === today).length;
+}
+
+interface Outgoing {
+  rows: Row[];
+  as: 'single' | 'summary' | 'capped';
+  message?: Message;
+}
+
+async function flushPerson(env: Env, email: string, at: Date, stale: string, force: boolean) {
+  const none = { emails: 0, summaries: 0, failed: false };
   const claim = crypto.randomUUID();
   const ts = at.toISOString();
-  // Claim everything waiting for this person: another run (or a retry) can't take the same rows.
+  // Claim what is due for this person (another run can't take the same rows), then the rest waiting on the same items:
+  // they go in the same email ("later updates wait for the next email").
   await env.DB.prepare(
     `UPDATE email_queue SET claim = ?, claimed_at = ? WHERE email = ? AND sent_at IS NULL AND failed_at IS NULL
-      AND (claimed_at IS NULL OR claimed_at < ?)`,
+      AND (claimed_at IS NULL OR claimed_at < ?)
+      ${force ? '' : 'AND ((send_after IS NOT NULL AND send_after <= ?) OR (send_after IS NULL AND created_at <= ?))'}`,
   )
-    .bind(claim, ts, email, stale)
+    .bind(claim, ts, email, stale, ...(force ? [] : [ts, iso(at.getTime() - MENTION_DELAY_MINUTES * 60_000)]))
     .run();
-  const { results: rows } = await env.DB.prepare(
-    'SELECT id, email, kind, rule, note, created_at FROM email_queue WHERE claim = ? ORDER BY id',
+  await env.DB.prepare(
+    `UPDATE email_queue SET claim = ?, claimed_at = ? WHERE email = ? AND sent_at IS NULL AND failed_at IS NULL
+      AND (claimed_at IS NULL OR claimed_at < ?) AND item IN (SELECT item FROM email_queue WHERE claim = ? AND item IS NOT NULL)`,
+  )
+    .bind(claim, ts, email, stale, claim)
+    .run();
+  const { results: claimed } = await env.DB.prepare(
+    'SELECT id, email, kind, rule, note, item, created_at FROM email_queue WHERE claim = ? ORDER BY id',
   )
     .bind(claim)
     .all<Row>();
-  if (!rows.length) return { emails: 0, summary: false, failed: false };
-  const done = (as: string) =>
-    retry(
-      () => env.DB.prepare('UPDATE email_queue SET sent_at = ?, sent_as = ?, claim = NULL WHERE claim = ?').bind(now(), as, claim).run(),
-      { label: 'email queue sent' },
-    );
-  // Deactivated since (or turned that kind of email off since): nothing goes.
-  const person = await env.DB.prepare('SELECT active, email_mentions, email_asks FROM users WHERE email = ?')
+  if (!claimed.length) return none;
+  const close = (ids: number[], as: string, key: string | null) =>
+    ids.length
+      ? retry(
+          () =>
+            env.DB.prepare(
+              `UPDATE email_queue SET sent_at = ?, sent_as = ?, sent_key = ?, claim = NULL WHERE claim = ? AND id IN (${marks(ids.length)})`,
+            )
+              .bind(now(), as, key, claim, ...ids)
+              .run(),
+          { label: 'email queue sent' },
+        )
+      : null;
+  // Deactivated since: nothing goes. Mentions switched off since: those don't go. Asks always go.
+  const person = await env.DB.prepare('SELECT active, email_mentions FROM users WHERE email = ?')
     .bind(email)
-    .first<{ active: number; email_mentions: number; email_asks: number }>();
-  if (person && !person.active) {
-    await done('skipped');
-    return { emails: 0, summary: false, failed: false };
+    .first<{ active: number; email_mentions: number }>();
+  const skip = claimed.filter((r) => (person && !person.active) || (r.rule === 'mention' && person && !person.email_mentions));
+  await close(
+    skip.map((r) => r.id),
+    'skipped',
+    null,
+  );
+  let rows = claimed.filter((r) => !skip.includes(r));
+  if (!rows.length) return none;
+
+  // At most one email per item per person per hour: an item that had one in the last hour waits until the hour is up.
+  if (!force) {
+    const items = [...new Set(rows.map((r) => r.item).filter((i): i is string => !!i))];
+    if (items.length) {
+      const { results: prev } = await env.DB.prepare(
+        `SELECT item, MAX(sent_at) AS last FROM email_queue WHERE email = ? AND item IN (${marks(items.length)}) AND sent_as IN ${SENT}
+          AND sent_at > ? GROUP BY item`,
+      )
+        .bind(email, ...items, iso(at.getTime() - ITEM_GAP_MINUTES * 60_000))
+        .all<{ item: string; last: string }>();
+      for (const p of prev) {
+        const held = rows.filter((r) => r.item === p.item).map((r) => r.id);
+        await env.DB.prepare(
+          `UPDATE email_queue SET claim = NULL, claimed_at = NULL, send_after = ? WHERE claim = ? AND id IN (${marks(held.length)})`,
+        )
+          .bind(iso(Date.parse(p.last) + ITEM_GAP_MINUTES * 60_000), claim, ...held)
+          .run();
+      }
+      const waitIds = new Set(prev.map((p) => p.item));
+      rows = rows.filter((r) => !r.item || !waitIds.has(r.item));
+      if (!rows.length) return none;
+    }
   }
-  const wanted = rows.filter((r) => !person || (r.rule === 'mention' ? person.email_mentions : person.email_asks));
-  if (!wanted.length) {
-    await done('skipped');
-    return { emails: 0, summary: false, failed: false };
-  }
-  if (wanted.length < rows.length) {
-    const drop = rows.filter((r) => !wanted.includes(r)).map((r) => r.id);
-    await env.DB.prepare(
-      `UPDATE email_queue SET sent_at = ?, sent_as = 'skipped', claim = NULL WHERE id IN (${drop.map(() => '?').join(',')})`,
-    )
-      .bind(now(), ...drop)
-      .run();
-  }
-  const notes = wanted.map((r) => ({ row: r, note: JSON.parse(r.note) as Note }));
-  const actors = [...new Set(notes.map((x) => x.note.actor).filter((a) => a && a.includes('@')))];
+
+  const notes = new Map(rows.map((r) => [r.id, JSON.parse(r.note) as Note]));
+  const actors = [...new Set([...notes.values()].map((n) => n.actor).filter((a) => a && a.includes('@')))];
   const names = await namesFor(env, [email, ...actors]);
   const photos = await directoryPhotos(env, actors);
-  const from = (n: Note) =>
+  const toName = names[email] || nameFromEmail(email);
+  const from = (n: Note): From | undefined =>
     n.actor && n.actor.includes('@') ? { name: names[n.actor] || nameFromEmail(n.actor), photo: photos[n.actor] } : undefined;
-  const summary = notes.length >= SUMMARY_THRESHOLD;
-  const messages: Message[] = summary
-    ? [
-        {
+
+  // One group per item (a row with no item is its own group).
+  const groups = new Map<string, Row[]>();
+  for (const r of rows) {
+    const key = r.item || `row-${r.id}`;
+    groups.set(key, [...(groups.get(key) || []), r]);
+  }
+  const asks = [...groups.values()].filter((g) => g.some((r) => r.rule === 'act'));
+  const mentionGroups = [...groups.values()].filter((g) => !asks.includes(g));
+  const mentionRows = mentionGroups.flat();
+
+  const one = async (group: Row[], optional: string | null): Promise<Message> => {
+    // The ask (or the first mention) leads; the rest of what is waiting on this item goes under it.
+    const lead = group.find((r) => r.rule === 'act') || group[0];
+    const n = notes.get(lead.id)!;
+    const f = from(n);
+    const also: Also[] = group.filter((r) => r !== lead).map((r) => ({ from: from(notes.get(r.id)!), ...pick(notes.get(r.id)!) }));
+    return {
+      to: email,
+      toName,
+      ...(f ? { replyTo: { email: n.actor, name: f.name } } : {}),
+      subject: n.subject || `${n.request.ref}: ${n.request.title || 'Marketing request'}`,
+      ...renderEmail(env, n, f, also),
+      key: group.length === 1 ? `mrq-email-${lead.id}` : `mrq-email-${await sha(group.map((r) => r.id).join(','))}`,
+      headers: await listHeaders(env, email, optional),
+    };
+  };
+
+  const out: Outgoing[] = [];
+  for (const g of asks) out.push({ rows: g, as: 'single', message: await one(g, null) });
+  let allowance = mentionRows.length ? MENTION_DAILY_CAP - (await mentionEmailsToday(env, email, at)) : 0;
+  if (mentionRows.length >= BUNDLE_THRESHOLD) {
+    if (allowance > 0) {
+      out.push({
+        rows: mentionRows,
+        as: 'summary',
+        message: {
           to: email,
-          toName: names[email] || nameFromEmail(email),
+          toName,
           ...renderSummary(
             env,
-            notes.map((x) => ({ note: x.note, from: from(x.note) })),
+            mentionRows.map((r) => ({ note: notes.get(r.id)!, from: from(notes.get(r.id)!) })),
           ),
-          key: `mrq-summary-${await sha(wanted.map((r) => r.id).join(','))}`,
+          key: `mrq-summary-${await sha(mentionRows.map((r) => r.id).join(','))}`,
+          headers: await listHeaders(env, email, 'mentions'),
         },
-      ]
-    : notes.map(({ row, note }) => {
-        const f = from(note);
-        return {
-          to: email,
-          toName: names[email] || nameFromEmail(email),
-          ...(f ? { replyTo: { email: note.actor, name: f.name } } : {}),
-          subject: note.subject || `${note.request.ref}: ${note.request.title || 'Marketing request'}`,
-          ...renderEmail(env, note, f),
-          key: `mrq-email-${row.id}`,
-        };
       });
-  try {
-    await sendMessages(env, summary ? 'summary' : notes[0].row.kind, messages);
-  } catch (e) {
-    const msg = String((e as Error)?.message || e).slice(0, 500);
-    const giveUp = new Date(at.getTime() - GIVE_UP_DAYS * 864e5).toISOString();
-    // Back to waiting for the next run; only rows that have failed for days stop (and are logged).
-    await quietly('email queue retry', () =>
-      env.DB.prepare(
-        `UPDATE email_queue SET claim = NULL, claimed_at = NULL, attempts = attempts + 1, last_error = ?,
-          failed_at = CASE WHEN created_at < ? THEN ? ELSE NULL END WHERE claim = ?`,
-      )
-        .bind(msg, giveUp, now(), claim)
-        .run(),
-    );
-    console.error('email queue send failed', msg);
-    return { emails: 0, summary: false, failed: true };
+    } else out.push({ rows: mentionRows, as: 'capped' });
+  } else
+    for (const g of mentionGroups) {
+      if (allowance-- > 0) out.push({ rows: g, as: 'single', message: await one(g, 'mentions') });
+      else out.push({ rows: g, as: 'capped' });
+    }
+
+  let emails = 0;
+  let summaries = 0;
+  for (const o of out) {
+    const ids = o.rows.map((r) => r.id);
+    if (!o.message) {
+      // Over today's mention cap: in the bell already, and in the next daily summary for people who have it.
+      await close(ids, 'capped', 'capped');
+      continue;
+    }
+    try {
+      await sendMessages(env, o.as === 'summary' ? 'mention_bundle' : o.rows.find((r) => r.rule === 'act')?.kind || o.rows[0].kind, [
+        o.message,
+      ]);
+    } catch (e) {
+      const msg = String((e as Error)?.message || e).slice(0, 500);
+      const giveUp = iso(at.getTime() - GIVE_UP_DAYS * 864e5);
+      // Back to waiting for the next run (this email and the ones after it); only rows failing for days stop (logged).
+      await quietly('email queue retry', () =>
+        env.DB.prepare(
+          `UPDATE email_queue SET claim = NULL, claimed_at = NULL, attempts = attempts + 1, last_error = ?,
+            failed_at = CASE WHEN created_at < ? THEN ? ELSE NULL END WHERE claim = ?`,
+        )
+          .bind(msg, giveUp, now(), claim)
+          .run(),
+      );
+      console.error('email queue send failed', msg);
+      return { emails, summaries, failed: true };
+    }
+    await close(ids, o.as, o.message.key);
+    emails++;
+    if (o.as === 'summary') summaries++;
   }
-  await done(summary ? 'summary' : 'single');
-  return { emails: messages.length, summary, failed: false };
+  return { emails, summaries, failed: false };
 }
 
-/** One summary email: each mention or ask, with who it's from (avatar), what they said, and a link. */
-export function renderSummary(env: Env, items: { note: Note; from?: { name: string; photo?: string } }[]) {
-  const mentions = items.filter((x) => emailRule(x.note.kind) === 'mention').length;
-  const asks = items.length - mentions;
-  const parts = [
-    ...(mentions ? [`${mentions} mention${mentions === 1 ? '' : 's'}`] : []),
-    ...(asks ? [`${asks} thing${asks === 1 ? '' : 's'} to act on`] : []),
-  ];
-  const subject = `${parts.join(' and ')} in Marketing requests`;
-  const lead = `Here ${items.length === 1 ? 'is' : 'are'} ${parts.join(' and ')} from the last few minutes, in one email.`;
-  const appUrl = env.APP_URL || '';
+const pick = (n: Note) => ({ text: n.text, ...(n.quote ? { quote: n.quote } : {}) });
+
+/** One email listing several mentions (BUNDLE_THRESHOLD or more waiting): each with who (avatar), what they said, a link. */
+export function renderSummary(env: Env, items: { note: Note; from?: From }[]) {
+  const count = items.length;
+  const titles = [...new Set(items.map((x) => x.note.request.title || x.note.request.ref).filter(Boolean))];
+  const subject = `${count} mentions for you: ${titles.slice(0, 2).join(', ')}${titles.length > 2 ? ` and ${titles.length - 2} more` : ''}`;
+  const lead = `You were mentioned ${count} times in the last few minutes. Here they are in one email.`;
+  const why = `You’re getting this because people mentioned you ${count} times close together, so they’re in one email.`;
+  const foot = footerParts(env, why);
   const cards = items
     .map(({ note, from }) => {
       const url = noteUrl(env, note);
@@ -229,9 +403,8 @@ ${note.quote ? `<p style="margin:0 0 10px;padding:8px 12px;background:#F4F9D1;bo
   const html = shell(
     `<h1 style="margin:0 0 16px;font-family:Fraunces,Georgia,serif;font-weight:500;font-size:24px;line-height:1.25;color:#1C300B">${esc(subject)}</h1>
 <p style="margin:0 0 12px;font-size:16px;line-height:1.5">${esc(lead)}</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;border-collapse:separate;border-spacing:0 10px">${cards}</table>
-<a href="${esc(`${appUrl}/`)}" style="display:inline-block;background:#1C300B;color:#F4F9D1;text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:999px">Open Marketing requests</a>`,
-    "You get this because several emails for you came close together, so they're in one. Change this in Settings → Email and alerts.",
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 4px;border-collapse:separate;border-spacing:0 10px">${cards}</table>`,
+    foot.html,
   );
   const text = [
     subject,
@@ -244,7 +417,7 @@ ${note.quote ? `<p style="margin:0 0 10px;padding:8px 12px;background:#F4F9D1;bo
       noteUrl(env, note),
     ]),
     '',
-    "You get this because several emails for you came close together, so they're in one. Change this in Settings → Email and alerts.",
+    foot.text,
   ].join('\n');
   return { subject, html, text };
 }
@@ -257,6 +430,7 @@ function byline(name: string, text: string, html = false) {
   return `${n} · ${html ? esc(text) : text}`;
 }
 
+/** The email frame around a list email; `footer` is HTML (footerParts). */
 function shell(body: string, footer: string) {
   return `<!doctype html><html><body style="margin:0;background:#FAFBF7;font-family:'Inter Tight',Arial,sans-serif;color:#1E1E1E">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FAFBF7;padding:24px 12px"><tr><td align="center">
@@ -265,22 +439,24 @@ function shell(body: string, footer: string) {
 <tr><td style="padding:28px">
 ${body}
 </td></tr>
-<tr><td style="padding:16px 28px;border-top:1px solid #E7ECDF;font-size:12px;color:#4F6B35">${esc(footer)}</td></tr>
+<tr><td style="padding:16px 28px;border-top:1px solid #E7ECDF;font-size:12px;color:#4F6B35">${footer}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
 // ------------------------------------------------------------------ the daily summary
 
-const DAILY_FOOTER = 'You get this because you switched on the daily summary. Change this in Settings → Email and alerts.';
+const DAILY_WHY = 'You’re getting this because you switched on the daily summary.';
 
 /**
- * The daily summary (hourly cron): for each person who switched it on, once a day at (or after) their hour, the unread
- * bell notifications that weren't emailed since their last summary (at most the last 24 hours the first time). Nothing to
- * say: no email. `force` ignores the hour and today's summary (staging tools, tests). Returns how many went.
+ * The daily summary (hourly cron): for each person who switched it on, once a day at (or after) their hour, only on
+ * working days 8:00–18:00 Eastern: the unread bell notifications that weren't emailed, and mentions held back by the
+ * daily cap, since their last summary (at most the last 24 hours the first time). Nothing to say: no email. `force`
+ * ignores the hour, the working hours and today's summary (staging tools, tests). Returns how many went.
  */
 export async function sendDailySummaries(env: Env, opts: { at?: Date; force?: boolean; only?: string } = {}) {
   if (!emailEnabled(env) && !isStaging(env)) return 0;
   const at = opts.at || new Date();
+  if (!opts.force && !inWorkHours(at)) return 0;
   const fallbackTz = (await processConfig(env)).final_review_timezone || 'America/New_York';
   const { results: people } = await env.DB.prepare(
     `SELECT email, name, email_summary_hour, time_zone, email_summary_sent_at, alert_mutes FROM users
@@ -304,7 +480,26 @@ export async function sendDailySummaries(env: Env, opts: { at?: Date; force?: bo
         .bind(p.email, since)
         .all<any>();
       // Unknown kinds are 'bell' too (emailRule); muted groups only drop plain updates.
-      const items = notes.filter((x) => emailRule(x.kind) === 'bell' && (x.action_needed || !muted.has(x.kind)));
+      const bell = notes.filter((x) => emailRule(x.kind) === 'bell' && (x.action_needed || !muted.has(x.kind)));
+      // Mentions over the day's cap (email_queue 'capped'): they wait for this summary.
+      const { results: capped } = await env.DB.prepare(
+        "SELECT note, created_at FROM email_queue WHERE email = ? AND sent_as = 'capped' AND sent_at > ? ORDER BY id LIMIT 100",
+      )
+        .bind(p.email, since)
+        .all<{ note: string; created_at: string }>();
+      const held = capped.map((c) => {
+        const n = JSON.parse(c.note) as Note;
+        return {
+          kind: n.kind,
+          text: n.text,
+          actor_email: n.actor,
+          link: n.link,
+          ref: n.request.ref,
+          title: n.request.title,
+          created_at: c.created_at,
+        };
+      });
+      const items = [...held, ...bell];
       if (!items.length) continue;
       // Claim today's summary (null-safe compare with what we read), so two runs never both send it.
       const claimed = await env.DB.prepare('UPDATE users SET email_summary_sent_at = ? WHERE email = ? AND email_summary_sent_at IS ?')
@@ -316,7 +511,13 @@ export async function sendDailySummaries(env: Env, opts: { at?: Date; force?: bo
       const msg = renderDaily(env, items.slice(0, 50), names, photos, items.length);
       try {
         await sendMessages(env, 'daily_summary', [
-          { to: p.email, toName: p.name || names[p.email] || nameFromEmail(p.email), ...msg, key: `mrq-daily-${p.email}-${local.ymd}` },
+          {
+            to: p.email,
+            toName: p.name || names[p.email] || nameFromEmail(p.email),
+            ...msg,
+            key: `mrq-daily-${p.email}-${local.ymd}`,
+            headers: await listHeaders(env, p.email, 'summary'),
+          },
         ]);
         sent++;
       } catch (e) {
@@ -338,6 +539,7 @@ export async function sendDailySummaries(env: Env, opts: { at?: Date; force?: bo
 
 function renderDaily(env: Env, items: any[], names: Record<string, string>, photos: Record<string, string>, total: number) {
   const appUrl = env.APP_URL || '';
+  const foot = footerParts(env, DAILY_WHY);
   const subject = `Your daily summary: ${total} update${total === 1 ? '' : 's'} in Marketing requests`;
   const url = (x: any) => (x.link ? `${appUrl}${x.link}` : requestUrl(env, x.ref || ''));
   const who = (x: any) => (x.actor_email && x.actor_email.includes('@') ? names[x.actor_email] || nameFromEmail(x.actor_email) : '');
@@ -355,7 +557,7 @@ function renderDaily(env: Env, items: any[], names: Record<string, string>, phot
 <p style="margin:0 0 12px;font-size:16px;line-height:1.5">What happened on your requests that you haven’t seen in the bell yet.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px">${rows}</table>${more}
 <a href="${esc(`${appUrl}/`)}" style="display:inline-block;background:#1C300B;color:#F4F9D1;text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:999px">Open Marketing requests</a>`,
-    DAILY_FOOTER,
+    foot.html,
   );
   const text = [
     subject,
@@ -365,7 +567,7 @@ function renderDaily(env: Env, items: any[], names: Record<string, string>, phot
     '',
     `Open Marketing requests: ${appUrl}/`,
     '',
-    DAILY_FOOTER,
+    foot.text,
   ].join('\n');
   return { subject, html, text };
 }

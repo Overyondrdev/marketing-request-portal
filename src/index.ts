@@ -42,6 +42,7 @@ import { addMember, createProject, getProject, listProjects, patchProject, remov
 import { reminders } from './cron';
 import { finalReviewRun, FINAL_REVIEW_CRON } from './lib/final-review';
 import { EMAIL_QUEUE_CRON, flushEmailQueue, sendDailySummaries } from './lib/email-queue';
+import { handleUnsubscribe, UNSUBSCRIBE_PATH } from './lib/unsubscribe';
 import { finalReviewSettings } from './lib/requests';
 import { identify } from './lib/access';
 import { loginUrl, logoutUrl } from './lib/yondr-session.js';
@@ -182,6 +183,11 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // Yondr Ops' token-only deep health check (src/lib/ops-health.ts): no session, 401 without the right token.
   if (url.pathname === OPS_HEALTH_PATH) return opsHealth(request, env);
 
+  // One-click unsubscribe from an optional email (mentions, the daily summary; src/lib/unsubscribe.ts, README "Emails"):
+  // mail apps POST here without cookies, so no session and no CSRF header; the signed link is the only authority, and
+  // all it can do is switch that one optional email off for that person. GET only shows a page.
+  if (url.pathname === UNSUBSCRIBE_PATH) return handleUnsubscribe(request, env);
+
   const who = await identify(request, env);
   // The staging twin's tools (test sign-in, reset, Outbox). A plain 404 in production: see src/lib/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
@@ -256,8 +262,8 @@ export default {
     }
   },
   async scheduled(event, env, ctx): Promise<void> {
-    // Every 5 minutes: the email queue (README "Emails"): mentions and asks to act that have waited out the summary
-    // window go, one or two on their own, three or more as one summary. Staging runs only this cron (into the Outbox).
+    // Every 5 minutes: the email queue (README "Emails"): mentions after their 10-minute wait (three or more as one email)
+    // and emails held by the one-per-request-per-hour limit. Staging runs only this cron (into the Outbox).
     if (event.cron === EMAIL_QUEUE_CRON) {
       await flushEmailQueue(env).catch((e) => console.error('email queue failed', e));
       return;
