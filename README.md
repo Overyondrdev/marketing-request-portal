@@ -255,10 +255,10 @@ Unknown kinds are `bell` (calm by default).
 **Limits** (`src/lib/email-queue.ts`, `src/cron.ts`; constants in `alerts.js`):
 
 - **Never about your own action** (`notify()` drops the actor).
-- **One email per item per person per hour** (`ITEM_GAP_MINUTES`): a later email about the same request (or page) waits
-  until an hour after the last one, and then everything waiting on it goes in one email (the ask first, the rest under
-  "Also on this request"). This applies to asks too: an ask right after another email on the same request waits for the
-  hour. **The same ask is never sent twice** (an identical one waiting or sent in the last day isn't queued again).
+- **One email per item per person per hour** (`ITEM_GAP_MINUTES`) for mentions: a later mention about the same request
+  (or page) waits until an hour after the last email on it, then everything waiting goes in one email. **Asks are
+  exempt**: an ask always goes right away, and anything waiting on that request rides along under "Also on this
+  request". **The same ask is never sent twice** (an identical one waiting or sent in the last day isn't queued again).
 - **Reminders only for asks, at most two**: after 2 and 5 working days (`REMINDER_DAYS`) for an approval, a blocking
   question or work waiting for the requester's review (`ask_reminder`, emailed). On the next working day (6) the person
   who asked gets one bell note (`ask_overdue`: the requester and the marketing leads for an approval, the question's
@@ -297,7 +297,7 @@ linking to the comment (`/requests/MR-…#c-<id>`). Replies go to the commenter.
 **The queue** (`src/lib/email-queue.ts`, table `email_queue`, migrations `0017_email_calm.sql` and `0018_email_rule.sql`):
 
 - Every email waits in `email_queue` first, with its `item` and `send_after` (now for an ask, +10 minutes for a mention,
-  or the hour since the last email on that item). An ask is sent from the queue straight away (`flushPeople`, in the
+  or, for a mention, the hour since the last email on that item). An ask is sent from the queue straight away (`flushPeople`, in the
   same `waitUntil`); the **5-minute cron** (`*/5 * * * *`) sends everything else that is due.
 - **Never twice:** a run claims the rows before sending and marks each email's rows sent once Resend accepts it
   (`sent_key`); Resend's idempotency key is made from the row ids (`mrq-email-<id>`, `mrq-summary-<hash>`), so a retry of

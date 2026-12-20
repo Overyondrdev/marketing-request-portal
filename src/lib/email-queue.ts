@@ -1,9 +1,9 @@
 // The email queue and the daily summary (the platform's email rule, owner 20 Dec 2026; README "Emails").
 //
 //   - enqueueEmails: every email waits here first, for people who may get it (asks: everyone active; mentions: people
-//     who haven't switched them off). Asks to act may go at once; a mention waits MENTION_DELAY_MINUTES. If this person
-//     had an email about the same item (request) in the last ITEM_GAP_MINUTES, it waits until the hour is up. The same
-//     ask (identical notification) is never queued twice.
+//     who haven't switched them off). Asks to act go at once, always; a mention waits MENTION_DELAY_MINUTES, and if this
+//     person had an email about the same item (request) in the last ITEM_GAP_MINUTES, until the hour is up (or until
+//     the next ask on that item, which it rides along with). The same ask (identical notification) is never queued twice.
 //   - flushPeople (right after an ask) and flushEmailQueue (the 5-minute cron) send what is due: one email per item
 //     (other waiting updates on that item go in the same email, "Also on this request"); BUNDLE_THRESHOLD (3) or more
 //     mentions become one email listing them; at most MENTION_DAILY_CAP mention emails a person a day (Eastern day),
@@ -106,7 +106,8 @@ export async function enqueueEmails(env: Env, people: string[], n: Note, rule: '
   const base = at + (rule === 'mention' ? MENTION_DELAY_MINUTES * 60_000 : 0);
   const ts = iso(at);
   const rows = to.map((email) => {
-    const gap = last[email] ? Date.parse(last[email]) + ITEM_GAP_MINUTES * 60_000 : 0;
+    // Asks always go right away; only mentions wait for the hour since the last email on this item.
+    const gap = rule === 'mention' && last[email] ? Date.parse(last[email]) + ITEM_GAP_MINUTES * 60_000 : 0;
     return { email, after: iso(Math.max(base, gap)) };
   });
   await env.DB.batch(
@@ -257,9 +258,11 @@ async function flushPerson(env: Env, email: string, at: Date, stale: string, for
   let rows = claimed.filter((r) => !skip.includes(r));
   if (!rows.length) return none;
 
-  // At most one email per item per person per hour: an item that had one in the last hour waits until the hour is up.
+  // At most one email per item per person per hour: mentions on an item that had one in the last hour wait until the
+  // hour is up. Asks are exempt: they always go right away, and whatever waits on that item rides along with them.
   if (!force) {
-    const items = [...new Set(rows.map((r) => r.item).filter((i): i is string => !!i))];
+    const askItems = new Set(rows.filter((r) => r.rule === 'act' && r.item).map((r) => r.item));
+    const items = [...new Set(rows.map((r) => r.item).filter((i): i is string => !!i && !askItems.has(i)))];
     if (items.length) {
       const { results: prev } = await env.DB.prepare(
         `SELECT item, MAX(sent_at) AS last FROM email_queue WHERE email = ? AND item IN (${marks(items.length)}) AND sent_as IN ${SENT}

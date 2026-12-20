@@ -59,7 +59,7 @@ export default async function settings(main) {
           <h2 id="n-h" class="h3">Email settings</h2>
           <p class="small muted" style="margin:4px 0 18px">
             We only email you when you’re asked to do something or someone mentions you. Everything else is in the bell in the top bar.
-            Never about something you did yourself, and at most one email an hour about the same request.
+            Never about something you did yourself, and mentions about the same request at most once an hour.
             ${store.emailEnabled ? '' : 'Email is not switched on for the portal yet, so for now you’ll see everything here only.'}
           </p>
           <fieldset class="prefs">

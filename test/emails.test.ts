@@ -263,7 +263,7 @@ describe('asks to act', () => {
 // ------------------------------------------------------------------ one email per item per hour
 describe('at most one email per item per person per hour', () => {
   const rq = { id: 0, ref: 'MR-9400', title: 'Hourly' };
-  it('a second email about the same request waits until the hour is up, carrying what waited with it', async () => {
+  it('updates on the same request wait for the hour; an ask goes right away, carrying what waited with it', async () => {
     await notify(E, undefined, [MAKER], {
       kind: 'changes_requested',
       actor: REQ,
@@ -272,27 +272,22 @@ describe('at most one email per item per person per hour', () => {
       actionNeeded: true,
     });
     expect(to(MAKER)).toHaveLength(1);
-    // Within the hour: a mention and another ask on the same request wait.
+    // Within the hour: a mention on the same request waits (past its 10 minutes, still held by the hour).
     await notify(E, undefined, [MAKER], { kind: 'mention', actor: BOSS, request: rq, text: 'Bo mentioned you.', quote: 'See this' });
-    await notify(E, undefined, [MAKER], { kind: 'question', actor: REQ, request: rq, text: 'Remy has a question.', actionNeeded: true });
-    expect(to(MAKER)).toHaveLength(1);
     expect((await flushEmailQueue(E, { at: later(30) })).emails).toBe(0);
-    // After the hour: ONE email, the ask leading, the mention under "Also on this request".
-    const r = await flushEmailQueue(E, { at: later(61) });
-    expect(r.emails).toBe(1);
+    expect(to(MAKER)).toHaveLength(1);
+    // An ask within the hour is NOT held: it goes at once, the waiting mention under "Also on this request".
+    await notify(E, undefined, [MAKER], { kind: 'question', actor: REQ, request: rq, text: 'Remy has a question.', actionNeeded: true });
+    expect(to(MAKER)).toHaveLength(2);
     const mail = to(MAKER)[1].msg;
     expect(mail.text).toContain('Remy has a question.');
     expect(mail.text).toContain('Also on this request:');
     expect(mail.text).toContain('Bo mentioned you.');
-    // Another request is not held back.
-    await notify(E, undefined, [MAKER], {
-      kind: 'question',
-      actor: REQ,
-      request: { id: 0, ref: 'MR-9401', title: 'Other' },
-      text: 'Elsewhere.',
-      actionNeeded: true,
-    });
-    expect(to(MAKER)).toHaveLength(3);
+    expect((await flushEmailQueue(E, { at: later(90) })).emails).toBe(0); // nothing left waiting
+    // A mention alone after the hour goes on its own.
+    await notify(E, undefined, [MAKER], { kind: 'mention', actor: BOSS, request: rq, text: 'Bo again.' });
+    expect((await flushEmailQueue(E, { at: later(30) })).emails).toBe(0);
+    expect((await flushEmailQueue(E, { at: later(61) })).emails).toBe(1);
   });
 });
 
