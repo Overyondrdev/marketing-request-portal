@@ -24,7 +24,7 @@
     "test:watch": "vitest",
     "check:secrets": "node scripts/secret-scan.mjs",
     "check:staging": "node scripts/check-staging.mjs",
-    "check": "npm run typecheck && npm run lint:js && npm run check:secrets && npm run check:staging && npm run format:check && npm test && wrangler deploy --dry-run --outdir dist",
+    "check": "npm run typecheck && npm run lint:js && npm run check:secrets && npm run check:staging && node scripts/check-names.mjs && npm run format:check && npm test && wrangler deploy --dry-run --outdir dist",
     "cf-typegen": "wrangler types --env-interface Env --strict-vars=false src/worker-configuration.d.ts"
   },
   "engines": {
