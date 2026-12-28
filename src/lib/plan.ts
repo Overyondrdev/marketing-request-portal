@@ -41,7 +41,10 @@ export async function teamsConfig(env: Env) {
       .all<{ email: string; manager_email: string }>();
     for (const [team, lead] of leads) {
       const reports = results.filter((u) => u.manager_email === lead).map((u) => u.email);
-      (cfg.teams as any)[team] = [...new Set([lead, ...reports, ...((cfg.teams as any)[team] || [])])];
+      // Leads oversee and step in when they choose (owner, 28 Dec 2026): steps go to their reports and anyone added; the
+      // lead only when the team has nobody else. The lead is on every project of the team in Yondr Tasks to take a step.
+      const doers = [...new Set([...reports, ...((cfg.teams as any)[team] || [])])].filter((e) => e !== lead);
+      (cfg.teams as any)[team] = doers.length ? doers : [lead];
     }
   }
   return cfg;

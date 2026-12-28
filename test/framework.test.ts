@@ -190,7 +190,7 @@ describe('approval', () => {
     const ids = r.plan.map((s: any) => s.step_id);
     expect(ids).toEqual(['confirm', 'copy', 'design', 'review', 'final', 'library']);
     const design = r.plan.find((s: any) => s.step_id === 'design');
-    expect([BEA, BO, LEAD]).toContain(design.assignee_email);
+    expect([BEA, BO]).toContain(design.assignee_email); // the lead oversees: not assigned while the team has others
     expect(r.plan.find((s: any) => s.step_id === 'review').assignee_email).toBeNull();
     for (const st of r.plan) if (st.due_date) expect(isWorkingDay(st.due_date), st.due_date).toBe(true);
     const st = await E.TASKS.fetch(new Request('https://tasks.test/__test/state')).then((x) => x.json<any>());

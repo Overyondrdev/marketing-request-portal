@@ -541,8 +541,9 @@ page in the brand style of the education deck and the phone free schools brochur
   booth size, the exhibitor manual, sizes and specs of signage). Print quantities, shipping, print budgets and booth
   staffing are retired questions (never asked again; older briefs keep their answers).
 - **Teams** (People & routing → Process → _Marketing teams_; admins change, leads see): a lead per team (`team_leads`);
-  a team is its lead, the people who report to the lead (the reporting lines in People: `users.manager_email`) and anyone
-  added by hand (`team_members_P|G|B`); and the hours of focused work a marketer is counted for each day
+  a team's steps go to the people who report to the lead (the reporting lines in People: `users.manager_email`) and anyone
+  added by hand (`team_members_P|G|B`); the lead oversees, is a member of each of the team's Tasks projects to take or hand
+  off a step, and is assigned steps only when the team has nobody else; and the hours of focused work a marketer is counted for each day
   (`team_daily_hours`, default 6). Trade show kits are Brand's; Growth has no part in them.
 - **Working days** (`public/js/shared/holidays.js`): Monday to Friday except the US federal holidays (as observed) and
   25 December to 1 January. Every working-day sum uses it: timelines, due-date suggestions, reminders and quiet days.
