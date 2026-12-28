@@ -38,9 +38,13 @@ import { notify } from './notify';
 import { quietly } from './resilience';
 import { isStaging, tasksScope } from './staging';
 import { forwardCookie, libraryBase } from './library';
+import { stepsForTasks } from './plan';
 
 const TASKS_ORIGIN = 'https://tasks.overyondrdev.com'; // the host is not used for routing over a binding
 const TIMEOUT_MS = 4000;
+// Creating a project with the request's steps (one task per step) takes longer than a read: give it more time. A retry
+// after a timeout is harmless (Tasks claims each step, so nothing is made twice).
+const CREATE_TIMEOUT_MS = 20000;
 const MAX_TRIES = 24;
 const BACKOFF_MIN = [1, 5, 15, 60];
 const RETRY_EVERY_MS = 60_000;
@@ -121,6 +125,8 @@ export async function payloadFor(env: Env, r: any, link: TasksLink) {
       ...(r.release_state === 'verified' ? [{ label: 'Media release', value: 'Verified ✓' }] : []),
     ].slice(0, 60),
     media_release: r.release_state === 'verified' ? 'verified' : null,
+    // The marketing task framework: the request's planned steps (src/lib/plan.ts), each with its person and dates.
+    steps: await stepsForTasks(env, r.id),
     // Links only: a file stays in Marketing Requests (its own permission check), a library asset in the library.
     files: files.map((f: any) =>
       f.library_asset_id
@@ -151,7 +157,7 @@ async function callLink(env: Env, path: string, init: RequestInit = {}) {
         ...(scope ? { 'x-staging-scope': scope } : {}),
         ...(init.headers || {}),
       },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(path === '/link/requests' ? CREATE_TIMEOUT_MS : TIMEOUT_MS),
     }),
   );
 }
@@ -167,7 +173,8 @@ export async function queueTasksProject(env: Env, ctx: ExecutionContext | undefi
     .bind(r.id, crypto.randomUUID(), held ? 'held' : 'pending', approvedBy, held ? null : ts, ts, ts)
     .run();
   if (held) return;
-  // Awaited (at most the 4 s timeout): the approver's page then shows the project at once. A failure only queues it.
+  // Awaited (at most CREATE_TIMEOUT_MS; usually a few seconds): the approver's page then shows the project at once. A
+  // failure only queues it.
   await quietly('tasks project', () => pushRequest(env, r.id));
 }
 

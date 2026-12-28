@@ -22,6 +22,8 @@ export default defineConfig({
     screenshot: 'off',
     viewport: { width: 1280, height: 900 },
     // Inside a Claude cloud session, browser traffic must go through the session's proxy; CI has none.
+    // E2E_CHROME=/path/to/chrome uses an installed Chrome instead of Playwright's download (e.g. in a Claude cloud session).
+    ...(process.env.E2E_CHROME ? { launchOptions: { executablePath: process.env.E2E_CHROME } } : {}),
     ...(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {}),
   },
 });

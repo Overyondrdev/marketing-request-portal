@@ -38,6 +38,7 @@ import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './api/ops-roles';
 import { catalogSettings, directory, saveProfile, whoami } from './api/me';
 import { tourGet, tourSave } from './api/tour';
 import { assistBrief, assistStatus } from './api/assist';
+import { previewPlan } from './lib/plan';
 import { addMember, createProject, getProject, listProjects, patchProject, removeMember, work } from './api/projects';
 import { reminders } from './cron';
 import { finalReviewRun, FINAL_REVIEW_CRON } from './lib/final-review';
@@ -92,6 +93,17 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, ctx, me, req, _u, [ref]) => addMember(env, ctx, me, ref, req)],
   ['DELETE', /^\/api\/projects\/(PJ-\d+)\/members$/i, (env, _c, me, _r, url, [ref]) => removeMember(env, me, ref, url)],
   ['POST', /^\/api\/assist\/brief$/, (env, _c, me, req) => assistBrief(env, me, req)],
+  // The marketing task framework: the usual time for a brief and the earliest date the team can deliver now (no writes).
+  [
+    'POST',
+    /^\/api\/timeline$/,
+    async (env, _c, _me, req) => {
+      const b = await req.json<any>().catch(() => ({}));
+      const typeId = /^[\w-]{1,40}$/.test(String(b?.type_id || '')) ? String(b.type_id) : 'other';
+      const answers = b?.answers && typeof b.answers === 'object' && !Array.isArray(b.answers) ? b.answers : null;
+      return json(await previewPlan(env, typeId, answers));
+    },
+  ],
   ['GET', /^\/api\/notifications$/, async (env, _c, me) => json(await inbox(env, me.email, me.email_prefs?.mutes))],
   [
     'POST',

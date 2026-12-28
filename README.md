@@ -526,6 +526,39 @@ referencing it." When someone adds a reference file (on the brief or the request
 - **The library can't be reached** (no binding, timeout, error): the check falls back to this portal's own requests,
   silently. Uploads never block.
 
+## The marketing task framework
+
+Owner, 28 Dec 2026: every request type has one owning marketing team (Product, Growth or Brand Marketing), a set of
+steps, which team does each step, and a timeline set by the team's real workload. Shareable at **/process** (a standalone
+page in the brand style of the education deck and the phone free schools brochure; signed in like everything else).
+
+- **The flows** (`public/js/shared/flows.js`, one source for the page, the brief, the plan and Yondr Tasks): per type the
+  owner team, the steps (team, title, usual working days, marketing hours) and _only if_ conditions on real brief
+  answers (e.g. `usage` includes Printed adds the print-portal steps; `creative_ready` = have skips design). A test checks
+  every condition names a question the type really asks. The days and hours are a first version for the team to tune.
+- **Printing**: reps order their own printing in the third-party print portal (Process → _Print portal address_), for
+  everything except merchandise and large pieces (booths, backdrops, banners, pull-ups, entrance signs, packaging), which
+  Brand produces (`REP_PRINT`, `LARGE_PRINT`, `BOOTH_ITEMS`). Marketing's step is _Put the print-ready file in the print
+  portal_; the requester's is _Order prints_ (the plan card links to the portal).
+- **Teams** (People & routing → Process → _Marketing teams_; admins change, leads see): the members of each team, a
+  lead per team (`team_leads`), and the hours of focused work a marketer is counted for each day (`team_daily_hours`,
+  default 6).
+- **Timelines from the workload** (`public/js/shared/schedule.js`, pure): each step is booked into the free time of the
+  person doing it (half a working day at a time, at least its usual days), after the hours they already have: the
+  planned steps of open requests (`request_steps`, migration `0020`). Each team's steps on a request go to its member with
+  the most free time over two weeks (ties alphabetical). No holiday calendar (weekends only).
+- **On the brief** (Timing step): `POST /api/timeline { type_id, answers }` → the usual working days for this brief and the
+  earliest date the team can deliver now (a quick date chip), a note when the requested date is sooner, and the printing
+  note. **At approval** (`src/lib/plan.ts` `makePlan`, once per request): with no default owner, the owning team's
+  freest person owns it; the plan is stored; if it ends after the requested date, the owner and the team's lead get
+  `plan_tight` (an ask: emailed). The request page shows **The plan** (each step, who, when).
+- **In Yondr Tasks**: the payload carries `steps` (with each marketing step's lead as `escalate_to`); Tasks makes one task
+  per step instead of a template, chains them (each waits for the one before, so finishing one tells the next person:
+  "your turn"), and tells the team lead when a step is 3 working days late. Requester and outside steps go to the owner,
+  who chases them.
+- **Alerts** (the email rule applies): the owner's new work, a date the team can't make and the requester's review are
+  emailed; "your turn" and "late" are in the bell in Yondr Tasks. The page lists them per step (_Show alerts_).
+
 ## Yondr Tasks
 
 Once a request is approved (by its approver, or automatically when its type needs no approval), it becomes a **project

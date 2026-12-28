@@ -73,3 +73,36 @@ export function tasksCard(t, r, me) {
     </div>
   </section>`;
 }
+
+/**
+ * The plan (the marketing task framework, src/lib/plan.ts): each step, who does it and when it's due, as planned at
+ * approval from the team's workload. Progress itself lives in Yondr Tasks (the card above).
+ * @param {any[]} steps @param {Record<string,string>} names @param {(e:string,n:Record<string,string>)=>string} nameOf
+ */
+export function planCard(steps, names, nameOf, { end = null, due = null, printUrl = '', typeId = '' } = {}) {
+  if (!steps || !steps.length) return '';
+  const T = { P: 'Product', G: 'Growth', B: 'Brand', Q: 'Requester', X: 'Outside marketing', L: 'Marketing lead' };
+  const day = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '');
+  const late = end && due && end > due;
+  return html`<section class="card rq-card rq-plan" aria-labelledby="h-plan">
+    <div class="card-head"><h2 id="h-plan">The plan</h2></div>
+    <div class="card-body">
+      <p class="small muted">
+        ${end ? html`Planned to be ready by <strong>${day(end)}</strong>${late ? html` (after the requested ${day(due)}; the owner will agree a date with you)` : ''}.` : ''}
+        <a href="/process${typeId ? '#' + typeId : ''}" target="_blank" rel="noopener">How this works</a>
+      </p>
+      <ol class="plan-steps">
+        ${steps.map(
+          (s) =>
+            html`<li class="${s.after_delivery ? 'muted' : ''}">
+              <span class="plan-t">${s.title}</span>
+              <span class="small muted"
+                >${s.assignee_email ? nameOf(s.assignee_email, names) : T[s.team] || ''}${s.after_delivery ? ' · after delivery' : s.due_date ? ` · ${day(s.due_date)}` : ''}</span
+              >
+              ${s.step_id === 'order_prints' && printUrl ? html`<a class="small" href="${printUrl}" target="_blank" rel="noopener">Open the print portal</a>` : ''}
+            </li>`,
+        )}
+      </ol>
+    </div>
+  </section>`;
+}

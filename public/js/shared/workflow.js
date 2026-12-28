@@ -208,6 +208,67 @@ export const PROCESS_SETTINGS = {
     emptySummary: 'nobody',
     default: {},
   },
+  // Marketing teams (owner, 28 Dec 2026; the marketing task framework in shared/flows.js): who does each team's steps.
+  // An approved request goes to the owning team, each step to the person in its team with the most free time; the lead
+  // hears when a step is 3 working days late or the team can't make the requested date. Nobody named for a team: its
+  // steps go to the request's owner, and work without an owner waits in the queue as before.
+  team_members_P: {
+    group: 'Marketing teams',
+    label: 'Product Marketing team',
+    help: 'Positioning, sales enablement, customer proof and research steps go to these people, whoever has the most free time.',
+    type: 'people',
+    max: 20,
+    emptyText: 'Nobody yet: these steps go to the request’s owner.',
+    addLabel: 'Add someone to Product Marketing',
+    default: [],
+  },
+  team_members_G: {
+    group: 'Marketing teams',
+    label: 'Growth Marketing team',
+    help: 'Ads, email, web, social, webinar and event steps go to these people, whoever has the most free time.',
+    type: 'people',
+    max: 20,
+    emptyText: 'Nobody yet: these steps go to the request’s owner.',
+    addLabel: 'Add someone to Growth Marketing',
+    default: [],
+  },
+  team_members_B: {
+    group: 'Marketing teams',
+    label: 'Brand Marketing team',
+    help: 'Design, copy, video and photo, merchandise, large print, PR and internal comms steps go to these people, whoever has the most free time.',
+    type: 'people',
+    max: 20,
+    emptyText: 'Nobody yet: these steps go to the request’s owner.',
+    addLabel: 'Add someone to Brand Marketing',
+    default: [],
+  },
+  team_leads: {
+    group: 'Marketing teams',
+    label: 'Team leads',
+    help: 'Each team’s lead is told when one of its steps is 3 working days late, and when the team can’t make a requested date.',
+    type: 'vertical_people',
+    keys: ['Product Marketing', 'Growth Marketing', 'Brand Marketing'],
+    slot: 'Lead',
+    emptyText: 'Nobody yet: the marketing leads are told.',
+    emptySummary: 'nobody',
+    default: {},
+  },
+  team_daily_hours: {
+    group: 'Marketing teams',
+    label: 'Hours of focused work a marketer is counted for each day',
+    help: 'Timelines book each step into this much free time a day per person, after the work they already have. The rest of the day is meetings and reviews.',
+    type: 'number',
+    min: 2,
+    max: 8,
+    default: 6,
+  },
+  print_portal_url: {
+    group: 'Printing',
+    label: 'Print portal address',
+    help: 'Reps order their own printing here (everything except merchandise and large pieces such as booths and banners). Shown on the brief and when print-ready files are delivered. Empty until the portal is set up.',
+    type: 'url',
+    default: '',
+  },
 };
 
 const isTz = (tz) => {
@@ -217,6 +278,17 @@ const isTz = (tz) => {
     return false;
   }
 };
+/** A https:// address, or '' (the print portal). */
+export function cleanUrl(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' ? u.href : '';
+  } catch {
+    return '';
+  }
+}
 /** A people setting's stored value (a JSON list, a list, or comma-separated) as a clean list of lower-case emails. */
 export function peopleList(v, max = 10) {
   let list = v;
@@ -239,7 +311,7 @@ export function peopleList(v, max = 10) {
 }
 
 /** A vertical_people setting's stored value (a JSON object) as { Vertical: email } for Yondr's verticals only. */
-export function verticalPeople(v) {
+export function verticalPeople(v, keys = VERTICALS) {
   let o = v;
   if (typeof v === 'string') {
     try {
@@ -252,7 +324,7 @@ export function verticalPeople(v) {
   const out = {};
   if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
   // In VERTICALS order, so the same choices always read (and compare) the same.
-  for (const vertical of VERTICALS) {
+  for (const vertical of keys) {
     const k = Object.keys(o).find((x) => x.toLowerCase() === vertical.toLowerCase());
     const email = k ? peopleList([o[k]], 1)[0] : '';
     if (email) out[vertical] = email;
@@ -271,7 +343,8 @@ export function processSettings(stored = {}) {
       const n = Math.round(Number(v));
       out[k] = v === undefined || v === null || !Number.isFinite(n) ? def.default : Math.min(def.max, Math.max(def.min, n));
     } else if (def.type === 'people') out[k] = v === undefined || v === null ? [] : peopleList(v, def.max);
-    else if (def.type === 'vertical_people') out[k] = verticalPeople(v);
+    else if (def.type === 'vertical_people') out[k] = verticalPeople(v, def.keys);
+    else if (def.type === 'url') out[k] = cleanUrl(v);
     else if (def.type === 'timezone') out[k] = isTz(v) ? v : def.default;
     else out[k] = v === undefined || v === null ? def.default : v === true || v === 1 || v === '1' || v === 'true';
   }

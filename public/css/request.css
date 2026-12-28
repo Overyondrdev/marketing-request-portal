@@ -1490,3 +1490,19 @@
 .rel-admin > .card-head {
   padding: 0 0 12px;
 }
+
+/* The plan (the marketing task framework): each step with who and when. */
+.plan-steps {
+  list-style: decimal;
+  margin: 10px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+}
+.plan-steps li {
+  line-height: 1.35;
+}
+.plan-steps .plan-t {
+  display: block;
+  font-weight: 600;
+}

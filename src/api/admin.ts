@@ -3,7 +3,7 @@
 import { DEPARTMENTS, TYPES, TYPE_BY_ID, VERTICALS } from '../../public/js/shared/catalog.js';
 import { PERSON_VERTICALS, canonical, inferAll } from '../../public/js/shared/departments.js';
 import { knownPeople, profileRules } from '../lib/placement';
-import { PROCESS_SETTINGS, ROLES, verticalPeople } from '../../public/js/shared/workflow.js';
+import { PROCESS_SETTINGS, ROLES, cleanUrl, verticalPeople } from '../../public/js/shared/workflow.js';
 import { validTimezone } from '../../public/js/shared/final-review.js';
 import { allowedDomain } from '../lib/access';
 import { body, fail, isEmail, json, now, str } from '../lib/http';
@@ -242,6 +242,11 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
         fail(400, def.type === 'hour' ? 'Choose an hour of the day.' : `Choose a whole number from ${def.min} to ${def.max}.`);
     } else if (def.type === 'timezone') {
       if (!validTimezone(v)) fail(400, 'Choose a time zone from the list.');
+    } else if (def.type === 'url') {
+      const clean = cleanUrl(v);
+      if (String(v ?? '').trim() && !clean) fail(400, 'Enter a full https:// address, or leave it empty.');
+      if (clean !== before[key]) changes[key] = clean;
+      continue;
     } else if (def.type === 'people') {
       // Final reviewers: Yondr people, chosen with the directory picker. Never hard-coded: they are data in D1.
       if (!Array.isArray(v) || v.length > def.max) fail(400, `Choose up to ${def.max} people.`);
@@ -260,11 +265,14 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
       continue;
     } else if (def.type === 'vertical_people') {
       // Approver by vertical: { Vertical: email or empty }, one Yondr person per vertical, chosen with the directory picker.
-      if (!v || typeof v !== 'object' || Array.isArray(v)) fail(400, 'Choose one approver per vertical.');
+      // Team leads use the same shape with the three marketing teams as keys (def.keys).
+      const keys: string[] = def.keys || VERTICALS;
+      if (!v || typeof v !== 'object' || Array.isArray(v))
+        fail(400, def.keys ? 'Choose one person per team.' : 'Choose one approver per vertical.');
       const next: Record<string, string> = {};
       for (const [k, e] of Object.entries(v as Record<string, unknown>)) {
-        const vertical = VERTICALS.find((x: string) => x.toLowerCase() === k.toLowerCase());
-        if (!vertical) fail(400, `Choose one of Yondr’s verticals: ${VERTICALS.join(', ')}.`);
+        const vertical = keys.find((x: string) => x.toLowerCase() === k.toLowerCase());
+        if (!vertical) fail(400, `Choose one of: ${keys.join(', ')}.`);
         const email = String(e || '')
           .trim()
           .toLowerCase();
@@ -274,10 +282,10 @@ export async function saveProcess(env: Env, me: Me, request: Request) {
         if (u && u.active === 0 && !owners(env).includes(email)) fail(400, 'That person no longer uses the portal. Choose someone else.');
         next[vertical] = email;
       }
-      const clean = verticalPeople(next);
+      const clean = verticalPeople(next, keys);
       for (const e of new Set(Object.values(clean))) {
         await ensureUser(env, e, me.email);
-        newApprovers.push(e);
+        if (!def.keys) newApprovers.push(e);
       }
       if (JSON.stringify(clean) !== JSON.stringify(before[key])) changes[key] = clean;
       continue;

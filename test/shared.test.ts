@@ -186,6 +186,12 @@ describe('workflow', () => {
       final_review_close_hour: 9,
       vertical_approvers: {},
       second_approvers: {},
+      team_members_P: [],
+      team_members_G: [],
+      team_members_B: [],
+      team_leads: {},
+      team_daily_hours: 6,
+      print_portal_url: '',
     });
     for (const def of Object.values(PROCESS_SETTINGS)) expect(def.label && def.help).toBeTruthy();
     expect(processSettings({ leads_skip_approval: '0' })).toEqual({
@@ -198,6 +204,12 @@ describe('workflow', () => {
       final_review_close_hour: 9,
       vertical_approvers: {},
       second_approvers: {},
+      team_members_P: [],
+      team_members_G: [],
+      team_members_B: [],
+      team_leads: {},
+      team_daily_hours: 6,
+      print_portal_url: '',
     });
     expect(processSettings({ complete_without_acceptance: '1', unknown: '0' })).toEqual(DEFAULT_PROCESS);
   });
