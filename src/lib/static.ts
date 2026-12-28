@@ -16,9 +16,13 @@ function bodyOf(path: string, f: File): string | Uint8Array {
   return b;
 }
 
+const STANDALONE = new Set(['/process']);
+
 export function serveStatic(request: Request, pathname: string): Response {
   let path = pathname === '/' ? '/index.html' : pathname;
   let f = files[path];
+  // Standalone pages (no app shell): /process → process.html (the shareable marketing task framework).
+  if (!f && STANDALONE.has(path)) f = files[(path = path + '.html')];
   // App routes (no file extension) render the app shell; missing files are a real 404.
   if (!f && !/\.[a-z0-9]+$/i.test(path)) f = files[(path = '/index.html')];
   if (!f) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });

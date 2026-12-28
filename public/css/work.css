@@ -1120,7 +1120,9 @@
   flex: none;
 }
 .process-item.wide {
-  flex-wrap: wrap;
+  /* People and address settings always stack (text, then the control), so rows read alike whatever their help length. */
+  flex-direction: column;
+  align-items: stretch;
 }
 .process-people {
   flex: 1 1 18rem;

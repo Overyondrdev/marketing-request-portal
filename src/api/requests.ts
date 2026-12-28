@@ -55,6 +55,8 @@ import {
 } from '../lib/requests';
 import { quietly, retry } from '../lib/resilience';
 import { queueTasksProject, syncRequest, syncTasksState, tasksPanel } from '../lib/tasks';
+import { makePlan, planFor, previewPlan } from '../lib/plan';
+import { FLOWS } from '../../public/js/shared/flows.js';
 import { isProjectMember, loadProject } from './projects';
 import { profileOf, snapshotOf } from '../lib/profile';
 import { approverProblem, audit, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, owners, type Me } from '../lib/users';
@@ -447,6 +449,10 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
           ? []
           : await quietly('mentionable', () => mentionable(env, r).then((l) => l.filter((p) => p.email !== me.email)), [] as unknown[]),
       settings,
+      // The marketing task framework: the planned steps (who and when) and the print portal for reps' own printing.
+      plan: r.status === 'draft' ? [] : await quietly('plan', () => planFor(env, r.id), [] as unknown[]),
+      planned_end: (r as any).planned_end || null,
+      print_portal_url: process.print_portal_url || '',
       // Final review (the daily veto): whether it is on, and its time zone (for the approve dialog and the page).
       final_review: { on: finalReviewConfig(process).on, timezone: finalReviewConfig(process).timezone },
       me: {
@@ -1277,6 +1283,40 @@ async function routeApproved(env: Env, ctx: ExecutionContext, me: Me, r: Req, de
   ];
   // A default owner who has since been deactivated doesn't get work: it goes to the queue for a lead instead.
   if (defaultAssignee && !(await isActivePerson(env, defaultAssignee))) defaultAssignee = null;
+  // The marketing task framework (src/lib/plan.ts): plan the request's steps from the team's workload. With no default
+  // owner and nobody assigned yet, the owning team's person with the most free time owns it. Never fails the approval.
+  const planned = await quietly('plan', () => makePlan(env, r, defaultAssignee || r.assignee_email || null), null);
+  if (planned?.owner && !defaultAssignee && !r.assignee_email && (await isActivePerson(env, planned.owner)))
+    defaultAssignee = planned.owner;
+  if (planned?.tight) {
+    const flowOwner = ((FLOWS as any)[r.type_id] || (FLOWS as any).other).owner;
+    const lead = (planned.leads as any)[flowOwner];
+    const to = [...new Set([defaultAssignee || r.assignee_email, lead].filter(Boolean) as string[])];
+    await quietly('plan tight', () =>
+      notify(env, ctx, to.length ? to : [], {
+        kind: 'plan_tight',
+        actor: 'system',
+        request: rq,
+        actionNeeded: true,
+        subject: `Can’t make ${r.due_date}: ${r.title} (${r.ref})`,
+        text: `With the team’s current work, the earliest this ${type?.name.toLowerCase() || 'request'} can be ready is ${planned.end}, after the requested ${r.due_date}. Agree a date with the requester, or move other work.`,
+        detail: lines,
+        cta: 'Open the request',
+      }),
+    );
+    if (!to.length)
+      await quietly('plan tight leads', async () =>
+        notify(env, ctx, await leads(env), {
+          kind: 'plan_tight',
+          actor: 'system',
+          request: rq,
+          actionNeeded: true,
+          text: `The team can’t make the requested date (${r.due_date}); the earliest is ${planned.end}.`,
+          detail: lines,
+          cta: 'Open the request',
+        }),
+      );
+  }
   if (defaultAssignee && !r.assignee_email) {
     await env.DB.prepare('UPDATE requests SET assignee_email = ?, assigned_at = ? WHERE id = ? AND assignee_email IS NULL')
       .bind(defaultAssignee, now(), r.id)

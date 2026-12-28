@@ -48,6 +48,7 @@ import {
   mediaReleaseNeeded,
 } from '../shared/catalog.js';
 import { releaseStateOf } from '../shared/workflow.js';
+import { stepsFor } from '../shared/flows.js';
 import { releaseSection, releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 import { briefDoc } from '../lib/brief-ui.js';
 import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
@@ -1346,7 +1347,28 @@ ${v ?? ''}</textarea>
         </div>`
       : '';
   }
-  /** Quick due dates: the usual time for this type when there is real data, and plain calendar shortcuts. */
+  // The marketing task framework (src/lib/plan.ts): the usual time for this brief and the earliest date the team can
+  // deliver given its work right now. Asked again only when the answers change.
+  let timeline = null;
+  let timelineKey = '';
+  function loadTimeline() {
+    const key = JSON.stringify(s.brief);
+    if (key === timelineKey) return;
+    timelineKey = key;
+    api
+      .post('/api/timeline', { type_id: type.id, answers: s.brief })
+      .then((t) => {
+        timeline = t;
+        if (s.step === SI.timing) {
+          const f = document.activeElement?.id;
+          renderBody(false);
+          if (f) document.getElementById(f)?.focus();
+        }
+      })
+      .catch(() => {});
+  }
+  const repPrints = () => stepsFor(type.id, s.brief).some((x) => x.id === 'order_prints');
+  /** Quick due dates: the earliest the team can deliver now, the usual time for this type when there is real data, and plain calendar shortcuts. */
   function dueChips() {
     const add = (n) => {
       const d = new Date(today + 'T12:00:00');
@@ -1354,11 +1376,14 @@ ${v ?? ''}</textarea>
       return d.toISOString().slice(0, 10);
     };
     const out = [];
+    if (timeline?.earliest && timeline.earliest >= today) out.push({ label: 'Earliest the team can do', date: timeline.earliest });
     if (usual) out.push({ label: `Usual (${usual.days} working days)`, date: addBusinessDays(today, usual.days) });
     out.push({ label: 'In 1 week', date: add(7) }, { label: 'In 2 weeks', date: add(14) }, { label: 'In a month', date: add(30) });
     return out;
   }
   function timingHtml() {
+    loadTimeline();
+    const early = timeline?.earliest && s.due_date && s.due_date < timeline.earliest;
     return html`<div class="fields">
       <div class="field" data-field="due_date">
         <label class="label" for="f-due_date"
@@ -1387,9 +1412,23 @@ ${v ?? ''}</textarea>
           )}
         </div>
         <p class="hint" id="turn">
-          ${icon('clock', 14)} ${usual ? `${type.name} requests are usually delivered in about ${usual.days} working days.` : ''} Whoever
-          picks it up gives an estimated date, and you’ll be told if it’s later than this.
+          ${icon('clock', 14)}
+          ${
+            timeline
+              ? `What you’ve asked for usually takes about ${timeline.usual_days} working day${timeline.usual_days === 1 ? '' : 's'}${
+                  timeline.earliest
+                    ? `; with the team’s work right now, the earliest is ${fmtDate(timeline.earliest, { weekday: true })}`
+                    : ''
+                }.`
+              : usual
+                ? `${type.name} requests are usually delivered in about ${usual.days} working days.`
+                : ''
+          }
+          You’ll be told if it will be later than the date you choose.
+          <a href="/process#${type.id}" target="_blank" rel="noopener">See the steps</a>
         </p>
+        ${early ? html`<p class="hint warn" role="status">That’s sooner than the team can deliver right now. You can still ask: the owner will agree a date with you.</p>` : ''}
+        ${repPrints() ? html`<p class="hint">${icon('file', 14)} Printing: marketing puts the print-ready file in the print portal, and you order the copies yourself.</p>` : ''}
         ${errEl('due_date', s.errors.due_date)}
       </div>
       ${stepQs(SI.timing).map(fieldHtml)}

@@ -1259,3 +1259,9 @@ fieldset.fgroup > .choices {
     transform: none;
   }
 }
+
+/* The marketing task framework: a requested date sooner than the team can deliver now. */
+.hint.warn {
+  color: var(--warn-text, #7a4a00);
+  font-weight: 600;
+}

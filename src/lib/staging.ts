@@ -178,7 +178,10 @@ export async function resetStaging(env: Env, { scope = 'demo' }: { scope?: 'demo
   ).all<{ name: string }>();
   await env.DB.batch([
     env.DB.prepare('PRAGMA defer_foreign_keys = on'),
-    ...results.map((t) => env.DB.prepare(`DELETE FROM "${t.name.replace(/"/g, '')}"`)),
+    // request_steps (migration 0020) has no ON DELETE CASCADE: empty it before the requests it points to.
+    ...results
+      .sort((a, b) => Number(b.name === 'request_steps') - Number(a.name === 'request_steps'))
+      .map((t) => env.DB.prepare(`DELETE FROM "${t.name.replace(/"/g, '')}"`)),
     env.DB.prepare("DELETE FROM sqlite_sequence WHERE name <> 'staging_test_keys'"),
   ]);
   let cursor: string | undefined;

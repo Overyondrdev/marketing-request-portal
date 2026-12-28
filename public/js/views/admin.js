@@ -1211,8 +1211,8 @@ async function processTab(out) {
       ? v
       : x.type === 'hour'
         ? hourLabel(v)
-        : x.type === 'timezone'
-          ? v
+        : x.type === 'timezone' || x.type === 'url'
+          ? v || 'not set'
           : x.type === 'people'
             ? v.length
               ? v.length + ' people'
@@ -1279,13 +1279,13 @@ async function processTab(out) {
                       ${d.can_edit ? html`<button type="button" class="icon-btn sm" data-remove-person="${e}" data-for="${x.key}" aria-label="Remove ${nameOf(e, names)}" title="Remove">${icon('x', 16)}</button>` : ''}
                     </li>`,
                 )
-              : html`<li class="small muted">Nobody yet: final review is off.</li>`
+              : html`<li class="small muted">${PROCESS_SETTINGS[x.key]?.emptyText || 'Nobody yet: final review is off.'}</li>`
           }
         </ul>
         ${
           d.can_edit && x.value.length < (x.max || 10)
             ? html`<form class="row add-person" data-add-person="${x.key}">
-                <label class="visually-hidden" for="pp-${x.key}">Add a final reviewer</label>
+                <label class="visually-hidden" for="pp-${x.key}">${PROCESS_SETTINGS[x.key]?.addLabel || 'Add a final reviewer'}</label>
                 <input
                   class="input sm"
                   id="pp-${x.key}"
@@ -1306,7 +1306,7 @@ async function processTab(out) {
         class="process-people ${x.key === 'vertical_approvers' ? 'vertical-approvers' : 'vertical-people'}"
         aria-labelledby="pl-${x.key}"
       >
-        ${VERTICALS.map((vt) => {
+        ${(PROCESS_SETTINGS[x.key]?.keys || VERTICALS).map((vt) => {
           const e = x.value[vt];
           const id = pvId(x.key, vt);
           return html`<li class="vertical-approver">
@@ -1320,7 +1320,7 @@ async function processTab(out) {
                 : d.can_edit
                   ? html`<form class="row add-person" data-add-vertical="${vt}" data-for="${x.key}">
                       <label class="visually-hidden" for="${id}"
-                        >${x.key === 'vertical_approvers' ? 'Approver' : 'Second approver'} for ${vt} requests</label
+                        >${PROCESS_SETTINGS[x.key]?.slot ? `${PROCESS_SETTINGS[x.key].slot} of ${vt}` : `${x.key === 'vertical_approvers' ? 'Approver' : 'Second approver'} for ${vt} requests`}</label
                       >
                       <input
                         class="input sm"
@@ -1338,6 +1338,21 @@ async function processTab(out) {
           </li>`;
         })}
       </ul>`;
+    if (x.type === 'url')
+      return html`<form class="row add-person process-url" data-url-key="${x.key}">
+        <input
+          class="input sm"
+          type="url"
+          name="url"
+          inputmode="url"
+          placeholder="https://…"
+          value="${x.value}"
+          aria-labelledby="pl-${x.key}"
+          aria-describedby="ph-${x.key}"
+          ${dis}
+        />
+        ${d.can_edit ? html`<button type="submit" class="btn sm">Save</button>` : ''}
+      </form>`;
     return html`<label class="switch"
       ><input
         type="checkbox"
@@ -1360,7 +1375,7 @@ async function processTab(out) {
             ${d.settings.map(
               (x, i) =>
                 html`${x.group && x.group !== d.settings[i - 1]?.group ? html`<li class="process-group"><h2 class="h3">${x.group}</h2></li>` : ''}
-                  <li class="process-item ${x.type === 'people' || x.type === 'vertical_people' ? 'wide' : ''}">
+                  <li class="process-item ${x.type === 'people' || x.type === 'vertical_people' || x.type === 'url' ? 'wide' : ''}">
                     <div class="process-text">
                       <p class="process-label" id="pl-${x.key}"><strong>${x.label}</strong></p>
                       <p class="small muted" id="ph-${x.key}">${x.help}</p>
@@ -1403,6 +1418,11 @@ async function processTab(out) {
   // People settings (Final reviewers): add from the directory picker, remove with the ×. Approver by vertical: one
   // person per vertical, the same way.
   out.addEventListener('submit', (e) => {
+    const fu = e.target.closest('[data-url-key]');
+    if (fu) {
+      e.preventDefault();
+      return save(fu.dataset.urlKey, String(fu.url.value || '').trim(), `[data-url-key="${fu.dataset.urlKey}"] input`);
+    }
     const fv = e.target.closest('[data-add-vertical]');
     if (fv) {
       e.preventDefault();

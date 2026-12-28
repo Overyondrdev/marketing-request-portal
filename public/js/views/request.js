@@ -31,7 +31,7 @@ import {
 } from '../lib/ui.js';
 import { STATUSES, ACTIONS, canFileRequest } from '../shared/workflow.js';
 import { trackerHtml, briefDoc, purposeText } from '../lib/brief-ui.js';
-import { tasksCard } from '../lib/tasks-ui.js';
+import { tasksCard, planCard } from '../lib/tasks-ui.js';
 import { adLibraryBase } from '../lib/peers.js';
 import { releaseSection, releaseChip } from '../lib/release-ui.js';
 import { TYPE_BY_ID, CATEGORIES, BASE_FIELDS, visibleFields, formatAnswer } from '../shared/catalog.js';
@@ -150,7 +150,9 @@ export default async function view(main, ctx) {
             ${activityCard(r)}
           </div>
           <aside class="rq-side" aria-label="Request details">
-            ${detailsCard(r)} ${tasksCard(tasks, r, me())} ${watchersCard(r)} ${toolsCard(r)}
+            ${detailsCard(r)} ${tasksCard(tasks, r, me())}
+            ${planCard(d.plan, names(), nameOf, { end: d.planned_end, due: r.due_date, printUrl: d.print_portal_url, typeId: r.type_id })}
+            ${watchersCard(r)} ${toolsCard(r)}
           </aside>
         </div>
       </div>`,

@@ -63,6 +63,7 @@ export const KINDS = {
   release_form_asked: k('act', 'asks', '{actor} asked you, the Operations contact, for the media release form'),
   ask_reminder: k('act', 'asks', 'you were asked to act on it and it is still waiting'),
   final_review_digest: k('act', 'asks', 'you are a final reviewer for marketing requests'),
+  plan_tight: k('act', 'asks', 'the team can’t make a requested date on work you own or lead'),
   // Mentioned: emailed after a short wait, can be switched off.
   mention: k('mention', 'mentions', '{actor} mentioned you'),
   // Bell only (and the daily summary, for people who switch it on).
