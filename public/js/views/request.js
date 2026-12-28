@@ -151,8 +151,8 @@ export default async function view(main, ctx) {
           </div>
           <aside class="rq-side" aria-label="Request details">
             ${detailsCard(r)} ${tasksCard(tasks, r, me())}
-            ${planCard(d.plan, names(), nameOf, { end: d.planned_end, due: r.due_date, printUrl: d.print_portal_url, typeId: r.type_id })}
-            ${watchersCard(r)} ${toolsCard(r)}
+            ${planCard(d.plan, names(), nameOf, { end: d.planned_end, due: r.due_date, typeId: r.type_id })} ${watchersCard(r)}
+            ${toolsCard(r)}
           </aside>
         </div>
       </div>`,

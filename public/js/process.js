@@ -22,7 +22,7 @@ const range = ({ min, max }) => (min === max ? `${min}` : `${min}–${max}`);
 const TEAM_TEXT = {
   P: 'Owns the message and the product truth: positioning, sales enablement, customer proof and research.',
   G: 'Owns the channels and the numbers: ads, email, web, social, webinars and events, and measuring all of it.',
-  B: 'Owns how Yondr looks and sounds: design, voice, video and photo, merchandise and large print, PR and internal comms.',
+  B: 'Owns how Yondr looks and sounds: design, voice, video and photo, merchandise, trade show kits, PR and internal comms.',
 };
 const owned = (k) => TYPES.filter((t) => (FLOWS[t.id] || FLOWS.other).owner === k);
 $('teams').innerHTML = SPECIALTIES.map(
@@ -44,7 +44,7 @@ const RULES = [
   ['Growth owns what goes to a channel', 'If it is sent, posted, advertised or published, Growth sets it up, tracks it and reports on it.'],
   [
     'Only the steps the brief needs',
-    'A ready-made design skips design; nothing to print skips printing; no partner skips partner approval.',
+    'A ready-made design skips design; no handouts skips handout design; no partner skips partner approval.',
   ],
   ['Two review rounds', 'The requester reviews a draft and the final. More rounds go back to the owner to rescope.'],
   ['Dates follow the workload', 'Each step is booked into the free time of the person doing it, so a date is one the team can keep.'],
@@ -68,9 +68,9 @@ const HOW = [
     'While you write the brief you see the usual time and the earliest date the team can deliver now. Ask for sooner and the owner and team lead are told.',
   ],
   [
-    'Shortest',
-    'Only what’s needed',
-    'Steps your brief doesn’t need are left out, so the timeline is the quickest that still includes every check.',
+    'Closed',
+    'Holidays count',
+    'Weekends, US federal holidays and the week between Christmas and New Year are not working days, and only the steps your brief needs are planned.',
   ],
 ];
 $('how').innerHTML = HOW.map(([n, b, p]) => `<div><div class="n">${esc(n)}</div><b>${esc(b)}</b><p>${esc(p)}</p></div>`).join('');

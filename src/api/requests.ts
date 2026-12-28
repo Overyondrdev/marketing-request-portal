@@ -449,10 +449,9 @@ export async function get(env: Env, me: Me, ref: string, status = 200) {
           ? []
           : await quietly('mentionable', () => mentionable(env, r).then((l) => l.filter((p) => p.email !== me.email)), [] as unknown[]),
       settings,
-      // The marketing task framework: the planned steps (who and when) and the print portal for reps' own printing.
+      // The marketing task framework: the planned steps (who and when).
       plan: r.status === 'draft' ? [] : await quietly('plan', () => planFor(env, r.id), [] as unknown[]),
       planned_end: (r as any).planned_end || null,
-      print_portal_url: process.print_portal_url || '',
       // Final review (the daily veto): whether it is on, and its time zone (for the approve dialog and the page).
       final_review: { on: finalReviewConfig(process).on, timezone: finalReviewConfig(process).timezone },
       me: {

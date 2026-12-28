@@ -79,7 +79,7 @@ export function tasksCard(t, r, me) {
  * approval from the team's workload. Progress itself lives in Yondr Tasks (the card above).
  * @param {any[]} steps @param {Record<string,string>} names @param {(e:string,n:Record<string,string>)=>string} nameOf
  */
-export function planCard(steps, names, nameOf, { end = null, due = null, printUrl = '', typeId = '' } = {}) {
+export function planCard(steps, names, nameOf, { end = null, due = null, typeId = '' } = {}) {
   if (!steps || !steps.length) return '';
   const T = { P: 'Product', G: 'Growth', B: 'Brand', Q: 'Requester', X: 'Outside marketing', L: 'Marketing lead' };
   const day = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '');
@@ -99,7 +99,6 @@ export function planCard(steps, names, nameOf, { end = null, due = null, printUr
               <span class="small muted"
                 >${s.assignee_email ? nameOf(s.assignee_email, names) : T[s.team] || ''}${s.after_delivery ? ' · after delivery' : s.due_date ? ` · ${day(s.due_date)}` : ''}</span
               >
-              ${s.step_id === 'order_prints' && printUrl ? html`<a class="small" href="${printUrl}" target="_blank" rel="noopener">Open the print portal</a>` : ''}
             </li>`,
         )}
       </ol>

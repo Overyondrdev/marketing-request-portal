@@ -12,11 +12,13 @@
 //     (ties: alphabetical, so the same inputs always give the same plan). The owning team's person is the owner unless
 //     a default owner or an assignee is already set.
 import { SPECIALTIES, DEFAULT_DAILY_HOURS, TEAMS } from './flows.js';
+import { isWorkingDay } from './holidays.js';
 
 const DAY = 86400000;
 const iso = (d) => d.toISOString().slice(0, 10);
 const parseDay = (s) => new Date(`${s}T00:00:00Z`);
-const weekend = (d) => d.getUTCDay() === 0 || d.getUTCDay() === 6;
+// Not a working day: weekends, US federal holidays and Christmas to New Year (holidays.js).
+const weekend = (d) => !isWorkingDay(iso(d));
 
 /** The next working day on or after `s` (YYYY-MM-DD). */
 export function workingDayFrom(s) {
@@ -103,7 +105,8 @@ export function plan(o) {
   /** @type {string | null} */
   let owner = o.owner || null;
   const work = new Map([...load].map(([e, m]) => [e, new Map(m)]));
-  const first = addWorkingDays(start, 1);
+  // Work starts the next working day; approved on a closed day (a weekend, a holiday), the first working day after it.
+  const first = isWorkingDay(start) ? addWorkingDays(start, 1) : workingDayFrom(start);
   const who = {};
   for (const k of SPECIALTIES) who[k] = pickPerson(teams[k] || [], work, first, dailyHours);
   if (ownerTeam && SPECIALTIES.includes(ownerTeam)) {

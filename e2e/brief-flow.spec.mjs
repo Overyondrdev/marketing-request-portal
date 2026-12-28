@@ -106,7 +106,6 @@ test('a new employee finds the right type from Home and submits a good brief in 
   // Details
   await h.click(page.locator('label.choice', { hasText: 'Flyer' }));
   await h.click(page.locator('label.chip', { hasText: 'Printed' }));
-  await h.type(page.locator('#f-print_qty'), '300');
   await h.click(page.locator('label.choice', { hasText: 'No, please write it' }));
   await h.click(cont(page));
   await h.read();

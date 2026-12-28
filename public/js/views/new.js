@@ -48,7 +48,6 @@ import {
   mediaReleaseNeeded,
 } from '../shared/catalog.js';
 import { releaseStateOf } from '../shared/workflow.js';
-import { stepsFor } from '../shared/flows.js';
 import { releaseSection, releaseChip, loadReleaseForms } from '../lib/release-ui.js';
 import { briefDoc } from '../lib/brief-ui.js';
 import { checkFile, hasLibraryMatch, libraryChoice, useLibraryAsset } from '../lib/library.js';
@@ -1377,7 +1376,6 @@ ${v ?? ''}</textarea>
           timeline.earliest ? `; with the team’s work right now, the earliest is ${fmtDate(timeline.earliest, { weekday: true })}` : ''
         }. You’ll be told if it will be later than the date you choose.`
       : `${usual ? `${type.name} requests are usually delivered in about ${usual.days} working days. ` : ''}Whoever picks it up gives an estimated date, and you’ll be told if it’s later than this.`;
-  const repPrints = () => stepsFor(type.id, s.brief).some((x) => x.id === 'order_prints');
   /** Quick due dates: the earliest the team can deliver now, the usual time for this type when there is real data, and plain calendar shortcuts. */
   function dueChips() {
     const add = (n) => {
@@ -1424,7 +1422,6 @@ ${v ?? ''}</textarea>
         <p class="hint warn" role="status" data-timeline-warn ${tooSoon() ? '' : 'hidden'}>
           That’s sooner than the team can deliver right now. You can still ask: the owner will agree a date with you.
         </p>
-        ${repPrints() ? html`<p class="hint">${icon('file', 14)} Printing: marketing puts the print-ready file in the print portal, and you order the copies yourself.</p>` : ''}
         ${errEl('due_date', s.errors.due_date)}
       </div>
       ${stepQs(SI.timing).map(fieldHtml)}

@@ -25,9 +25,26 @@ async function currentLoad(env: Env, exceptId: number | null = null) {
   return loadFrom(results);
 }
 
-/** The teams, leads and daily hours from People & routing → Process (Marketing teams). */
+/**
+ * The teams, leads and daily hours (People & routing → Process → Marketing teams). A team is its lead, the people who
+ * report to the lead (the company's reporting lines: users.manager_email, from the directory, an admin or an import)
+ * and anyone added to the team by hand (owner, 28 Dec 2026: "you should have the hierarchy of the company already").
+ */
 export async function teamsConfig(env: Env) {
-  return teamsFrom(await processConfig(env));
+  const cfg = teamsFrom(await processConfig(env));
+  const leads = Object.entries(cfg.leads).filter(([, e]) => !!e) as [string, string][];
+  if (leads.length) {
+    const { results } = await env.DB.prepare(
+      `SELECT email, manager_email FROM users WHERE active != 0 AND manager_email IN (${leads.map(() => '?').join(',')})`,
+    )
+      .bind(...leads.map(([, e]) => e))
+      .all<{ email: string; manager_email: string }>();
+    for (const [team, lead] of leads) {
+      const reports = results.filter((u) => u.manager_email === lead).map((u) => u.email);
+      (cfg.teams as any)[team] = [...new Set([lead, ...reports, ...((cfg.teams as any)[team] || [])])];
+    }
+  }
+  return cfg;
 }
 
 /** For the brief: the usual working days for this brief, and the earliest delivery date given the workload now. */

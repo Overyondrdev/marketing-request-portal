@@ -78,7 +78,8 @@ describe('print and order quantities', () => {
   });
 
   it('needs a whole number or Unknown where it is required', () => {
-    const f = field('collateral', 'print_qty');
+    // Swag's quantity (merchandise is still ordered by marketing); print quantities are no longer asked (28 Dec 2026).
+    const f = field('swag', 'swag_qty');
     expect(fieldError(f, undefined)).toBe('This one is needed.');
     expect(fieldError(f, QTY_UNKNOWN)).toBe('');
     expect(fieldError(f, 1500)).toBe('');
@@ -87,11 +88,8 @@ describe('print and order quantities', () => {
     expect(fieldError(f, 2.5)).toMatch(/whole number/);
     expect(fieldError(f, QTY_MAX + 1)).toMatch(/At most 1,000,000/);
     expect(fieldError(f, '500–1000')).toMatch(/whole number, or choose Unknown/);
-    // Optional where it was optional: an empty answer is fine.
-    expect(fieldError(field('trade_show', 'handout_qty'), undefined)).toBe('');
-    const errs = validateBrief(TYPE_BY_ID.collateral, { usage: ['Printed'] });
-    expect(errs.print_qty).toBe('This one is needed.');
-    expect(validateBrief(TYPE_BY_ID.collateral, { usage: ['Printed'], print_qty: QTY_UNKNOWN }).print_qty).toBeUndefined();
+    // Retired print quantities are never required (nobody prints through the portal), even when the piece is printed.
+    expect(validateBrief(TYPE_BY_ID.collateral, { usage: ['Printed'] }).print_qty).toBeUndefined();
   });
 
   it('shows "1,500" or "Unknown", and an older answer in words as it was', () => {

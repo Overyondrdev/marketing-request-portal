@@ -536,20 +536,22 @@ page in the brand style of the education deck and the phone free schools brochur
   owner team, the steps (team, title, usual working days, marketing hours) and _only if_ conditions on real brief
   answers (e.g. `usage` includes Printed adds the print-portal steps; `creative_ready` = have skips design). A test checks
   every condition names a question the type really asks. The days and hours are a first version for the team to tune.
-- **Printing**: reps order their own printing in the third-party print portal (Process → _Print portal address_), for
-  everything except merchandise and large pieces (booths, backdrops, banners, pull-ups, entrance signs, packaging), which
-  Brand produces (`REP_PRINT`, `LARGE_PRINT`, `BOOTH_ITEMS`). Marketing's step is _Put the print-ready file in the print
-  portal_; the requester's is _Order prints_ (the plan card links to the portal).
-- **Teams** (People & routing → Process → _Marketing teams_; admins change, leads see): the members of each team, a
-  lead per team (`team_leads`), and the hours of focused work a marketer is counted for each day (`team_daily_hours`,
-  default 6).
+- **Printing** (owner, 28 Dec 2026, revised): nothing is printed or ordered through the portal. Marketing designs to the
+  print specs and delivers print-ready files; the brief asks about printing only when it shapes the design (print size,
+  booth size, the exhibitor manual, sizes and specs of signage). Print quantities, shipping, print budgets and booth
+  staffing are retired questions (never asked again; older briefs keep their answers).
+- **Teams** (People & routing → Process → _Marketing teams_; admins change, leads see): a lead per team (`team_leads`);
+  a team is its lead, the people who report to the lead (the reporting lines in People: `users.manager_email`) and anyone
+  added by hand (`team_members_P|G|B`); and the hours of focused work a marketer is counted for each day
+  (`team_daily_hours`, default 6). Trade show kits are Brand's; Growth has no part in them.
+- **Working days** (`public/js/shared/holidays.js`): Monday to Friday except the US federal holidays (as observed) and
+  25 December to 1 January. Every working-day sum uses it: timelines, due-date suggestions, reminders and quiet days.
 - **Timelines from the workload** (`public/js/shared/schedule.js`, pure): each step is booked into the free time of the
   person doing it (half a working day at a time, at least its usual days), after the hours they already have: the
   planned steps of open requests (`request_steps`, migration `0020`). Each team's steps on a request go to its member with
-  the most free time over two weeks (ties alphabetical). No holiday calendar (weekends only).
+  the most free time over two weeks (ties alphabetical).
 - **On the brief** (Timing step): `POST /api/timeline { type_id, answers }` → the usual working days for this brief and the
-  earliest date the team can deliver now (a quick date chip), a note when the requested date is sooner, and the printing
-  note. **At approval** (`src/lib/plan.ts` `makePlan`, once per request): with no default owner, the owning team's
+  earliest date the team can deliver now (a quick date chip) and a note when the requested date is sooner. **At approval** (`src/lib/plan.ts` `makePlan`, once per request): with no default owner, the owning team's
   freest person owns it; the plan is stored; if it ends after the requested date, the owner and the team's lead get
   `plan_tight` (an ask: emailed). The request page shows **The plan** (each step, who, when).
 - **In Yondr Tasks**: the payload carries `steps` (with each marketing step's lead as `escalate_to`); Tasks makes one task

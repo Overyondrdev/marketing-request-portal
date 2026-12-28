@@ -37,6 +37,8 @@
 // How many to print or order (owner, Dec 2026: "unknown should be an option, and people just put a number in"): a
 // whole number, or QTY_UNKNOWN. Older briefs may hold a number as text ("1,500") or words ("500–1000"): migrateBrief
 // tidies drafts, formatAnswer shows either.
+import { isWorkingDay } from './holidays.js';
+
 export const QTY_UNKNOWN = 'unknown';
 export const QTY_MAX = 1000000;
 export const QTY_HELP = 'Not sure yet? Choose Unknown: the marketing team can help you estimate.';
@@ -653,6 +655,7 @@ export const TYPES = [
       },
       {
         id: 'print_qty',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'How many printed copies?',
         ...QUANTITY,
         required: true,
@@ -747,6 +750,7 @@ export const TYPES = [
       },
       {
         id: 'print_qty',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'How many printed leave-behinds?',
         ...QUANTITY,
         weight: 1,
@@ -872,7 +876,7 @@ export const TYPES = [
     requiresApproval: true,
     summary: 'Posters, banners, school and venue signage, stickers, packaging and printed pieces.',
     keywords: ['print', 'signage', 'sign', 'poster', 'banner', 'sticker', 'decal', 'packaging', 'pouch', 'label', 'school sign', 'venue'],
-    deliverables: 'Print-ready files, and the printed items delivered if you ask us to order them.',
+    deliverables: 'Print-ready files to the printer’s specs (printing happens outside the portal).',
     fields: [
       {
         id: 'items',
@@ -892,16 +896,18 @@ export const TYPES = [
       },
       // How many is a plain number or Unknown (owner, Dec 2026); the breakdown by size stays as words. `quantities`
       // was required before this: older briefs keep their answer.
-      { id: 'print_qty', label: 'How many in total?', ...QUANTITY, required: true },
+      { id: 'print_qty', retired: true, label: 'How many in total?', ...QUANTITY, required: true },
       {
         id: 'quantities',
-        label: 'Sizes, and how many of each',
+        // Owner, 28 Dec 2026: only print specs that shape the design (sizes, material, the printer's template), not how many.
+        label: 'Sizes and print specs for each piece',
         type: 'textarea',
         weight: 2,
-        placeholder: 'e.g. 20 posters 18×24", 2 banners 3×6\'',
+        placeholder: 'e.g. posters 18×24", banners 3×6\' on vinyl, the printer’s template if there is one',
       },
       {
         id: 'production',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'Who handles printing?',
         type: 'cards',
         required: true,
@@ -910,11 +916,33 @@ export const TYPES = [
           { value: 'me', label: 'I just need the files' },
         ],
       },
-      { id: 'ship_to', label: 'Ship to', type: 'address', required: true, showIf: { field: 'production', equals: 'marketing' } },
-      { id: 'in_hand', label: 'Needed in hand by', type: 'date', required: true, showIf: { field: 'production', equals: 'marketing' } },
-      { id: 'budget', label: 'Printing budget', type: 'money', weight: 2, showIf: { field: 'production', equals: 'marketing' } },
+      {
+        id: 'ship_to',
+        retired: true,
+        label: 'Ship to',
+        type: 'address',
+        required: true,
+        showIf: { field: 'production', equals: 'marketing' },
+      },
+      {
+        id: 'in_hand',
+        retired: true,
+        label: 'Needed in hand by',
+        type: 'date',
+        required: true,
+        showIf: { field: 'production', equals: 'marketing' },
+      },
+      {
+        id: 'budget',
+        retired: true,
+        label: 'Printing budget',
+        type: 'money',
+        weight: 2,
+        showIf: { field: 'production', equals: 'marketing' },
+      },
       {
         id: 'cost_center',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'Cost center or budget owner',
         type: 'text',
         weight: 2,
@@ -1229,7 +1257,7 @@ export const TYPES = [
       'banner stand',
       'convention',
     ],
-    deliverables: 'A booth kit designed, produced and shipped to the venue, plus a pre-show checklist.',
+    deliverables: 'Print-ready booth graphics and kit pieces to the exhibitor’s specs (printing and shipping happen outside the portal).',
     fields: [
       { id: 'event_name', label: 'Event name', type: 'text', required: true, placeholder: 'e.g. ASCD Annual Conference' },
       { id: 'event_url', label: 'Event website', type: 'url', weight: 1 },
@@ -1271,6 +1299,7 @@ export const TYPES = [
       },
       {
         id: 'handout_qty',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'How many handouts?',
         ...QUANTITY,
         weight: 1,
@@ -1278,25 +1307,27 @@ export const TYPES = [
       },
       {
         id: 'swag_qty',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'How many giveaways?',
         ...QUANTITY,
         weight: 1,
         showIf: { field: 'kit_items', in: ['Swag / giveaways'] },
       },
       newMedia({ field: 'kit_items', in: ['Screen or video loop'] }),
-      { id: 'ship_to', label: 'Ship to (venue or advance warehouse)', type: 'address', required: true },
+      { id: 'ship_to', retired: true, label: 'Ship to (venue or advance warehouse)', type: 'address', required: true },
       {
         id: 'ship_by',
+        retired: true, // owner, 28 Dec 2026: printing happens outside the portal; only print specs that shape the design are asked
         label: 'Must arrive by',
         type: 'date',
         required: true,
         help: 'Check the exhibitor manual for the advance-warehouse deadline.',
       },
       { id: 'exhibitor_manual', label: 'Exhibitor manual or booth specs', type: 'url', weight: 2 },
-      { id: 'staff', label: 'Who is staffing the booth?', type: 'text', weight: 1 },
-      { id: 'budget', label: 'Budget for the kit', type: 'money', weight: 2 },
-      { id: 'cost_center', label: 'Cost center or budget owner', type: 'text', weight: 2 },
-      { id: 'return_shipping', label: 'Need return shipping?', type: 'toggle', weight: 0 },
+      { id: 'staff', retired: true, label: 'Who is staffing the booth?', type: 'text', weight: 1 },
+      { id: 'budget', retired: true, label: 'Budget for the kit', type: 'money', weight: 2 },
+      { id: 'cost_center', retired: true, label: 'Cost center or budget owner', type: 'text', weight: 2 },
+      { id: 'return_shipping', retired: true, label: 'Need return shipping?', type: 'toggle', weight: 0 },
     ],
   },
   {
@@ -1831,8 +1862,7 @@ export function addBusinessDays(fromYmd, days) {
   let left = days;
   while (left > 0) {
     d.setUTCDate(d.getUTCDate() + 1);
-    const wd = d.getUTCDay();
-    if (wd !== 0 && wd !== 6) left--;
+    if (isWorkingDay(d.toISOString().slice(0, 10))) left--;
   }
   return d.toISOString().slice(0, 10);
 }
@@ -1847,8 +1877,7 @@ export function businessDaysBetween(fromYmd, toYmd) {
   const d = new Date(lo);
   while (d < hi) {
     d.setUTCDate(d.getUTCDate() + 1);
-    const wd = d.getUTCDay();
-    if (wd !== 0 && wd !== 6) n++;
+    if (isWorkingDay(d.toISOString().slice(0, 10))) n++;
   }
   return n * sign;
 }
@@ -2388,7 +2417,7 @@ export const TIPS = [
   },
   { step: 'details', types: ['video'], field: 'footage_link', text: 'Have footage already? A link can save a shoot.' },
   { step: 'details', types: ['social_media'], text: 'Planning to tag a partner or a school? Check they’re happy to be tagged first.' },
-  { step: 'details', when: PRINTED, text: 'Printed pieces need time at the printer. Leave room for it in your date.' },
+  { step: 'details', when: PRINTED, text: 'Printed? Give the print size and any printer’s template: marketing designs to those specs.' },
   {
     step: 'details',
     field: 'media_release',
@@ -2463,7 +2492,11 @@ export const TIPS = [
     when: (a, c) => !!c.dueDate && !text(a.due_reason),
     text: 'A reason for the date helps marketing plan, and tells your manager what’s at stake.',
   },
-  { step: 'timing', when: PRINTED, text: 'Printing and shipping take extra days. Build them into your date.' },
+  {
+    step: 'timing',
+    when: PRINTED,
+    text: 'The date is when you need the print-ready files. Printing happens outside the portal, so leave the printer time after it.',
+  },
   // Summary
   { step: 'summary', text: 'Read it as your manager would. If anything would raise a question, answer it now.' },
 ];

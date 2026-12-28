@@ -173,7 +173,6 @@ describe('process settings', () => {
       ['team_members_B', []],
       ['team_leads', {}],
       ['team_daily_hours', 6],
-      ['print_portal_url', ''],
     ]);
     expect((await call(REQ, 'GET', '/api/admin/process')).status).toBe(403);
     expect((await call(LEAD, 'PUT', '/api/admin/process', { leads_skip_approval: false })).status).toBe(403);
