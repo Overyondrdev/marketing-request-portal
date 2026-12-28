@@ -1359,14 +1359,24 @@ ${v ?? ''}</textarea>
       .post('/api/timeline', { type_id: type.id, answers: s.brief })
       .then((t) => {
         timeline = t;
-        if (s.step === SI.timing) {
-          const f = document.activeElement?.id;
-          renderBody(false);
-          if (f) document.getElementById(f)?.focus();
-        }
+        if (s.step !== SI.timing) return;
+        // Only the words change in place, so keyboard focus never moves. The "earliest" quick date is added by a
+        // redraw only while nothing in the step has focus.
+        const text = body.querySelector('[data-timeline-text]');
+        if (text) text.textContent = timelineText();
+        const warn = body.querySelector('[data-timeline-warn]');
+        if (warn) warn.hidden = !tooSoon();
+        if (t.earliest && !body.contains(document.activeElement)) renderBody(false);
       })
       .catch(() => {});
   }
+  const tooSoon = () => !!(timeline?.earliest && s.due_date && s.due_date < timeline.earliest);
+  const timelineText = () =>
+    timeline
+      ? `What you’ve asked for usually takes about ${timeline.usual_days} working day${timeline.usual_days === 1 ? '' : 's'}${
+          timeline.earliest ? `; with the team’s work right now, the earliest is ${fmtDate(timeline.earliest, { weekday: true })}` : ''
+        }. You’ll be told if it will be later than the date you choose.`
+      : `${usual ? `${type.name} requests are usually delivered in about ${usual.days} working days. ` : ''}Whoever picks it up gives an estimated date, and you’ll be told if it’s later than this.`;
   const repPrints = () => stepsFor(type.id, s.brief).some((x) => x.id === 'order_prints');
   /** Quick due dates: the earliest the team can deliver now, the usual time for this type when there is real data, and plain calendar shortcuts. */
   function dueChips() {
@@ -1383,7 +1393,6 @@ ${v ?? ''}</textarea>
   }
   function timingHtml() {
     loadTimeline();
-    const early = timeline?.earliest && s.due_date && s.due_date < timeline.earliest;
     return html`<div class="fields">
       <div class="field" data-field="due_date">
         <label class="label" for="f-due_date"
@@ -1411,23 +1420,10 @@ ${v ?? ''}</textarea>
               </button>`,
           )}
         </div>
-        <p class="hint" id="turn">
-          ${icon('clock', 14)}
-          ${
-            timeline
-              ? `What you’ve asked for usually takes about ${timeline.usual_days} working day${timeline.usual_days === 1 ? '' : 's'}${
-                  timeline.earliest
-                    ? `; with the team’s work right now, the earliest is ${fmtDate(timeline.earliest, { weekday: true })}`
-                    : ''
-                }.`
-              : usual
-                ? `${type.name} requests are usually delivered in about ${usual.days} working days.`
-                : ''
-          }
-          You’ll be told if it will be later than the date you choose.
-          <a href="/process#${type.id}" target="_blank" rel="noopener">See the steps</a>
+        <p class="hint" id="turn">${icon('clock', 14)} <span data-timeline-text>${timelineText()}</span></p>
+        <p class="hint warn" role="status" data-timeline-warn ${tooSoon() ? '' : 'hidden'}>
+          That’s sooner than the team can deliver right now. You can still ask: the owner will agree a date with you.
         </p>
-        ${early ? html`<p class="hint warn" role="status">That’s sooner than the team can deliver right now. You can still ask: the owner will agree a date with you.</p>` : ''}
         ${repPrints() ? html`<p class="hint">${icon('file', 14)} Printing: marketing puts the print-ready file in the print portal, and you order the copies yourself.</p>` : ''}
         ${errEl('due_date', s.errors.due_date)}
       </div>
