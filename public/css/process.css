@@ -548,3 +548,10 @@ table.alerts {
     scroll-behavior: smooth;
   }
 }
+
+/* Phones: the filter bar scrolls with the page instead of covering a third of the screen. */
+@media (max-width: 600px) {
+  .bar {
+    position: static;
+  }
+}

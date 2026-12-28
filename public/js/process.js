@@ -124,9 +124,9 @@ function onlyIf(w) {
   };
   if (w.filled) return `“${label}” is answered`;
   if (w.empty) return `“${label}” is left empty`;
-  if ('is' in w) return w.is === true ? `“${label}” is on` : `“${label}” is ${opt(w.is)}`;
-  if ('not' in w) return `“${label}” isn’t ${opt(w.not)}`;
-  if (w.any) return `“${label}” includes ${w.any.map(opt).join(' or ')}`;
+  if ('is' in w) return w.is === true ? `“${label}” is on` : `the answer to “${label}” is ‘${opt(w.is)}’`;
+  if ('not' in w) return `the answer to “${label}” isn’t ‘${opt(w.not)}’`;
+  if (w.any) return `“${label}” includes ${w.any.map((v) => `‘${opt(v)}’`).join(' or ')}`;
   return '';
 }
 
