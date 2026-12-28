@@ -105,7 +105,6 @@ test('a project is created inline during a brief, and the brief still takes unde
   await read();
   await click(page.locator('label.choice', { hasText: 'Flyer' }));
   await click(page.locator('label.chip', { hasText: 'Printed' }));
-  await type(page.locator('#f-print_qty'), '300');
   await click(page.locator('label.choice', { hasText: 'No, please write it' }));
   await click(cont(page));
   await read();
@@ -189,7 +188,8 @@ test('a quiet request offers "Ask for an update"; whoever has it sees the follow
   const sam = await pageAs(browser, P.sam);
   await sam.setViewportSize({ width: 1440, height: 900 });
   state.quiet = await submitted(sam, { title: 'Quiet one-liner' });
-  await age(sam, state.quiet, 8);
+  // Calendar days back: enough to be past the quiet threshold even across holidays (Christmas to New Year is closed).
+  await age(sam, state.quiet, 21);
   await sam.goto('/');
   await settle(sam);
   // Home's card and the right column say it has gone quiet.
@@ -236,7 +236,8 @@ test('marketing: their column shows follow-ups and overdue work, and All project
   expect(ok.ok()).toBeTruthy();
   await morgan.context().close();
   const sam = await pageAs(browser, P.sam);
-  await age(sam, state.quiet, 8);
+  // Calendar days back: enough to be past the quiet threshold even across holidays (Christmas to New Year is closed).
+  await age(sam, state.quiet, 21);
   await sam.context().request.post(`/api/requests/${state.quiet}/actions/follow_up`, { headers: H, data: { note: 'Checking in again.' } });
   await sam.context().close();
 

@@ -58,9 +58,10 @@ describe('catalog', () => {
     expect(askedFields(deck, { presenter: 'Sam' }).some((f) => f.id === 'presenter')).toBe(false);
     // The count question uses the type's own words.
     expect(TYPE_BY_ID.social_media.fields.find((f) => f.id === 'has_count')?.label).toMatch(/posts/);
-    const show = TYPE_BY_ID.trade_show;
-    expect(visibleFields(show, { kit_items: ['Table throw'] }).some((f) => f.id === 'handout_qty')).toBe(false);
-    expect(visibleFields(show, { kit_items: ['Handouts or one-pagers'] }).some((f) => f.id === 'handout_qty')).toBe(true);
+    // Print size only when the piece will be printed (a print spec that shapes the design).
+    const sheet = TYPE_BY_ID.collateral;
+    expect(visibleFields(sheet, { usage: ['Emailed as PDF'] }).some((f) => f.id === 'print_size')).toBe(false);
+    expect(visibleFields(sheet, { usage: ['Printed'] }).some((f) => f.id === 'print_size')).toBe(true);
   });
 
   it('validates answers', () => {
@@ -191,7 +192,6 @@ describe('workflow', () => {
       team_members_B: [],
       team_leads: {},
       team_daily_hours: 6,
-      print_portal_url: '',
     });
     for (const def of Object.values(PROCESS_SETTINGS)) expect(def.label && def.help).toBeTruthy();
     expect(processSettings({ leads_skip_approval: '0' })).toEqual({
@@ -209,7 +209,6 @@ describe('workflow', () => {
       team_members_B: [],
       team_leads: {},
       team_daily_hours: 6,
-      print_portal_url: '',
     });
     expect(processSettings({ complete_without_acceptance: '1', unknown: '0' })).toEqual(DEFAULT_PROCESS);
   });

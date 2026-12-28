@@ -83,13 +83,12 @@ test('process settings: leads see them, admins change them, and they take effect
     // Approver by vertical: nobody named, managers approve (e2e/vertical-approvers.spec.mjs covers it).
     vertical_approvers: {},
     second_approvers: {},
-    // The marketing task framework: nobody named in the teams yet, 6 hours a day, no print portal yet.
+    // The marketing task framework: nobody named in the teams yet, 6 hours a day.
     team_members_P: [],
     team_members_G: [],
     team_members_B: [],
     team_leads: {},
     team_daily_hours: 6,
-    print_portal_url: '',
   });
   expect((await lee.context().request.put('/api/admin/process', { headers: H, data: { leads_skip_approval: false } })).status()).toBe(403);
   await lee.goto('/admin/process');

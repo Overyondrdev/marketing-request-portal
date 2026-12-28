@@ -10,8 +10,9 @@
 //   hours  hands-on work for the marketing person doing it (what the workload counts); none for Q and X steps
 //   when   the brief answers that switch the step on (see applies()); no `when` = always
 //
-// Printing (owner, 28 Dec 2026): reps order their own printing through the third-party print portal, for everything
-// except merchandise (swag) and large items (booths, banners and similar trade show pieces), which marketing produces.
+// Printing (owner, 28 Dec 2026, revised the same day): nobody prints through the portal. Marketing designs to the print
+// specs (size, bleed, the printer's or the exhibitor's template) when they shape the asset, e.g. a trade show booth, and
+// delivers print-ready files; ordering, printing and shipping happen outside the portal.
 //
 // The days and hours are a first proposal for the team to correct (owner: "we'll likely fine tune").
 
@@ -27,35 +28,6 @@ export const SPECIALTIES = ['P', 'G', 'B'];
 
 /** Hours of focused work a marketer is counted for in a working day (the rest is meetings, email, reviews). */
 export const DEFAULT_DAILY_HOURS = 6;
-
-/** Large print and merchandise stay with marketing; everything else is ordered by the rep in the print portal. */
-export const LARGE_PRINT = ['Banners', 'Pull-up / retractable', 'Signs for entrances', 'Packaging or labels'];
-export const REP_PRINT = ['Posters', 'Stickers or decals', 'Postcards'];
-export const BOOTH_ITEMS = [
-  'Backdrop or booth graphics',
-  'Table throw',
-  'Banner stands',
-  'Signage for a talk',
-  'Booth staff shirts',
-  'Swag / giveaways',
-];
-
-const printPortal = (what) => ({
-  id: 'order_prints',
-  team: 'Q',
-  title: 'Order prints in the print portal',
-  detail: `Marketing puts the print-ready file in the portal; you choose quantity and delivery for ${what}.`,
-  days: 0,
-});
-const toPortal = (when) => ({
-  id: 'to_print_portal',
-  team: 'B',
-  title: 'Put the print-ready file in the print portal',
-  detail: 'Sized and checked for print, ready to order.',
-  days: 1,
-  hours: 1,
-  when,
-});
 
 export const FLOWS = {
   copywriting: {
@@ -201,8 +173,6 @@ export const FLOWS = {
       { id: 'design', team: 'B', title: 'Design the layout', detail: 'Or adapt the existing piece.', days: 2, hours: 4 },
       { id: 'review', team: 'Q', title: 'Review the draft', days: 1 },
       { id: 'final', team: 'B', title: 'Brand check and final files', days: 0.5, hours: 1 },
-      toPortal({ f: 'usage', any: ['Printed'] }),
-      { ...printPortal('your copies'), when: { f: 'usage', any: ['Printed'] } },
       {
         id: 'library',
         team: 'P',
@@ -232,7 +202,6 @@ export const FLOWS = {
       { id: 'design', team: 'B', title: 'Design every piece', days: 3, hours: 10 },
       { id: 'review', team: 'Q', title: 'Sales leader reviews', days: 2 },
       { id: 'final', team: 'B', title: 'Brand check and final files', days: 1, hours: 2 },
-      toPortal({ f: 'print_qty', filled: true }),
       { id: 'launch', team: 'P', title: 'Launch and train the reps', detail: 'Where the kit lives, how to use it.', days: 1, hours: 3 },
     ],
   },
@@ -278,38 +247,25 @@ export const FLOWS = {
   },
   print_signage: {
     owner: 'B',
-    why: 'Brand designs every piece; reps order standard print themselves, and Brand produces the large pieces.',
+    why: 'Brand designs every piece to the printer’s specs and delivers print-ready files; printing happens outside the portal.',
     steps: [
       {
         id: 'confirm',
         team: 'B',
-        title: 'Confirm items, quantities and in-hand date',
-        detail: 'Budget and cost centre.',
+        title: 'Confirm the pieces and their print specs',
+        detail: 'Sizes, material and the printer’s template: what shapes the design.',
         days: 0.5,
         hours: 0.5,
       },
       { id: 'design', team: 'B', title: 'Design the pieces', days: 2, hours: 4 },
       { id: 'proof', team: 'Q', title: 'Approve the proof', days: 1 },
-      toPortal({ f: 'items', any: REP_PRINT }),
-      { ...printPortal('posters, stickers and postcards'), when: { f: 'items', any: REP_PRINT } },
       {
-        id: 'quotes',
+        id: 'final',
         team: 'B',
-        title: 'Get vendor quotes for the large pieces',
-        detail: 'Banners, pull-ups, entrance signs, packaging.',
-        days: 1,
+        title: 'Print-ready files to spec',
+        detail: 'Sized, with bleed and marks as the printer asks.',
+        days: 0.5,
         hours: 1,
-        when: { f: 'items', any: LARGE_PRINT },
-      },
-      { id: 'produce', team: 'X', title: 'Vendor produces the large pieces', days: 5, when: { f: 'items', any: LARGE_PRINT } },
-      {
-        id: 'ship',
-        team: 'B',
-        title: 'Ship to the address in time',
-        detail: 'Tracked against the in-hand date.',
-        days: 2,
-        hours: 0.5,
-        when: { f: 'items', any: LARGE_PRINT },
       },
     ],
   },
@@ -410,28 +366,42 @@ export const FLOWS = {
   },
   trade_show: {
     owner: 'B',
-    why: 'The booth, large pieces and shipping are Brand’s; Growth handles the leads; reps order their own handouts.',
+    why: 'Brand designs the booth and the kit to the exhibitor’s specs; printing, ordering and shipping happen outside the portal.',
     steps: [
-      { id: 'confirm', team: 'B', title: 'Confirm dates, booth and deadlines', detail: 'Exhibitor manual, budget.', days: 1, hours: 1 },
+      {
+        id: 'confirm',
+        team: 'B',
+        title: 'Confirm the booth specs and deadlines',
+        detail: 'Booth size, the exhibitor manual’s file specs and its artwork deadline.',
+        days: 1,
+        hours: 1,
+      },
       { id: 'message', team: 'P', title: 'Set booth message and demo story', days: 1, hours: 2 },
-      { id: 'design', team: 'B', title: 'Design booth graphics', days: 3, hours: 8 },
+      {
+        id: 'design',
+        team: 'B',
+        title: 'Design booth graphics',
+        detail: 'Backdrop, table throw, banner stands, signage.',
+        days: 3,
+        hours: 8,
+      },
+      {
+        id: 'handouts',
+        team: 'B',
+        title: 'Design the handouts',
+        days: 2,
+        hours: 4,
+        when: { f: 'kit_items', any: ['Handouts or one-pagers'] },
+      },
       { id: 'review', team: 'Q', title: 'Review', days: 1 },
       {
-        id: 'order',
+        id: 'final',
         team: 'B',
-        title: 'Order booth pieces and swag',
-        detail: 'Backdrop, table throw, stands, shirts, giveaways.',
+        title: 'Final files to the exhibitor’s specs',
+        detail: 'Print-ready, by the manual’s artwork deadline.',
         days: 1,
         hours: 2,
-        when: { f: 'kit_items', any: BOOTH_ITEMS },
       },
-      { id: 'produce', team: 'X', title: 'Vendors produce', days: 7, when: { f: 'kit_items', any: BOOTH_ITEMS } },
-      toPortal({ f: 'kit_items', any: ['Handouts or one-pagers'] }),
-      { ...printPortal('your handouts'), when: { f: 'kit_items', any: ['Handouts or one-pagers'] } },
-      { id: 'leads', team: 'G', title: 'Set up lead capture', detail: 'Scanner or form, CRM campaign.', days: 1, hours: 2 },
-      { id: 'ship', team: 'B', title: 'Ship to the venue', detail: 'By the ship-by date.', days: 3, hours: 1 },
-      { id: 'staff', team: 'Q', title: 'Staff the booth', days: 0 },
-      { id: 'followup', team: 'G', title: 'Follow up with leads and report', detail: 'After the show.', days: 0, hours: 3, after: true },
     ],
   },
   event_support: {
@@ -442,7 +412,6 @@ export const FLOWS = {
       { id: 'plan', team: 'G', title: 'Plan logistics and invitations', days: 2, hours: 5 },
       { id: 'talk', team: 'P', title: 'Write the talk track or session', days: 2, hours: 4, when: { f: 'event_kind', any: ['speaking'] } },
       { id: 'brand', team: 'B', title: 'Brand the event and materials', days: 2, hours: 4 },
-      toPortal({ f: 'support_needed', any: ['Signage'] }),
       { id: 'promote', team: 'G', title: 'Registration and promotion', days: 2, hours: 3 },
       { id: 'host', team: 'Q', title: 'Host or attend', days: 0 },
       { id: 'followup', team: 'G', title: 'Follow up and report', detail: 'After the event.', days: 0, hours: 2, after: true },
@@ -621,7 +590,7 @@ export function alertsFor(step, owner) {
   const ownerName = owner === 'L' ? 'the marketing lead' : `the owner (${TEAMS[owner]?.short || 'marketing'})`;
   if (step.team === 'Q') {
     return {
-      turn: step.id === 'order_prints' ? 'The requester: the file is in the print portal' : 'The requester (email and bell)',
+      turn: 'The requester (email and bell)',
       late: `The requester, and ${ownerName}`,
       escalate: null,
     };

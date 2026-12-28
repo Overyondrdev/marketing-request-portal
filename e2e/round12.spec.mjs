@@ -88,57 +88,18 @@ async function draft(page, title, brief) {
   return request.ref;
 }
 
+// Owner, 28 Dec 2026: nothing is printed through the portal, so the print quantity is no longer asked (an older brief's
+// answer still shows on the request page, below); the print size still is, because it shapes the design.
 for (const width of [1280, 375]) {
-  test(`print quantity: a number or Unknown at ${width} px`, async ({ browser }) => {
+  test(`print quantity is no longer asked; print size still is, at ${width} px`, async ({ browser }) => {
     const page = await pageAs(browser, P.sam);
     await page.setViewportSize({ width, height: width === 375 ? 780 : 900 });
-    // An older answer written as text is tidied when the draft opens.
-    const ref = await draft(page, `Open house one-pager (${width})`, { print_qty: '1,500 copies' });
+    const ref = await draft(page, `Open house one-pager (${width})`, {});
     await page.goto(`/requests/${ref}/edit`);
     await toDetails(page);
-
-    const n = page.locator('#f-print_qty');
-    const unknown = page.locator('[data-field="print_qty"] input[data-part="unknown"]');
-    await expect(n).toHaveValue('1500');
-    await expect(n).toHaveAttribute('inputmode', 'numeric');
-    await expect(page.locator('#h-print_qty')).toContainText('help you estimate');
-    await n.fill('2,000');
-    await expect(n).toHaveValue('2,000');
-
-    // Unknown clears and disables the number; unticking puts the cursor back.
-    await page.locator('[data-field="print_qty"] label.qty-unknown').click();
-    await expect(unknown).toBeChecked();
-    await expect(n).toBeDisabled();
-    await expect(n).toHaveValue('');
-    await expectCleanLayout(page, `quantity, Unknown at ${width}`, OPTS);
-    await page.locator('[data-field="print_qty"] label.qty-unknown').click();
-    await expect(n).toBeEnabled();
-    await expect(n).toBeFocused();
-
-    // Required: neither a number nor Unknown stops Continue, with a plain message.
-    await page.getByRole('button', { name: /^Continue/ }).click();
-    await expect(page.locator('#e-print_qty')).toContainText('This one is needed');
-    await n.fill('0');
-    await page.getByRole('button', { name: /^Continue/ }).click();
-    await expect(page.locator('#e-print_qty')).toContainText('At least 1');
-    await page.locator('[data-field="print_qty"] label.qty-unknown').click();
-    await expect(page.locator('#e-print_qty')).toBeHidden();
-    // Saved as Unknown.
-    await expect
-      .poll(async () => (await (await page.context().request.get(`/api/requests/${ref}`)).json()).request.brief.print_qty)
-      .toBe('unknown');
-
-    // Words we can't read ("500–1000") stay, with a note asking for one number.
-    await page.context().request.patch(`/api/requests/${ref}`, {
-      headers: H,
-      data: {
-        brief: { ...(await (await page.context().request.get(`/api/requests/${ref}`)).json()).request.brief, print_qty: '500–1000' },
-      },
-    });
-    await page.goto(`/requests/${ref}/edit`);
-    await toDetails(page);
-    await expect(n).toHaveValue('500–1000');
-    await expect(page.locator('[data-field="print_qty"] .qty-old')).toContainText('Enter one number, or choose Unknown');
+    await expect(page.locator('#f-print_qty')).toHaveCount(0);
+    await expect(page.locator('[data-field="print_size"]')).toBeVisible();
+    await expectCleanLayout(page, `print specs at ${width}`, OPTS);
     await page.context().close();
   });
 }

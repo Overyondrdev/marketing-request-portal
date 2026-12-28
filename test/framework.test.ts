@@ -4,6 +4,7 @@ import { env, exports } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FLOWS, applies, stepsFor, timelineRange, standardDays, alertsFor } from '../public/js/shared/flows.js';
 import { addWorkingDays, loadFrom, plan, workingDaysBetween } from '../public/js/shared/schedule.js';
+import { isWorkingDay } from '../public/js/shared/holidays.js';
 import { TYPES } from '../public/js/shared/catalog.js';
 
 const worker = (exports as unknown as { default: { fetch(r: Request): Promise<Response> } }).default;
@@ -48,23 +49,31 @@ describe('flows', () => {
       for (const s of (FLOWS as any)[t.id].steps) if (s.when) expect(ids.has(s.when.f), `${t.id}.${s.id} → ${s.when.f}`).toBe(true);
     }
   });
-  it('the brief decides the optional steps; reps order standard print in the portal, marketing produces large pieces', () => {
+  it('the brief decides the optional steps; nothing is printed through the portal; Growth has no part in trade show kits', () => {
     const printed = stepsFor('collateral', { usage: ['Printed'], content_ready: 'ready' }).map((s: any) => s.id);
-    expect(printed).toContain('order_prints');
     expect(printed).not.toContain('copy');
-    expect(stepsFor('collateral', { usage: ['Emailed as PDF'] }).map((s: any) => s.id)).not.toContain('order_prints');
-    const posters = stepsFor('print_signage', { items: ['Posters'] }).map((s: any) => s.id);
-    expect(posters).toContain('order_prints');
-    expect(posters).not.toContain('produce');
-    const banners = stepsFor('print_signage', { items: ['Banners'] }).map((s: any) => s.id);
-    expect(banners).toEqual(expect.arrayContaining(['quotes', 'produce', 'ship']));
-    expect(banners).not.toContain('order_prints');
-    // Booth pieces and swag are marketing's; handouts are the rep's.
-    const show = stepsFor('trade_show', { kit_items: ['Handouts or one-pagers'] }).map((s: any) => s.id);
-    expect(show).toContain('order_prints');
-    expect(show).not.toContain('produce');
+    for (const t of TYPES)
+      for (const st of (FLOWS as any)[t.id].steps)
+        expect(/print portal|order prints|vendor produces the large|vendors produce/i.test(st.title), `${t.id}.${st.id}`).toBe(false);
+    expect(stepsFor('print_signage', { items: ['Banners'] }).map((s: any) => s.id)).toEqual(['confirm', 'design', 'proof', 'final']);
+    const show = stepsFor('trade_show', { kit_items: ['Handouts or one-pagers'] });
+    expect(show.map((s: any) => s.id)).toContain('handouts');
+    expect(show.some((s: any) => s.team === 'G')).toBe(false);
+    expect(stepsFor('trade_show', { kit_items: ['Table throw'] }).map((s: any) => s.id)).not.toContain('handouts');
     expect(applies({ when: { f: 'form_needed', is: true } }, { form_needed: true })).toBe(true);
     expect(standardDays(stepsFor('internal_comms', {}))).toBe(2);
+  });
+  it('print quantities and shipping are no longer asked; print specs that shape the design still are', () => {
+    const asked = (id: string) =>
+      TYPES.find((t: any) => t.id === id)!
+        .fields.filter((f: any) => !f.retired)
+        .map((f: any) => f.id);
+    expect(asked('collateral')).not.toContain('print_qty');
+    expect(asked('collateral')).toContain('print_size');
+    expect(asked('print_signage')).toEqual(['items', 'items_other', 'quantities']);
+    expect(asked('trade_show')).toEqual(expect.arrayContaining(['booth_size', 'exhibitor_manual', 'kit_items']));
+    for (const f of ['handout_qty', 'swag_qty', 'ship_to', 'ship_by', 'return_shipping', 'staff'])
+      expect(asked('trade_show')).not.toContain(f);
   });
   it('alerts: marketing steps tell their person, then the owner, then the team lead; requester steps the requester', () => {
     const a = alertsFor({ team: 'B', id: 'design' }, 'P');
@@ -75,21 +84,54 @@ describe('flows', () => {
   });
 });
 
+describe('holidays', () => {
+  it('US federal holidays (observed) and Christmas to New Year are closed', () => {
+    expect(isWorkingDay('2026-12-24')).toBe(true);
+    for (const d of [
+      '2026-12-25',
+      '2026-12-28',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-18',
+      '2027-02-15',
+      '2027-05-31',
+      '2027-06-18',
+      '2027-07-05',
+      '2027-09-06',
+      '2027-10-11',
+      '2027-11-11',
+      '2027-11-25',
+      '2027-12-24',
+    ])
+      expect(isWorkingDay(d), d).toBe(false);
+    expect(addWorkingDays('2026-12-23', 1)).toBe('2026-12-24');
+    expect(addWorkingDays('2026-12-24', 1)).toBe('2027-01-04');
+    // Approved on a closed day: work starts on the first working day after it.
+    const p = plan({
+      steps: [{ id: 'a', team: 'B', title: 'A', days: 1, hours: 1 }],
+      start: '2026-12-28',
+      teams: { B: [BEA] },
+      ownerTeam: 'B',
+    });
+    expect(p.steps[0].start).toBe('2027-01-04');
+  });
+});
+
 describe('schedule', () => {
   it('working days skip weekends', () => {
-    expect(addWorkingDays('2027-01-01', 1)).toBe('2027-01-04'); // Fri → Mon
-    expect(workingDaysBetween('2027-01-01', '2027-01-08')).toBe(6);
+    expect(addWorkingDays('2027-03-05', 1)).toBe('2027-03-08'); // Fri → Mon
+    expect(workingDaysBetween('2027-03-05', '2027-03-12')).toBe(6);
   });
   it('a step fits its hours into free time: a busy team moves the date, the freer person gets the work', () => {
     const steps = stepsFor('graphic_design', { graphic_kind: 'illustration' });
     const teams = { P: [], G: [], B: [BEA, BO] };
-    const free = plan({ steps, start: '2027-01-04', teams, ownerTeam: 'B' });
+    const free = plan({ steps, start: '2027-03-01', teams, ownerTeam: 'B' });
     expect(free.owner).toBe(BEA); // a tie: alphabetical
     const load = loadFrom([
-      { assignee_email: BEA, start_date: '2027-01-05', due_date: '2027-01-15', hours: 54 },
-      { assignee_email: BO, start_date: '2027-01-05', due_date: '2027-01-08', hours: 20 },
+      { assignee_email: BEA, start_date: '2027-03-02', due_date: '2027-03-12', hours: 54 },
+      { assignee_email: BO, start_date: '2027-03-02', due_date: '2027-03-05', hours: 20 },
     ]);
-    const busy = plan({ steps, start: '2027-01-04', teams, ownerTeam: 'B', load });
+    const busy = plan({ steps, start: '2027-03-01', teams, ownerTeam: 'B', load });
     expect(busy.owner).toBe(BO);
     expect(busy.end! > free.end!).toBe(true);
     // The input load is not changed by planning.
@@ -102,11 +144,11 @@ describe('approval', () => {
     for (const e of [SAM, MGR, OWNER, PAT, BEA, BO, LEAD]) await call(e, 'GET', '/api/me');
     for (const e of [PAT, BEA, BO, LEAD]) await call(OWNER, 'PUT', `/api/admin/people/${e}`, { role: 'marketing' });
     await call(OWNER, 'PUT', `/api/admin/people/${MGR}`, { is_approver: true });
+    // The hierarchy: Bo reports to the Brand lead, so Bo is on Brand without being added; Bea is added by hand.
+    await call(OWNER, 'PUT', `/api/admin/people/${BO}`, { manager_email: LEAD });
     const r = await call(OWNER, 'PUT', '/api/admin/process', {
-      team_members_P: [PAT],
-      team_members_B: [BEA, BO],
-      team_leads: { 'Brand Marketing': LEAD },
-      print_portal_url: 'https://print.example.com/yondr',
+      team_members_B: [BEA],
+      team_leads: { 'Product Marketing': PAT, 'Brand Marketing': LEAD },
     });
     expect(r.status).toBe(200);
   });
@@ -146,24 +188,24 @@ describe('approval', () => {
     const r = await call(SAM, 'GET', `/api/requests/${ref}`);
     expect(r.request.assignee_email).toBe(PAT);
     const ids = r.plan.map((s: any) => s.step_id);
-    expect(ids).toEqual(['confirm', 'copy', 'design', 'review', 'final', 'to_print_portal', 'order_prints', 'library']);
+    expect(ids).toEqual(['confirm', 'copy', 'design', 'review', 'final', 'library']);
     const design = r.plan.find((s: any) => s.step_id === 'design');
-    expect([BEA, BO]).toContain(design.assignee_email);
+    expect([BEA, BO]).toContain(design.assignee_email); // the lead oversees: not assigned while the team has others
     expect(r.plan.find((s: any) => s.step_id === 'review').assignee_email).toBeNull();
-    expect(r.print_portal_url).toBe('https://print.example.com/yondr');
+    for (const st of r.plan) if (st.due_date) expect(isWorkingDay(st.due_date), st.due_date).toBe(true);
     const st = await E.TASKS.fetch(new Request('https://tasks.test/__test/state')).then((x) => x.json<any>());
     const link = await E.DB.prepare('SELECT t.link_id FROM tasks_links t JOIN requests r ON r.id = t.request_id WHERE r.ref = ?')
       .bind(ref)
       .first<any>();
     const sent = st.projects.find((p: any) => p.link === link.link_id).body;
-    expect(sent.steps.length).toBe(8);
+    expect(sent.steps.length).toBe(6);
     expect(sent.steps.find((s: any) => s.key === 'design').escalate_to).toBe(LEAD);
-    expect(sent.steps.find((s: any) => s.key === 'confirm').escalate_to).toBeNull(); // no Product lead named
+    expect(sent.steps.find((s: any) => s.key === 'confirm').escalate_to).toBe(PAT);
     // Planned once.
     const again = await E.DB.prepare('SELECT COUNT(*) AS n FROM request_steps s JOIN requests r ON r.id = s.request_id WHERE r.ref = ?')
       .bind(ref)
       .first<any>();
-    expect(again.n).toBe(8);
+    expect(again.n).toBe(6);
   });
 
   it('a requested date the team can’t make tells the owner and the team lead', async () => {
@@ -174,6 +216,6 @@ describe('approval', () => {
     )
       .bind(ref)
       .all<any>();
-    expect(rows.results.map((x: any) => x.email)).toEqual([PAT]); // no Product lead named: the owner alone
+    expect(rows.results.map((x: any) => x.email)).toEqual([PAT]); // the owner is the Product lead: told once
   });
 });
