@@ -302,6 +302,12 @@ async function peopleTab(out, auditOnly) {
                           p.skip_final_review && p.active !== 0
                             ? html` <span class="badge plain" title="Their approvals skip final review">Straight to work</span>`
                             : ''
+                        }${
+                          p.approver_email && p.active !== 0
+                            ? html` <span class="badge plain" title="Their requests are approved by ${nameOf(p.approver_email, names)}"
+                                >Approved by ${nameOf(p.approver_email, names)}</span
+                              >`
+                            : ''
                         }</span
                       ><span class="tiny muted">${p.title ? `${p.title} · ` : ''}${p.email}</span></span
                     ></span
@@ -684,6 +690,24 @@ function personDialog(p, d) {
                 <span class="hint" id="pd-skipfr-h"
                   >A request they approve goes to the marketing team without waiting for final review.</span
                 >
+              </div>
+              <div class="field">
+                <label class="label" for="pd-approver">Their requests are approved by</label>
+                <input
+                  class="input"
+                  id="pd-approver"
+                  name="approver_email"
+                  type="email"
+                  data-people
+                  autocomplete="off"
+                  placeholder="Their manager (type a name to choose someone else)"
+                  value="${p?.approver_email || ''}"
+                  aria-describedby="pd-appr-h"
+                />
+                <span class="hint" id="pd-appr-h"
+                  >Instead of their manager or their vertical's approver, e.g. for leaders whose manager doesn't approve requests in the
+                  portal. Empty: the usual routing.</span
+                >
               </div>`
           : ''
       }
@@ -701,7 +725,8 @@ function personDialog(p, d) {
     if (!d.can_edit_roles) {
       delete v.no_approval;
       delete v.skip_final_review;
-    }
+      delete v.approver_email;
+    } else if (!v.approver_email) v.approver_email = null;
     if (!v.manager_email) v.manager_email = null;
     return v;
   });
@@ -1007,9 +1032,11 @@ function auditTab(out, audit, people) {
                       : 'deactivated'
                     : k === 'manager_email'
                       ? `manager → ${v ? nameOf(v, names) : 'none'}`
-                      : k.endsWith('_source')
-                        ? ''
-                        : `${k.replace('_', ' ')} → ${v ?? (k === 'vertical' ? 'automatic' : '—')}`,
+                      : k === 'approver_email'
+                        ? `requests approved by → ${v ? nameOf(v, names) : 'the usual routing'}`
+                        : k.endsWith('_source')
+                          ? ''
+                          : `${k.replace('_', ' ')} → ${v ?? (k === 'vertical' ? 'automatic' : '—')}`,
         )
         .filter(Boolean);
       return html`updated <strong>${nameOf(a.target, names)}</strong>:

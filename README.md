@@ -432,6 +432,15 @@ Owner request (14 Dec 2026): named people (senior leaders and department heads) 
   The brief says "Your requests don't need approval". The submit event records `auto_approved: 'no_approval'`. Final
   review doesn't apply (it follows an approval only). Request types that need no approval are unchanged.
 
+### Their requests are approved by
+
+Owner, 30 Dec 2026: People & routing → _People_ → edit a person → **Their requests are approved by** (admins only; the
+directory picker; `users.approver_email`, migration `0021`, audited as `person_updated`; badge _Approved by …_). When set,
+that person approves this person's requests instead of their manager or their vertical's approver (`routeApprover`, rule
+`person`), and is marked as an approver. For leaders whose own manager doesn't approve marketing requests in the portal
+(e.g. the vertical heads: the head of brand approves them and agrees them with their managers outside the portal). After
+that approval the request goes on as usual (final review, the marketing pipeline). Empty: the usual routing.
+
 ### Second approval
 
 Owner request (14 Dec 2026): Private Events requests are approved by their manager and then by a second approver.

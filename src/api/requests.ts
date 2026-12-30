@@ -74,6 +74,7 @@ function approverRoute(env: Env, me: Me, profile: Awaited<ReturnType<typeof prof
     process,
     fallback: owners(env).find((o) => o !== me.email) || null,
     noApproval: me.no_approval,
+    personApprover: me.approver_email || null,
   });
 }
 

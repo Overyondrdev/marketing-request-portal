@@ -22,6 +22,8 @@ export interface Me {
   is_approver: boolean;
   // "No approval needed" (People & routing; users.no_approval): their requests skip approval (workflow.js skipsApproval).
   no_approval: boolean;
+  // "Their requests are approved by" (People & routing; users.approver_email, migration 0021): wins over the manager.
+  approver_email: string | null;
   // "Approvals go straight to work (no final review)" (People & routing; users.skip_final_review).
   skip_final_review: boolean;
   active: boolean;
@@ -127,6 +129,7 @@ function toMe(env: Env, row: any): Me {
     owner: own,
     is_approver: own || (active && !!row.is_approver),
     no_approval: active && !!row.no_approval,
+    approver_email: active ? row.approver_email || null : null,
     skip_final_review: active && !!row.skip_final_review,
     active,
     department: row.department,

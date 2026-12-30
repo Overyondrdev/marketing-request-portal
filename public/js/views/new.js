@@ -329,8 +329,9 @@ async function wizard(main, ctx, ref) {
       brief: s.brief,
       profileVertical: store.profile?.vertical?.value || me.vertical || '',
       process: store.process,
+      personApprover: me.approver_email || null,
     });
-    return x.rule === 'vertical' ? x : null;
+    return x.rule === 'vertical' || x.rule === 'person' ? x : null;
   }
   /** Who will be asked to approve: the vertical's approver, or the approver on the brief (usually my manager). */
   const approverShown = () => byVertical()?.approver || s.approver;

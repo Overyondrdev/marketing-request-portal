@@ -126,6 +126,7 @@ export async function saveProfile(env: Env, me: Me, request: Request) {
     owner: me.owner,
     is_approver: me.is_approver,
     no_approval: me.no_approval,
+    approver_email: me.approver_email,
     email_updates: !!row.email_updates,
     email_prefs: emailPrefs(row),
   };
