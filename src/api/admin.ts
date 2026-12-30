@@ -107,6 +107,21 @@ export async function savePerson(env: Env, ctx: ExecutionContext, me: Me, target
       set('vertical_source', v ? 'admin' : null);
     }
   }
+  // "Their requests are approved by" (owner, 30 Dec 2026): admins only; wins over the manager and the vertical's approver.
+  if ('approver_email' in b) {
+    if (!isAdmin(me)) fail(403, 'Only admins can change who approves someone’s requests.');
+    const a = b.approver_email ? String(b.approver_email).trim().toLowerCase() : null;
+    if (a && (!isEmail(a) || !allowedDomain(env, a) || a === email))
+      fail(400, 'Choose a different Yondr colleague to approve their requests.');
+    if (a !== (before.approver_email || null)) {
+      if (a) {
+        await ensureUser(env, a, me.email);
+        // They must be able to approve: mark them as an approver (audited with this change).
+        await env.DB.prepare('UPDATE users SET is_approver = 1, updated_at = ? WHERE email = ? AND is_approver = 0').bind(now(), a).run();
+      }
+      set('approver_email', a);
+    }
+  }
   if ('region' in b) set('region', str(b.region, 60) || null);
   if ('territory' in b) set('territory', str(b.territory, 80) || null);
   if ('manager_email' in b) {

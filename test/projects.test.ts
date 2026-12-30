@@ -158,7 +158,8 @@ describe('quiet requests in the reminders job', () => {
       brief: { objective: 'Check the quiet reminder.', audience: ['Workplaces'], copy_for: 'email', scope: 'new' },
     });
     await call(SAM, 'POST', `/api/requests/${request.ref}/actions/submit`, {});
-    const old = new Date(Date.now() - 12 * 864e5).toISOString();
+    // Far enough back to be quiet on any date, holidays included (Christmas to New Year is closed).
+    const old = new Date(Date.now() - 30 * 864e5).toISOString();
     const db = (env as any).DB;
     await db.prepare('UPDATE events SET created_at = ? WHERE request_id = ?').bind(old, request.id).run();
     await db.prepare('UPDATE requests SET submitted_at = ? WHERE id = ?').bind(old, request.id).run();

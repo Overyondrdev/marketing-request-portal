@@ -382,12 +382,14 @@ export function requestVertical(brief, profileVertical) {
  * that person; unless the requester is that approver, when their manager approves (or `fallback`, an owner, if they have
  * none). Every other vertical: the requester's manager, as before. Pure; the Worker still checks the approver may approve.
  * Someone marked "No approval needed" (`noApproval`, users.no_approval) has no approver at all: rule 'not_needed'.
- * @param {{ requester: string, manager?: string | null, brief?: any, profileVertical?: string | null, process?: any, fallback?: string | null, noApproval?: boolean }} c
+ * @param {{ requester: string, manager?: string | null, brief?: any, profileVertical?: string | null, process?: any, fallback?: string | null, noApproval?: boolean, personApprover?: string | null }} c
  * @returns {{ approver: string | null, rule: 'not_needed' | 'vertical' | 'manager' | 'fallback' | 'none', vertical: string | null, source: string | null }}
  */
 export function routeApprover(c) {
   const { vertical, source } = requestVertical(c.brief, c.profileVertical);
   if (c.noApproval) return { approver: null, rule: 'not_needed', vertical, source };
+  // A person-level approver (People → "Their requests are approved by"; owner, 30 Dec 2026) wins over everything else.
+  if (c.personApprover && c.personApprover !== c.requester) return { approver: c.personApprover, rule: 'person', vertical, source };
   const named = vertical ? verticalPeople(c.process?.vertical_approvers)[vertical] || null : null;
   const manager = c.manager && c.manager !== c.requester ? c.manager : null;
   if (named && named !== c.requester) return { approver: named, rule: 'vertical', vertical, source };

@@ -555,3 +555,49 @@ table.alerts {
     position: static;
   }
 }
+
+/* Spacing polish (owner, 30 Dec 2026: "no overlapping text, professionally spaced and laid out"). */
+h1,
+h2,
+h3,
+.rules b,
+.split dt,
+.how b,
+.steps b {
+  text-wrap: balance;
+}
+p,
+dd,
+.steps small {
+  text-wrap: pretty;
+}
+h2 {
+  max-width: 26ch;
+}
+@media (min-width: 700px) {
+  /* Rule titles take the same two lines, so each row's text starts level. */
+  .rules b {
+    min-height: 2.35em;
+  }
+  .how b {
+    min-height: 1.2em;
+  }
+}
+@media (min-width: 801px) {
+  /* The two columns beside "Designed to spec" start level with its heading, not its label. */
+  .print .split {
+    margin-top: 44px;
+  }
+}
+.time .u {
+  text-transform: none;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.flow + .flow {
+  margin-top: 4px;
+}
+.steps li {
+  display: flex;
+  flex-direction: column;
+}

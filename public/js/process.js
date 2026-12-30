@@ -139,7 +139,7 @@ function card(t) {
       : `<span class="owner">Owner</span><br>${chip(flow.owner)}`;
   return `<article class="flow" id="${esc(t.id)}">
     <div class="side"><h3>${esc(t.name)}</h3>
-      <div class="time"><span class="n">${range(r)}</span><span class="u">working days, usual time</span></div>
+      <div class="time"><span class="n">${range(r)}</span><span class="u">Working days, usual time</span></div>
       ${owner}</div>
     <div><p class="why">${esc(flow.why)}</p><ol class="steps">${flow.steps.map((s, i) => step(s, i, flow.owner)).join('')}</ol></div>
   </article>`;

@@ -219,3 +219,34 @@ describe('approval', () => {
     expect(rows.results.map((x: any) => x.email)).toEqual([PAT]); // the owner is the Product lead: told once
   });
 });
+
+describe('a person-level approver', () => {
+  const HEAD = 'harper.verticalhead@overyondr.com',
+    BOSS = 'bill.boss@overyondr.com',
+    MKT = 'alex.owner@overyondr.com';
+  it('their requests go to the person named, not their manager; only admins set it; the approver can approve', async () => {
+    for (const e of [HEAD, BOSS]) await call(e, 'GET', '/api/me');
+    await call(OWNER, 'PUT', `/api/admin/people/${HEAD}`, { manager_email: BOSS });
+    expect((await call(LEAD, 'PUT', `/api/admin/people/${HEAD}`, { approver_email: OWNER })).status).toBe(403);
+    expect((await call(OWNER, 'PUT', `/api/admin/people/${HEAD}`, { approver_email: HEAD })).status).toBe(400);
+    expect((await call(OWNER, 'PUT', `/api/admin/people/${HEAD}`, { approver_email: MKT })).status).toBe(200);
+    const { request } = await call(HEAD, 'POST', '/api/requests', { type_id: 'collateral' });
+    await call(HEAD, 'PATCH', `/api/requests/${request.ref}`, {
+      title: 'Entertainment one-liner',
+      due_date: due(30),
+      brief: {
+        objective: 'A leave-behind for venues.',
+        audience: ['Schools (K-12)'],
+        piece: 'one_pager',
+        usage: ['Emailed as PDF'],
+        content_ready: 'none',
+      },
+    });
+    const s = await call(HEAD, 'POST', `/api/requests/${request.ref}/actions/submit`, {});
+    expect(s.status, JSON.stringify(s)).toBe(200);
+    expect(s.request.status).toBe('pending_approval');
+    expect(s.request.approver_email).toBe(MKT);
+    // Cleared: the usual routing (the manager) again.
+    expect((await call(OWNER, 'PUT', `/api/admin/people/${HEAD}`, { approver_email: null })).status).toBe(200);
+  });
+});
