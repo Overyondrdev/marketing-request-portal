@@ -630,7 +630,7 @@ export const TYPES = [
       'pdf',
       'handout',
     ],
-    deliverables: 'A designed PDF (and print files if it will be printed).',
+    deliverables: 'A designed PDF (and print files with a recommended vendor if it will be printed).',
     fields: [
       {
         id: 'piece',
@@ -877,7 +877,7 @@ export const TYPES = [
     summary: 'Posters, banners, school and venue signage, stickers, packaging and printed pieces.',
     keywords: ['print', 'signage', 'sign', 'poster', 'banner', 'sticker', 'decal', 'packaging', 'pouch', 'label', 'school sign', 'venue'],
     deliverables:
-      'Print-ready files to spec; you print them (marketing approves the printer’s proof for banners, pull-ups and large signs).',
+      'Print-ready files to spec and a recommended vendor; you print them (marketing approves the printer’s proof for banners, pull-ups and large signs).',
     fields: [
       {
         id: 'items',
@@ -908,7 +908,8 @@ export const TYPES = [
       },
       {
         id: 'printer',
-        label: 'Who will print it (printer or vendor), if you know',
+        label: 'A printer or vendor you’d like to use, if any',
+        help: 'Marketing recommends a vendor either way; tell us if you already have one in mind.',
         type: 'text',
         weight: 1,
         showIf: { field: 'items', in: ['Banners', 'Pull-up / retractable', 'Signs for entrances'] },
@@ -1307,7 +1308,7 @@ export const TYPES = [
       'convention',
     ],
     deliverables:
-      'Print-ready booth graphics and kit pieces to the exhibitor’s specs; you or the vendor print them, and marketing approves the printer’s proof.',
+      'Print-ready booth graphics and kit pieces to the exhibitor’s specs; marketing recommends the vendor and approves the printer’s proof; you arrange the printing.',
     fields: [
       { id: 'event_name', label: 'Event name', type: 'text', required: true, placeholder: 'e.g. ASCD Annual Conference' },
       { id: 'event_url', label: 'Event website', type: 'url', weight: 1 },
@@ -1375,7 +1376,13 @@ export const TYPES = [
       },
       { id: 'exhibitor_manual', label: 'Exhibitor manual or booth specs', type: 'url', weight: 2 },
       // Owner, 30 Dec 2026: marketing approves the printer's proof for booths and large pieces, so it needs to know who prints.
-      { id: 'printer', label: 'Who will print it (printer or vendor), if you know', type: 'text', weight: 1 },
+      {
+        id: 'printer',
+        label: 'A printer or vendor you’d like to use, if any',
+        help: 'Marketing recommends a vendor either way; tell us if you already have one in mind.',
+        type: 'text',
+        weight: 1,
+      },
       { id: 'staff', retired: true, label: 'Who is staffing the booth?', type: 'text', weight: 1 },
       { id: 'budget', retired: true, label: 'Budget for the kit', type: 'money', weight: 2 },
       { id: 'cost_center', retired: true, label: 'Cost center or budget owner', type: 'text', weight: 2 },
