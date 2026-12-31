@@ -551,8 +551,8 @@ page in the brand style of the education deck and the phone free schools brochur
   owner team, the steps (team, title, usual working days, marketing hours) and _only if_ conditions on real brief
   answers (e.g. `usage` includes Printed adds the print-portal steps; `creative_ready` = have skips design). A test checks
   every condition names a question the type really asks. The days and hours are a first version for the team to tune.
-- **Printing** (owner, 30 Dec 2026): nothing is printed or ordered through the portal, and marketing designs to the
-  print specs. **Most printing**: the requester orders it outside the portal. **Trade show and large presentation pieces**
+- **Printing** (owner, 30 Dec 2026): nothing is printed or ordered through the portal; marketing designs to the
+  print specs, supplies the print-ready files and recommends a vendor for every printed piece (owner, 31 Dec 2026). **Most printing**: the requester orders it outside the portal. **Trade show and large presentation pieces**
   (booths, backdrops, banners, pull-ups, large signs): marketing is accountable, not responsible. The requester sends the
   files to the printer and shares their proof, and Brand approves the proof (`printProof` steps; the brief asks who will
   print it). **Merchandise**: marketing is accountable and responsible (Brand orders it, approves the proofs, ships it).

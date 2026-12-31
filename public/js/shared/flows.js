@@ -12,7 +12,8 @@
 //   team 'O' the request's owning team (see ownerFor; a flow with `ownerIf` has an owner that depends on the brief)
 //
 // Printing (owner, 30 Dec 2026): nothing is printed through the portal, and marketing designs to the print specs.
-//   Most printing: the requester orders it outside the portal; marketing isn't involved.
+//   Every printed piece: marketing supplies the print-ready files and recommends a vendor (owner, 31 Dec 2026).
+//   Most printing: the requester orders it outside the portal.
 //   Trade show and large presentation pieces (booths, backdrops, banners, pull-ups, large signs): marketing is
 //     accountable, not responsible: in the loop, with a say, and approves the printer's proof (printProof steps).
 //   Merchandise: marketing is accountable and responsible: Brand orders it, approves the proofs and ships it.
@@ -41,7 +42,7 @@ const printProof = (when) => [
     id: 'printing',
     team: 'Q',
     title: 'Send the files to the printer and share their proof',
-    detail: 'You or the vendor arrange the printing, outside the portal.',
+    detail: 'With the recommended vendor (or another one marketing agrees to), outside the portal.',
     days: 2,
     ...(when ? { when } : {}),
   },
@@ -289,8 +290,8 @@ export const FLOWS = {
       {
         id: 'final',
         team: 'B',
-        title: 'Print-ready files to spec',
-        detail: 'Sized, with bleed and marks as the printer asks.',
+        title: 'Print-ready files and a recommended vendor',
+        detail: 'Sized, with bleed and marks as the printer asks; marketing recommends who should print it.',
         days: 0.5,
         hours: 1,
       },
@@ -457,8 +458,8 @@ export const FLOWS = {
       {
         id: 'final',
         team: 'B',
-        title: 'Final files to the exhibitor’s specs',
-        detail: 'Print-ready, by the manual’s artwork deadline.',
+        title: 'Final files and a recommended vendor',
+        detail: 'Print-ready to the exhibitor’s specs, by the manual’s artwork deadline; marketing recommends who should print it.',
         days: 1,
         hours: 2,
       },
