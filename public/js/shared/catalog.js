@@ -48,7 +48,7 @@ export const CATEGORIES = [
   { id: 'content', name: 'Copy & content', blurb: 'Words: copy, articles, case studies, press, internal comms', icon: 'pen' },
   { id: 'sales', name: 'Sales enablement', blurb: 'Decks, one-pagers, proposals and leave-behinds', icon: 'briefcase' },
   { id: 'design', name: 'Design & brand', blurb: 'Graphics, print, signage and brand files', icon: 'palette' },
-  { id: 'digital', name: 'Digital & ads', blurb: 'Paid ads, email, web pages and social', icon: 'megaphone' },
+  { id: 'digital', name: 'Digital & ads', blurb: 'Paid ads, email, landing pages and social', icon: 'megaphone' },
   { id: 'events', name: 'Events & field', blurb: 'Trade shows, events, swag and webinars', icon: 'tent' },
   { id: 'video', name: 'Video & photo', blurb: 'Video, animation and photography', icon: 'camera' },
   { id: 'insights', name: 'Research & PR', blurb: 'Market research, media and awards', icon: 'compass' },
@@ -1154,15 +1154,31 @@ export const TYPES = [
   {
     id: 'web_page',
     category: 'digital',
-    name: 'Website page or update',
+    // Owner, 30 Dec 2026: this request is for landing pages (the website itself is Brand's and isn't requested here).
+    // The id stays `web_page` (stored in briefs); older briefs' answers about other kinds of page still show.
+    name: 'Landing page',
     icon: 'browser',
     requiresApproval: true,
-    summary: 'A new landing page or site page, or changes to an existing page on overyondr.com.',
-    keywords: ['website', 'web', 'landing page', 'page', 'site', 'overyondr.com', 'update', 'fix', 'seo', 'form', 'url'],
-    deliverables: 'The page live on overyondr.com (or a preview link for review first).',
+    summary: 'A landing page for a campaign, event or offer on overyondr.com, with a form if you need one.',
+    keywords: [
+      'landing page',
+      'landing',
+      'campaign page',
+      'web',
+      'webpage',
+      'page',
+      'form',
+      'lead',
+      'signup',
+      'sign up',
+      'register',
+      'url',
+    ],
+    deliverables: 'The landing page live on overyondr.com (or a preview link for review first).',
     fields: [
       {
         id: 'web_kind',
+        retired: true, // owner, 30 Dec 2026: every request of this type is a landing page
         label: 'What do you need?',
         type: 'cards',
         required: true,
@@ -1173,9 +1189,17 @@ export const TYPES = [
           { value: 'fix', label: 'Fix something broken' },
         ],
       },
-      { id: 'page_url', label: 'Page URL', type: 'url', required: true, showIf: { field: 'web_kind', in: ['update', 'fix'] } },
+      {
+        id: 'page_url',
+        retired: true,
+        label: 'Page URL',
+        type: 'url',
+        required: true,
+        showIf: { field: 'web_kind', in: ['update', 'fix'] },
+      },
       {
         id: 'changes',
+        retired: true,
         label: 'What should change?',
         type: 'textarea',
         required: true,
@@ -1186,10 +1210,16 @@ export const TYPES = [
         label: 'Main action visitors should take',
         type: 'select',
         weight: 2,
-        showIf: { field: 'web_kind', in: ['landing', 'page'] },
         options: ['Book a demo / contact sales', 'Fill in a form', 'Download something', 'Register for an event', 'Learn more'],
       },
-      { id: 'form_needed', label: 'Needs a form?', type: 'toggle', weight: 0, showIf: { field: 'web_kind', in: ['landing', 'page'] } },
+      {
+        id: 'page_slug',
+        label: 'Preferred address, if you have one',
+        type: 'text',
+        weight: 0,
+        placeholder: 'e.g. overyondr.com/back-to-school',
+      },
+      { id: 'form_needed', label: 'Needs a form?', type: 'toggle', weight: 0 },
       {
         id: 'form_fields',
         label: 'Form fields and where leads should go',
@@ -1210,6 +1240,17 @@ export const TYPES = [
     keywords: ['social', 'linkedin', 'instagram', 'twitter', 'x', 'facebook', 'tiktok', 'post', 'organic', 'social media'],
     deliverables: 'Post copy and graphics or video, scheduled or sent to you to post.',
     fields: [
+      // Owner, 30 Dec 2026: a post is Product Marketing's, a campaign Growth Marketing's (flows.js ownerIf).
+      {
+        id: 'social_kind',
+        label: 'A post, or a campaign?',
+        type: 'cards',
+        required: true,
+        options: [
+          { value: 'post', label: 'A post (or a few)', hint: 'Product news, a story, an announcement' },
+          { value: 'campaign', label: 'A campaign', hint: 'A series over weeks, with a goal to measure' },
+        ],
+      },
       {
         id: 'platforms',
         label: 'Platforms',

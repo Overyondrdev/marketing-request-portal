@@ -215,7 +215,7 @@ export const PROCESS_SETTINGS = {
   team_members_P: {
     group: 'Marketing teams',
     label: 'Product Marketing team',
-    help: 'Positioning, sales enablement, customer proof and research steps go to the people who report to the team lead and anyone added here, whoever has the most free time. The lead oversees and steps in when they choose.',
+    help: 'Positioning, sales enablement, customer proof, research, social post and sponsorship steps go to the people who report to the team lead and anyone added here, whoever has the most free time. The lead oversees and steps in when they choose.',
     type: 'people',
     max: 20,
     emptyText: 'Nobody added: the people who report to the lead do these steps.',
@@ -225,7 +225,7 @@ export const PROCESS_SETTINGS = {
   team_members_G: {
     group: 'Marketing teams',
     label: 'Growth Marketing team',
-    help: 'Ads, email, web, social, webinar and event steps go to the people who report to the team lead and anyone added here, whoever has the most free time. The lead oversees and steps in when they choose.',
+    help: 'Ads, email, landing page, social campaign and webinar steps go to the people who report to the team lead and anyone added here, whoever has the most free time. The lead oversees and steps in when they choose.',
     type: 'people',
     max: 20,
     emptyText: 'Nobody added: the people who report to the lead do these steps.',
@@ -235,7 +235,7 @@ export const PROCESS_SETTINGS = {
   team_members_B: {
     group: 'Marketing teams',
     label: 'Brand Marketing team',
-    help: 'Design, copy, video and photo, merchandise, trade show kits, PR and internal comms steps go to the people who report to the team lead and anyone added here, whoever has the most free time. The lead oversees and steps in when they choose.',
+    help: 'Design, copy, video and photo, event, merchandise, trade show kit, PR and internal comms steps go to the people who report to the team lead and anyone added here, whoever has the most free time. The lead oversees and steps in when they choose.',
     type: 'people',
     max: 20,
     emptyText: 'Nobody added: the people who report to the lead do these steps.',

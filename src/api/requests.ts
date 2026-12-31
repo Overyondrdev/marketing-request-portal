@@ -56,7 +56,7 @@ import {
 import { quietly, retry } from '../lib/resilience';
 import { queueTasksProject, syncRequest, syncTasksState, tasksPanel } from '../lib/tasks';
 import { makePlan, planFor, previewPlan } from '../lib/plan';
-import { FLOWS } from '../../public/js/shared/flows.js';
+import { ownerFor } from '../../public/js/shared/flows.js';
 import { isProjectMember, loadProject } from './projects';
 import { profileOf, snapshotOf } from '../lib/profile';
 import { approverProblem, audit, ensureUser, isActivePerson, isLead, isMarketing, leads, namesFor, owners, type Me } from '../lib/users';
@@ -1289,7 +1289,7 @@ async function routeApproved(env: Env, ctx: ExecutionContext, me: Me, r: Req, de
   if (planned?.owner && !defaultAssignee && !r.assignee_email && (await isActivePerson(env, planned.owner)))
     defaultAssignee = planned.owner;
   if (planned?.tight) {
-    const flowOwner = ((FLOWS as any)[r.type_id] || (FLOWS as any).other).owner;
+    const flowOwner = ownerFor(r.type_id, parse(r.brief, {}));
     const lead = (planned.leads as any)[flowOwner];
     const to = [...new Set([defaultAssignee || r.assignee_email, lead].filter(Boolean) as string[])];
     await quietly('plan tight', () =>

@@ -6,7 +6,7 @@
 //   makePlan     on approval: the owner (when none is set), the steps with their people and dates (request_steps), and
 //                whether the requested date can be met; the plan is made once per request
 //   stepsForTasks  the planned steps as Yondr Tasks gets them (src/lib/tasks.ts payloadFor)
-import { FLOWS, LEAD_ESCALATION_DAYS, TEAMS, standardDays, stepsFor } from '../../public/js/shared/flows.js';
+import { FLOWS, LEAD_ESCALATION_DAYS, TEAMS, ownerFor, standardDays, stepsFor } from '../../public/js/shared/flows.js';
 import { loadFrom, plan, teamsFrom, workingDaysBetween } from '../../public/js/shared/schedule.js';
 import { now, today } from './http';
 import { processConfig } from './requests';
@@ -52,17 +52,17 @@ export async function teamsConfig(env: Env) {
 
 /** For the brief: the usual working days for this brief, and the earliest delivery date given the workload now. */
 export async function previewPlan(env: Env, typeId: string, answers: Record<string, unknown> | null) {
-  const flow = (FLOWS as any)[typeId] || (FLOWS as any).other;
   const steps = stepsFor(typeId, answers || undefined);
   const { teams, dailyHours } = await teamsConfig(env);
   const staffed = Object.values(teams).some((t: any) => t.length);
-  const p = plan({ steps, start: today(), teams, load: await currentLoad(env), ownerTeam: flow.owner, dailyHours });
+  const ownerTeam = ownerFor(typeId, answers || undefined);
+  const p = plan({ steps, start: today(), teams, load: await currentLoad(env), ownerTeam, dailyHours });
   return {
     usual_days: standardDays(steps),
     // Without anyone named in the teams the plan can't know anyone's workload: the usual time is all we can say.
     earliest: staffed ? p.end : null,
-    owner_team: flow.owner,
-    owner_team_name: TEAMS[flow.owner as keyof typeof TEAMS]?.name || 'Marketing',
+    owner_team: ownerTeam,
+    owner_team_name: TEAMS[ownerTeam as keyof typeof TEAMS]?.name || 'Marketing',
     steps: steps.filter((s: any) => !s.after).map((s: any) => ({ team: s.team, title: s.title, days: s.days })),
   };
 }
@@ -76,7 +76,6 @@ export type Plan = { owner: string | null; end: string | null; tight: boolean; l
 export async function makePlan(env: Env, r: any, owner: string | null): Promise<Plan | null> {
   const done = await env.DB.prepare('SELECT planned_at FROM requests WHERE id = ?').bind(r.id).first<{ planned_at: string | null }>();
   if (done?.planned_at) return null;
-  const flow = (FLOWS as any)[r.type_id] || (FLOWS as any).other;
   let answers: Record<string, unknown> = {};
   try {
     answers = typeof r.brief === 'string' ? JSON.parse(r.brief || '{}') : r.brief || {};
@@ -85,7 +84,15 @@ export async function makePlan(env: Env, r: any, owner: string | null): Promise<
   }
   const steps = stepsFor(r.type_id, answers);
   const { teams, leads, dailyHours } = await teamsConfig(env);
-  const p = plan({ steps, start: today(), teams, load: await currentLoad(env, r.id), owner, ownerTeam: flow.owner, dailyHours });
+  const p = plan({
+    steps,
+    start: today(),
+    teams,
+    load: await currentLoad(env, r.id),
+    owner,
+    ownerTeam: ownerFor(r.type_id, answers),
+    dailyHours,
+  });
   const ts = now();
   // Claim the plan first (one plan per request, even if approval hooks run twice).
   const claim = await env.DB.prepare('UPDATE requests SET planned_at = ?, planned_end = ? WHERE id = ? AND planned_at IS NULL')

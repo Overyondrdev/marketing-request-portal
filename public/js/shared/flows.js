@@ -9,6 +9,7 @@
 //   days   working days the step usually takes, start to finish (the standard timeline adds these up)
 //   hours  hands-on work for the marketing person doing it (what the workload counts); none for Q and X steps
 //   when   the brief answers that switch the step on (see applies()); no `when` = always
+//   team 'O' the request's owning team (see ownerFor; a flow with `ownerIf` has an owner that depends on the brief)
 //
 // Printing (owner, 28 Dec 2026, revised the same day): nobody prints through the portal. Marketing designs to the print
 // specs (size, bleed, the printer's or the exhibitor's template) when they shape the asset, e.g. a trade show booth, and
@@ -23,6 +24,7 @@ export const TEAMS = {
   Q: { name: 'Requester', short: 'Requester', marketing: false },
   X: { name: 'Outside marketing', short: 'Outside', marketing: false },
   L: { name: 'Marketing lead', short: 'Lead', marketing: true },
+  O: { name: 'The owning team', short: 'Owner', marketing: true },
 };
 export const SPECIALTIES = ['P', 'G', 'B'];
 
@@ -331,12 +333,13 @@ export const FLOWS = {
     ],
   },
   web_page: {
+    // Landing pages (owner, 30 Dec 2026: the website is Brand's; this request is for landing pages, which convert).
     owner: 'G',
-    why: 'The website exists to convert: Growth owns build, forms and analytics.',
+    why: 'Landing pages exist to convert: Growth owns the build, forms and results; Product writes it, Brand designs it.',
     steps: [
-      { id: 'confirm', team: 'G', title: 'Confirm goal and live date', days: 0.5, hours: 0.5 },
-      { id: 'copy', team: 'P', title: 'Write the page copy', days: 2, hours: 4, when: { f: 'web_kind', any: ['landing', 'page'] } },
-      { id: 'design', team: 'B', title: 'Design the page', days: 2, hours: 6, when: { f: 'web_kind', any: ['landing', 'page'] } },
+      { id: 'confirm', team: 'G', title: 'Confirm goal, audience and live date', days: 0.5, hours: 0.5 },
+      { id: 'copy', team: 'P', title: 'Write the page copy', days: 2, hours: 4 },
+      { id: 'design', team: 'B', title: 'Design the page', detail: 'On the Yondr site’s design system.', days: 2, hours: 6 },
       { id: 'build', team: 'G', title: 'Build the page and SEO', days: 2, hours: 6 },
       {
         id: 'form',
@@ -353,15 +356,46 @@ export const FLOWS = {
     ],
   },
   social_media: {
-    owner: 'G',
-    why: 'Growth runs Yondr’s social channels.',
+    // Owner, 30 Dec 2026: a post is Product Marketing's, a campaign Growth Marketing's; Growth runs the channels either way.
+    owner: 'P',
+    ownerIf: [{ when: { f: 'social_kind', any: ['campaign'] }, owner: 'G', label: 'campaigns' }],
+    ownerLabel: 'posts',
+    why: 'Product Marketing owns posts (what we say); Growth owns campaigns and runs the channels; Brand designs.',
     steps: [
-      { id: 'confirm', team: 'G', title: 'Confirm platforms and dates', days: 0.5, hours: 0.25 },
-      { id: 'write', team: 'G', title: 'Write the posts', days: 0.5, hours: 1.5 },
+      { id: 'confirm', team: 'O', title: 'Confirm platforms, dates and the ask', days: 0.5, hours: 0.25 },
+      {
+        id: 'plan',
+        team: 'G',
+        title: 'Plan the campaign',
+        detail: 'Goal, audience, calendar and how it’s measured.',
+        days: 1,
+        hours: 2,
+        when: { f: 'social_kind', any: ['campaign'] },
+      },
+      {
+        id: 'message',
+        team: 'P',
+        title: 'Set the message',
+        detail: 'What the campaign says about Yondr.',
+        days: 1,
+        hours: 1,
+        when: { f: 'social_kind', any: ['campaign'] },
+      },
+      { id: 'write', team: 'O', title: 'Write the posts', days: 0.5, hours: 1.5 },
       { id: 'design', team: 'B', title: 'Design graphics or clips', days: 1, hours: 2 },
       { id: 'media', team: 'B', title: 'Arrange new photo or video', days: 1, hours: 1, when: { f: 'new_media', is: 'yes' } },
       { id: 'review', team: 'Q', title: 'Review', days: 0.5 },
-      { id: 'schedule', team: 'G', title: 'Schedule and tag', days: 0.5, hours: 0.5 },
+      { id: 'schedule', team: 'G', title: 'Schedule and tag', detail: 'On Yondr’s channels.', days: 0.5, hours: 0.5 },
+      {
+        id: 'report',
+        team: 'G',
+        title: 'Report on the campaign',
+        detail: 'Reach, engagement and the goal.',
+        days: 0,
+        hours: 1,
+        after: true,
+        when: { f: 'social_kind', any: ['campaign'] },
+      },
     ],
   },
   trade_show: {
@@ -405,13 +439,40 @@ export const FLOWS = {
     ],
   },
   event_support: {
-    owner: 'G',
-    why: 'Events are a demand channel: Growth owns guests, promotion and follow-up.',
+    // Owner, 30 Dec 2026: events are Brand Marketing's, sponsorships Product Marketing's; Growth promotes and follows up.
+    owner: 'B',
+    ownerIf: [{ when: { f: 'event_kind', any: ['sponsor'] }, owner: 'P', label: 'sponsorships' }],
+    ownerLabel: 'events',
+    why: 'Brand owns events; Product owns sponsorships; Growth promotes and follows up; Product writes any talk.',
     steps: [
-      { id: 'confirm', team: 'G', title: 'Confirm kind, goal, guests and budget', days: 0.5, hours: 1 },
-      { id: 'plan', team: 'G', title: 'Plan logistics and invitations', days: 2, hours: 5 },
+      { id: 'confirm', team: 'O', title: 'Confirm kind, goal, guests and budget', days: 0.5, hours: 1 },
+      {
+        id: 'sponsorship',
+        team: 'P',
+        title: 'Confirm the package and what we get',
+        detail: 'Benefits, assets due, deadlines.',
+        days: 1,
+        hours: 2,
+        when: { f: 'event_kind', any: ['sponsor'] },
+      },
+      {
+        id: 'plan',
+        team: 'B',
+        title: 'Plan the event and invitations',
+        detail: 'Venue, run of show, guest list.',
+        days: 2,
+        hours: 5,
+        when: { f: 'event_kind', any: ['hosted', 'customer'] },
+      },
       { id: 'talk', team: 'P', title: 'Write the talk track or session', days: 2, hours: 4, when: { f: 'event_kind', any: ['speaking'] } },
-      { id: 'brand', team: 'B', title: 'Brand the event and materials', days: 2, hours: 4 },
+      {
+        id: 'brand',
+        team: 'B',
+        title: 'Brand the event and materials',
+        detail: 'Signage, slides, our logo and assets for sponsors.',
+        days: 2,
+        hours: 4,
+      },
       { id: 'promote', team: 'G', title: 'Registration and promotion', days: 2, hours: 3 },
       { id: 'host', team: 'Q', title: 'Host or attend', days: 0 },
       { id: 'followup', team: 'G', title: 'Follow up and report', detail: 'After the event.', days: 0, hours: 2, after: true },
@@ -548,9 +609,21 @@ export function applies(step, answers) {
 }
 
 /** The steps a request of this type gets, given its brief (all steps when no brief is given). */
+/**
+ * The team that owns a request of this type with this brief: the flow's owner, or an `ownerIf` rule that matches (e.g.
+ * a sponsorship is Product Marketing's). Without a brief: the flow's default owner.
+ */
+export function ownerFor(typeId, answers) {
+  const flow = FLOWS[typeId] || FLOWS.other;
+  if (answers) for (const r of flow.ownerIf || []) if (applies({ when: r.when }, answers)) return r.owner;
+  return flow.owner;
+}
+
+/** The steps a request of this type gets, given its brief (all steps when no brief is given). Team 'O' = the owner's. */
 export function stepsFor(typeId, answers) {
   const flow = FLOWS[typeId] || FLOWS.other;
-  return flow.steps.filter((s) => applies(s, answers));
+  const owner = ownerFor(typeId, answers);
+  return flow.steps.filter((s) => applies(s, answers)).map((s) => (s.team === 'O' ? { ...s, team: owner } : s));
 }
 
 /** Working days the steps take one after another, before delivery (`after` steps happen once it's delivered). */

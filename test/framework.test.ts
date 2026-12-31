@@ -2,7 +2,7 @@
 // and when, from the workload) and src/lib/plan.ts (the plan made at approval, sent to Yondr Tasks).
 import { env, exports } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { FLOWS, applies, stepsFor, timelineRange, standardDays, alertsFor } from '../public/js/shared/flows.js';
+import { FLOWS, applies, stepsFor, timelineRange, standardDays, alertsFor, ownerFor } from '../public/js/shared/flows.js';
 import { addWorkingDays, loadFrom, plan, workingDaysBetween } from '../public/js/shared/schedule.js';
 import { isWorkingDay } from '../public/js/shared/holidays.js';
 import { TYPES } from '../public/js/shared/catalog.js';
@@ -36,7 +36,7 @@ describe('flows', () => {
       expect(f, t.id).toBeTruthy();
       expect(['P', 'G', 'B', 'L']).toContain(f.owner);
       for (const s of f.steps) {
-        expect(['P', 'G', 'B', 'Q', 'X', 'L'], `${t.id}.${s.id}`).toContain(s.team);
+        expect(['P', 'G', 'B', 'Q', 'X', 'L', 'O'], `${t.id}.${s.id}`).toContain(s.team);
         expect(typeof s.days).toBe('number');
       }
       const r = timelineRange(t.id);
@@ -62,6 +62,32 @@ describe('flows', () => {
     expect(stepsFor('trade_show', { kit_items: ['Table throw'] }).map((s: any) => s.id)).not.toContain('handouts');
     expect(applies({ when: { f: 'form_needed', is: true } }, { form_needed: true })).toBe(true);
     expect(standardDays(stepsFor('internal_comms', {}))).toBe(2);
+  });
+  it('ownership: events Brand, sponsorships Product; social posts Product, campaigns Growth; landing pages Growth', () => {
+    expect(ownerFor('event_support', { event_kind: 'hosted' })).toBe('B');
+    expect(ownerFor('event_support', { event_kind: 'sponsor' })).toBe('P');
+    expect(ownerFor('social_media', { social_kind: 'post' })).toBe('P');
+    expect(ownerFor('social_media', { social_kind: 'campaign' })).toBe('G');
+    expect(ownerFor('web_page', {})).toBe('G');
+    // Each discipline keeps its own steps: Growth promotes and follows up, Brand brands, Product writes any talk.
+    const sponsor = stepsFor('event_support', { event_kind: 'sponsor' });
+    expect(sponsor.map((s: any) => `${s.team}:${s.id}`)).toEqual([
+      'P:confirm',
+      'P:sponsorship',
+      'B:brand',
+      'G:promote',
+      'Q:host',
+      'G:followup',
+    ]);
+    expect(stepsFor('event_support', { event_kind: 'hosted' }).find((s: any) => s.id === 'plan')?.team).toBe('B');
+    expect(stepsFor('social_media', { social_kind: 'post' }).find((s: any) => s.id === 'write')?.team).toBe('P');
+    expect(stepsFor('social_media', { social_kind: 'campaign' }).find((s: any) => s.id === 'write')?.team).toBe('G');
+    expect(stepsFor('social_media', { social_kind: 'post' }).find((s: any) => s.id === 'schedule')?.team).toBe('G');
+    // No step is left to the "owning team" once a brief decides it.
+    expect(stepsFor('social_media', { social_kind: 'post' }).some((s: any) => s.team === 'O')).toBe(false);
+    const lp = TYPES.find((t: any) => t.id === 'web_page')!;
+    expect(lp.name).toBe('Landing page');
+    expect(lp.fields.filter((f: any) => !f.retired).map((f: any) => f.id)).not.toContain('web_kind');
   });
   it('print quantities and shipping are no longer asked; print specs that shape the design still are', () => {
     const asked = (id: string) =>

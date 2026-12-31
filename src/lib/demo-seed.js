@@ -142,6 +142,7 @@ const SAMPLES = [
     ask: 'Should these go out from the Yondr page, or from your profile too? And do you have a speaker photo we can use?',
     brief: {
       ...base('Get district leaders to register for the spring webinar.', ['Schools (K-12)']),
+      social_kind: 'campaign',
       platforms: ['LinkedIn'],
       account: 'yondr',
       has_count: 'yes',
@@ -519,6 +520,7 @@ const SAMPLES = [
     watchers: ['sam'],
     brief: {
       ...base('Get district leaders to visit the booth at ASCD Annual.', ['Schools (K-12)']),
+      social_kind: 'post',
       platforms: ['LinkedIn'],
       account: 'yondr',
       has_count: 'yes',
@@ -555,6 +557,7 @@ const FINAL_REVIEW_SAMPLES = [
     veto: 'We already have an open house reel from the fall in the Asset Library. Reuse it with the new date instead.',
     brief: {
       ...base('Get more families to the spring open house.', ['Parents & families']),
+      social_kind: 'post',
       platforms: ['Instagram'],
       account: 'yondr',
       has_count: 'yes',

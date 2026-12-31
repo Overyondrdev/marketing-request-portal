@@ -1,7 +1,7 @@
 # Yondr marketing request portal
 
 **https://requests.overyondrdev.com** — one place for anyone at Yondr to ask marketing for work, get it approved,
-and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade show kits and everything between.
+and follow it to delivery: copy, decks, one-pagers, ads, landing pages, video, trade show kits and everything between.
 
 - **"What do you need from Marketing?"** Home starts with one search field: type a few words ("a flyer for
   back-to-school night") and it suggests the closest request types as you type (`suggestTypes()` in `catalog.js`:
@@ -541,6 +541,12 @@ Owner, 28 Dec 2026: every request type has one owning marketing team (Product, G
 steps, which team does each step, and a timeline set by the team's real workload. Shareable at **/process** (a standalone
 page in the brand style of the education deck and the phone free schools brochure; signed in like everything else).
 
+- **Who owns what** (owner, 30 Dec 2026): events are Brand Marketing's and sponsorships Product Marketing's (the brief's
+  _What kind of event?_); social posts are Product Marketing's and social campaigns Growth Marketing's (_A post, or a
+  campaign?_, a new first question); landing pages are Growth Marketing's (the request type _Landing page_, formerly
+  _Website page or update_; the website itself is Brand's and isn't requested here). An owner that depends on the brief is
+  an `ownerIf` rule (`ownerFor`); steps the owner does are team `O`. Each discipline keeps its own steps: Growth runs the
+  channels (promotion, scheduling, follow-up), Brand designs and brands, Product writes the message and any talk.
 - **The flows** (`public/js/shared/flows.js`, one source for the page, the brief, the plan and Yondr Tasks): per type the
   owner team, the steps (team, title, usual working days, marketing hours) and _only if_ conditions on real brief
   answers (e.g. `usage` includes Printed adds the print-portal steps; `creative_ready` = have skips design). A test checks
