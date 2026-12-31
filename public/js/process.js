@@ -20,11 +20,19 @@ const days = (d) => (d === 0 ? 'Same day' : d < 1 ? '½ day' : `${String(d).repl
 const range = ({ min, max }) => (min === max ? `${min}` : `${min}–${max}`);
 
 const TEAM_TEXT = {
-  P: 'Owns the message and the product truth: positioning, sales enablement, customer proof and research.',
-  G: 'Owns the channels and the numbers: ads, email, web, social, webinars and events, and measuring all of it.',
-  B: 'Owns how Yondr looks and sounds: design, voice, video and photo, merchandise, trade show kits, PR and internal comms.',
+  P: 'Owns the message and the product truth: positioning, sales enablement, customer proof, research, social posts and sponsorships.',
+  G: 'Owns the channels and the numbers: ads, email, landing pages, social campaigns and webinars, and measuring all of it.',
+  B: 'Owns how Yondr looks and sounds: the website, design, voice, video and photo, events, merchandise, trade show kits, PR and internal comms.',
 };
-const owned = (k) => TYPES.filter((t) => (FLOWS[t.id] || FLOWS.other).owner === k);
+/** The request types a team owns: by default, or for a kind of request (e.g. sponsorships), named after the type. */
+const owned = (k) =>
+  TYPES.flatMap((t) => {
+    const f = FLOWS[t.id] || FLOWS.other;
+    const out = [];
+    if (f.owner === k) out.push(f.ownerLabel ? `${t.name} (${f.ownerLabel})` : t.name);
+    for (const r of f.ownerIf || []) if (r.owner === k) out.push(`${t.name} (${r.label})`);
+    return out;
+  });
 $('teams').innerHTML = SPECIALTIES.map(
   (k) =>
     `<div class="team"><div class="n">${owned(k).length}</div><h3>${esc(TEAMS[k].name)}</h3><p>${esc(TEAM_TEXT[k])}</p><div class="owns">Owns: ${owned(
@@ -103,11 +111,13 @@ $('q').addEventListener('input', (e) => {
 $('showAlerts').addEventListener('change', (e) => document.body.classList.toggle('show-alerts', e.target.checked));
 
 function step(s, i, owner) {
-  const a = alertsFor(s, owner);
+  // A step done by the owning team (team 'O'): shown as "The owning team", in neutral ink.
+  if (s.team === 'O') s = { ...s, team: 'L', ownerStep: true };
+  const a = alertsFor(s.ownerStep ? { ...s, team: owner === 'L' ? 'L' : owner } : s, owner);
   const al = `<div class="al"><span data-k="Turn:">${esc(a.turn)}</span><span data-k="Late:">${esc(a.late)}</span>${a.escalate ? `<span data-k="${LEAD_ESCALATION_DAYS}+ days late:">${esc(a.escalate)}</span>` : ''}</div>`;
   const cls = [s.when ? 'if' : '', s.after ? 'after' : ''].filter(Boolean).join(' ');
   const when = s.when ? `<em>Only if: ${esc(onlyIf(s.when))}</em>` : '';
-  return `<li class="${cls}" style="--c:var(--${s.team})"><div class="st"><span class="k">${i + 1}</span><span class="d">${s.after ? 'After delivery' : esc(days(s.days))}</span></div>${chip(s.team)}<b>${esc(s.title)}</b>${s.detail ? `<small>${esc(s.detail)}</small>` : ''}${when}${al}</li>`;
+  return `<li class="${cls}" style="--c:var(--${s.team})"><div class="st"><span class="k">${i + 1}</span><span class="d">${s.after ? 'After delivery' : esc(days(s.days))}</span></div>${s.ownerStep ? '<span class="chip" style="--c:var(--L)">The owning team</span>' : chip(s.team)}<b>${esc(s.title)}</b>${s.detail ? `<small>${esc(s.detail)}</small>` : ''}${when}${al}</li>`;
 }
 
 /** The brief answer behind a step, in words. */
@@ -136,7 +146,11 @@ function card(t) {
   const owner =
     flow.owner === 'L'
       ? `<span class="owner">Owner: a marketing lead, then the chosen flow’s owner</span>`
-      : `<span class="owner">Owner</span><br>${chip(flow.owner)}`;
+      : `<span class="owner">Owner</span><br>${chip(flow.owner)}${flow.ownerLabel ? ` <span class="owner">for ${esc(flow.ownerLabel)}</span>` : ''}${(
+          flow.ownerIf || []
+        )
+          .map((x) => `<br>${chip(x.owner)} <span class="owner">for ${esc(x.label)}</span>`)
+          .join('')}`;
   return `<article class="flow" id="${esc(t.id)}">
     <div class="side"><h3>${esc(t.name)}</h3>
       <div class="time"><span class="n">${range(r)}</span><span class="u">Working days, usual time</span></div>
@@ -148,7 +162,8 @@ function card(t) {
 function draw() {
   const show = TYPES.filter((t) => {
     const f = FLOWS[t.id] || FLOWS.other;
-    const inTeam = team === 'all' || f.owner === team || f.steps.some((s) => s.team === team);
+    const inTeam =
+      team === 'all' || f.owner === team || (f.ownerIf || []).some((x) => x.owner === team) || f.steps.some((s) => s.team === team);
     return inTeam && (!q || `${t.name} ${t.summary}`.toLowerCase().includes(q));
   });
   const out = CATEGORIES.map((c) => {

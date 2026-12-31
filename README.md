@@ -1,7 +1,7 @@
 # Yondr marketing request portal
 
 **https://requests.overyondrdev.com** — one place for anyone at Yondr to ask marketing for work, get it approved,
-and follow it to delivery: copy, decks, one-pagers, ads, web pages, video, trade show kits and everything between.
+and follow it to delivery: copy, decks, one-pagers, ads, landing pages, video, trade show kits and everything between.
 
 - **"What do you need from Marketing?"** Home starts with one search field: type a few words ("a flyer for
   back-to-school night") and it suggests the closest request types as you type (`suggestTypes()` in `catalog.js`:
@@ -541,14 +541,23 @@ Owner, 28 Dec 2026: every request type has one owning marketing team (Product, G
 steps, which team does each step, and a timeline set by the team's real workload. Shareable at **/process** (a standalone
 page in the brand style of the education deck and the phone free schools brochure; signed in like everything else).
 
+- **Who owns what** (owner, 30 Dec 2026): events are Brand Marketing's and sponsorships Product Marketing's (the brief's
+  _What kind of event?_); social posts are Product Marketing's and social campaigns Growth Marketing's (_A post, or a
+  campaign?_, a new first question); landing pages are Growth Marketing's (the request type _Landing page_, formerly
+  _Website page or update_; the website itself is Brand's and isn't requested here). An owner that depends on the brief is
+  an `ownerIf` rule (`ownerFor`); steps the owner does are team `O`. Each discipline keeps its own steps: Growth runs the
+  channels (promotion, scheduling, follow-up), Brand designs and brands, Product writes the message and any talk.
 - **The flows** (`public/js/shared/flows.js`, one source for the page, the brief, the plan and Yondr Tasks): per type the
   owner team, the steps (team, title, usual working days, marketing hours) and _only if_ conditions on real brief
   answers (e.g. `usage` includes Printed adds the print-portal steps; `creative_ready` = have skips design). A test checks
   every condition names a question the type really asks. The days and hours are a first version for the team to tune.
-- **Printing** (owner, 28 Dec 2026, revised): nothing is printed or ordered through the portal. Marketing designs to the
-  print specs and delivers print-ready files; the brief asks about printing only when it shapes the design (print size,
-  booth size, the exhibitor manual, sizes and specs of signage). Print quantities, shipping, print budgets and booth
-  staffing are retired questions (never asked again; older briefs keep their answers).
+- **Printing** (owner, 30 Dec 2026): nothing is printed or ordered through the portal, and marketing designs to the
+  print specs. **Most printing**: the requester orders it outside the portal. **Trade show and large presentation pieces**
+  (booths, backdrops, banners, pull-ups, large signs): marketing is accountable, not responsible. The requester sends the
+  files to the printer and shares their proof, and Brand approves the proof (`printProof` steps; the brief asks who will
+  print it). **Merchandise**: marketing is accountable and responsible (Brand orders it, approves the proofs, ships it).
+  The brief asks about printing only where it shapes the design; print quantities, shipping, print budgets and booth
+  staffing are retired questions.
 - **Teams** (People & routing → Process → _Marketing teams_; admins change, leads see): a lead per team (`team_leads`);
   a team's steps go to the people who report to the lead (the reporting lines in People: `users.manager_email`) and anyone
   added by hand (`team_members_P|G|B`); the lead oversees, is a member of each of the team's Tasks projects to take or hand
