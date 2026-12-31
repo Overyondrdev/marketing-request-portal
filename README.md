@@ -547,6 +547,10 @@ page in the brand style of the education deck and the phone free schools brochur
   _Website page or update_; the website itself is Brand's and isn't requested here). An owner that depends on the brief is
   an `ownerIf` rule (`ownerFor`); steps the owner does are team `O`. Each discipline keeps its own steps: Growth runs the
   channels (promotion, scheduling, follow-up), Brand designs and brands, Product writes the message and any talk.
+- **Yondr Tasks projects** (owner, 31 Dec 2026): the link payload carries `type_owner`, the lead of the team that owns
+  the request type (`ownerFor` and the team leads in People & routing). In Tasks they manage the project's settings and
+  permissions and can make other marketing people admins; the steps are still assigned (an approved request is the
+  go-ahead). Tasks reads reporting lines from `GET /api/team` as the person (its hand-offs rule).
 - **Who's who** (`/team`, owner, 31 Dec 2026): opens on a reporting **map** (the whole company, or one sales vertical
   or Inside Team department): boxes joined by lines, each showing who approves that person's marketing requests (lime when
   it isn't their manager); clicking someone lights up their chain and their approver. Also the company by vertical and

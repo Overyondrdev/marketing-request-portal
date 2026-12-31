@@ -76,6 +76,7 @@ describe('Yondr Tasks', () => {
       approver: MGR,
     });
     expect(pr.body.assignees).toEqual([DANA]); // the type's default assignee, routed at approval
+    expect(pr.body).toHaveProperty('type_owner'); // the owning team's lead manages the project in Tasks (null: no lead set)
     expect(pr.body.url).toMatch(new RegExp(`/requests/${ref}$`));
     expect(pr.body.brief.some((l: any) => /Help sales win districts/.test(l.value))).toBe(true);
     // Approving again is refused by the workflow; a retry or sync answers with the same project (never two).

@@ -38,7 +38,8 @@ import { notify } from './notify';
 import { quietly } from './resilience';
 import { isStaging, tasksScope } from './staging';
 import { forwardCookie, libraryBase } from './library';
-import { stepsForTasks } from './plan';
+import { ownerFor } from '../../public/js/shared/flows.js';
+import { stepsForTasks, teamsConfig } from './plan';
 
 const TASKS_ORIGIN = 'https://tasks.overyondrdev.com'; // the host is not used for routing over a binding
 const TIMEOUT_MS = 4000;
@@ -98,6 +99,17 @@ export function briefForTasks(typeId: string, brief: Record<string, unknown>) {
 }
 
 /** What Tasks gets for a request: the project's content and its people. */
+/** The lead of the team that owns this request type (with this brief), or null. */
+async function typeOwner(env: Env, r: any): Promise<string | null> {
+  try {
+    const team = ownerFor(r.type_id, parse(r.brief, {}));
+    const { leads } = await teamsConfig(env);
+    return ((leads as Record<string, string | null>)[team] as string) || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function payloadFor(env: Env, r: any, link: TasksLink) {
   const { results: files } = await env.DB.prepare(
     `SELECT id, name, kind, library_asset_id, library_url, library_restricted FROM files
@@ -127,6 +139,9 @@ export async function payloadFor(env: Env, r: any, link: TasksLink) {
     media_release: r.release_state === 'verified' ? 'verified' : null,
     // The marketing task framework: the request's planned steps (src/lib/plan.ts), each with its person and dates.
     steps: await stepsForTasks(env, r.id),
+    // Who manages the project's settings and permissions in Yondr Tasks (owner, 31 Dec 2026): the lead of the team that
+    // owns this kind of request (flows.js ownerFor; People & routing team leads). Null when no lead is set.
+    type_owner: await typeOwner(env, r),
     // Links only: a file stays in Marketing Requests (its own permission check), a library asset in the library.
     files: files.map((f: any) =>
       f.library_asset_id
