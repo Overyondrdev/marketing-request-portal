@@ -50,6 +50,7 @@ import { loginUrl, logoutUrl } from './lib/yondr-session.js';
 import { HttpError, json, secure } from './lib/http';
 import { inbox, markRead } from './lib/notify';
 import { serveStatic } from './lib/static';
+import { getTeam } from './api/team';
 import { serveFont } from './lib/yondr-fonts.js';
 import { signIn, type Me } from './lib/users';
 import { isStaging, STAGING_FEEDBACK, stagingRoute, withRibbon } from './lib/staging';
@@ -150,6 +151,7 @@ const routes: [string, RegExp, Handler][] = [
 
   ['GET', /^\/api\/reports$/, (env, _c, me, _r, url) => report(env, me, url)],
   ['GET', /^\/api\/reports\/export\.csv$/, (env, _c, me, _r, url) => exportCsv(env, me, url)],
+  ['GET', /^\/api\/team$/, (env, _c, me) => getTeam(env, me)],
   ['GET', /^\/api\/admin\/people$/, (env, _c, me) => people(env, me)],
   ['PUT', /^\/api\/admin\/people\/([^/]+)$/, (env, ctx, me, req, _u, [email]) => savePerson(env, ctx, me, email, req)],
   ['POST', /^\/api\/admin\/reporting-lines\/preview$/, (env, _c, me, req) => previewLines(env, me, req)],

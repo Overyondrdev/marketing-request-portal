@@ -547,6 +547,12 @@ page in the brand style of the education deck and the phone free schools brochur
   _Website page or update_; the website itself is Brand's and isn't requested here). An owner that depends on the brief is
   an `ownerIf` rule (`ownerFor`); steps the owner does are team `O`. Each discipline keeps its own steps: Growth runs the
   channels (promotion, scheduling, follow-up), Brand designs and brands, Product writes the message and any talk.
+- **Who's who** (`/team`, owner, 31 Dec 2026): the company by vertical and region (Sales) and by department (the
+  Inside Team), with reporting lines, avatars and a search; each person opens a sheet with their manager, direct reports
+  and who approves their marketing requests. `GET /api/team` (`src/api/team.ts`, anyone signed in) works the approver
+  out with `routeApprover`, the rule a new request follows, so the page can't disagree with what happens. Names, roles
+  and regions come from the people directory first; vertical and department as decided or worked out (People &
+  routing). Files: `public/team.html`, `public/js/team.js`, `public/css/team.css`.
 - **The flows** (`public/js/shared/flows.js`, one source for the page, the brief, the plan and Yondr Tasks): per type the
   owner team, the steps (team, title, usual working days, marketing hours) and _only if_ conditions on real brief
   answers (e.g. `usage` includes Printed adds the print-portal steps; `creative_ready` = have skips design). A test checks
