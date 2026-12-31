@@ -17,7 +17,7 @@
         <p class="tm-eyebrow">Yondr · Who’s who</p>
         <h1>Who’s who at Yondr</h1>
         <p class="tm-lede">
-          Sales by vertical and region, the Inside Team by department: who everyone reports to, and who approves their marketing requests.
+          Who everyone reports to, and who approves their marketing requests. Sales by vertical and region, the Inside Team by department.
         </p>
         <div class="tm-search">
           <label for="tm-q">Find a person</label>
@@ -36,6 +36,7 @@
             />
             <kbd id="tm-q-hint" title="Press / to search">/</kbd>
           </div>
+          <ul class="tm-hits" id="tm-hits" hidden aria-label="Matching people"></ul>
         </div>
         <dl class="tm-stats" id="tm-stats" aria-live="polite"></dl>
       </div>
@@ -44,6 +45,7 @@
     <nav class="tm-bar" aria-label="Views">
       <div class="tm-wrap tm-bar-in">
         <div class="tm-tabs" role="tablist" aria-label="Part of the company">
+          <button role="tab" id="tm-tab-map" aria-controls="tm-main" data-tab="map">Map</button>
           <button role="tab" id="tm-tab-sales" aria-controls="tm-main" data-tab="sales">Sales</button>
           <button role="tab" id="tm-tab-inside" aria-controls="tm-main" data-tab="inside">Inside Team</button>
         </div>

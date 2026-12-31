@@ -616,6 +616,333 @@ button {
   margin: 0;
 }
 
+/* ------------------------------------------------------------------ the map (main view) */
+.tm-maphead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px 24px;
+  margin-bottom: 14px;
+}
+.tm-maptitle {
+  font: 400 clamp(26px, 3vw, 36px) / 1.1 var(--font-display);
+  margin: 0 0 4px;
+}
+.tm-mapnote {
+  margin: 0;
+  color: var(--soft);
+  max-width: 70ch;
+}
+.tm-key-diff {
+  background: var(--lime);
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--ink);
+  font-weight: 700;
+}
+.tm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13px;
+}
+.tm-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tm-key::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--vc);
+}
+.tm-v-education {
+  --vc: #2c5ba8;
+}
+.tm-v-entertainment {
+  --vc: #7a3e9d;
+}
+.tm-v-commercial {
+  --vc: #9a5600;
+}
+.tm-v-special-events {
+  --vc: #c2410c;
+}
+.tm-v-inside {
+  --vc: #4f6b35;
+}
+.tm-viewport {
+  overflow: auto;
+  max-height: max(520px, 74vh);
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background-color: #f8fbe2;
+  background-image: radial-gradient(circle, #d8deb4 1px, transparent 1.2px);
+  background-size: 22px 22px;
+  cursor: grab;
+  overscroll-behavior: contain;
+}
+.tm-viewport.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+.tm-canvas {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 56px;
+  width: max-content;
+  min-width: 100%;
+  padding: 28px 28px 40px;
+}
+.tm-org,
+.tm-org ul {
+  display: flex;
+  justify-content: center;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tm-org ul {
+  position: relative;
+  padding-top: 26px;
+}
+.tm-org li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 26px 8px 0;
+}
+.tm-org li::before,
+.tm-org li::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 50%;
+  width: 50%;
+  height: 26px;
+  border-top: 1.5px solid var(--moss);
+}
+.tm-org li::after {
+  right: auto;
+  left: 50%;
+  border-left: 1.5px solid var(--moss);
+}
+.tm-org li:only-child::before,
+.tm-org li:only-child::after {
+  display: none;
+}
+.tm-org li:only-child {
+  padding-top: 0;
+}
+.tm-org li:first-child::before,
+.tm-org li:last-child::after {
+  border: 0 none;
+}
+.tm-org li:last-child::before {
+  border-right: 1.5px solid var(--moss);
+  border-radius: 0 8px 0 0;
+}
+.tm-org li:first-child::after {
+  border-radius: 8px 0 0 0;
+}
+.tm-org ul::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 26px;
+  border-left: 1.5px solid var(--moss);
+}
+.tm-mbox {
+  position: relative;
+  width: 196px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top: 6px solid var(--vc);
+  border-radius: 10px;
+  padding: 10px 10px 10px;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.04);
+  cursor: default;
+}
+.tm-mperson {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 2px;
+  text-align: center;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.tm-mperson:hover .tm-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tm-mtext {
+  display: flex;
+  flex-direction: column;
+}
+.tm-mbox .tm-name {
+  font-size: 15px;
+}
+.tm-mbox .tm-role {
+  font-size: 13px;
+}
+.tm-mappr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.25;
+  background: var(--paper);
+  border-radius: 6px;
+  padding: 5px 7px;
+  text-align: left;
+}
+.tm-mappr b {
+  font-weight: 700;
+  display: block;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+}
+.tm-mappr.is-diff {
+  background: var(--lime);
+}
+.tm-mappr.is-diff b {
+  color: var(--ink);
+}
+.tm-mappr.is-none {
+  font-style: italic;
+  color: var(--soft);
+}
+.tm-mtoggle {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tm-mtoggle[aria-expanded='true'] {
+  background: var(--paper);
+}
+.tm-mup {
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--moss);
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tm-mbox.is-chain {
+  border-color: var(--forest);
+  border-top-color: var(--vc);
+  background: #eef6c4;
+}
+.tm-mbox.is-selected {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.tm-mbox.is-approver {
+  outline: 3px dashed var(--focus);
+  outline-offset: 3px;
+}
+.tm-mbox.is-approver::after {
+  content: 'Approves their requests';
+  position: absolute;
+  top: -14px;
+  right: 8px;
+  background: var(--focus);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.tm-loose {
+  margin-top: 22px;
+}
+.tm-loose summary {
+  cursor: pointer;
+  font: 400 20px var(--font-display);
+  margin-bottom: 12px;
+}
+.tm-pill-label {
+  flex: none;
+  align-self: center;
+  font: 700 11px var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--soft);
+  margin: 0 2px 0 10px;
+}
+.tm-hits {
+  list-style: none;
+  max-width: 640px;
+  margin: 8px 0 0;
+  padding: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.3);
+}
+.tm-hits button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.tm-hits button:hover,
+.tm-hits button:focus-visible {
+  background: var(--lime);
+}
+.tm-nohit {
+  padding: 10px;
+  color: var(--soft);
+}
+.tm-onmap {
+  margin-top: 14px;
+  border: 1.5px solid var(--ink);
+  background: var(--lime);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .tm-mbox {
+    width: 168px;
+  }
+  .tm-canvas {
+    padding: 18px 14px 28px;
+  }
+  .tm-viewport {
+    max-height: 70vh;
+  }
+}
+
 @media (max-width: 760px) {
   .tm-bar {
     position: static;
