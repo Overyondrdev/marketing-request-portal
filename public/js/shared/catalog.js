@@ -876,7 +876,8 @@ export const TYPES = [
     requiresApproval: true,
     summary: 'Posters, banners, school and venue signage, stickers, packaging and printed pieces.',
     keywords: ['print', 'signage', 'sign', 'poster', 'banner', 'sticker', 'decal', 'packaging', 'pouch', 'label', 'school sign', 'venue'],
-    deliverables: 'Print-ready files to the printer’s specs (printing happens outside the portal).',
+    deliverables:
+      'Print-ready files to spec; you print them (marketing approves the printer’s proof for banners, pull-ups and large signs).',
     fields: [
       {
         id: 'items',
@@ -904,6 +905,13 @@ export const TYPES = [
         type: 'textarea',
         weight: 2,
         placeholder: 'e.g. posters 18×24", banners 3×6\' on vinyl, the printer’s template if there is one',
+      },
+      {
+        id: 'printer',
+        label: 'Who will print it (printer or vendor), if you know',
+        type: 'text',
+        weight: 1,
+        showIf: { field: 'items', in: ['Banners', 'Pull-up / retractable', 'Signs for entrances'] },
       },
       {
         id: 'production',
@@ -1298,7 +1306,8 @@ export const TYPES = [
       'banner stand',
       'convention',
     ],
-    deliverables: 'Print-ready booth graphics and kit pieces to the exhibitor’s specs (printing and shipping happen outside the portal).',
+    deliverables:
+      'Print-ready booth graphics and kit pieces to the exhibitor’s specs; you or the vendor print them, and marketing approves the printer’s proof.',
     fields: [
       { id: 'event_name', label: 'Event name', type: 'text', required: true, placeholder: 'e.g. ASCD Annual Conference' },
       { id: 'event_url', label: 'Event website', type: 'url', weight: 1 },
@@ -1365,6 +1374,8 @@ export const TYPES = [
         help: 'Check the exhibitor manual for the advance-warehouse deadline.',
       },
       { id: 'exhibitor_manual', label: 'Exhibitor manual or booth specs', type: 'url', weight: 2 },
+      // Owner, 30 Dec 2026: marketing approves the printer's proof for booths and large pieces, so it needs to know who prints.
+      { id: 'printer', label: 'Who will print it (printer or vendor), if you know', type: 'text', weight: 1 },
       { id: 'staff', retired: true, label: 'Who is staffing the booth?', type: 'text', weight: 1 },
       { id: 'budget', retired: true, label: 'Budget for the kit', type: 'money', weight: 2 },
       { id: 'cost_center', retired: true, label: 'Cost center or budget owner', type: 'text', weight: 2 },

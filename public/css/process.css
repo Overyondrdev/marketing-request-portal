@@ -201,47 +201,6 @@ p {
   margin-bottom: 6px;
 }
 
-/* printing */
-.print {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  gap: 32px;
-  align-items: start;
-}
-@media (max-width: 800px) {
-  .print {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.split {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  border-top: 1.5px solid var(--rule);
-}
-.split div {
-  padding: 14px 20px 6px 0;
-}
-.split div + div {
-  border-left: 1.5px solid var(--rule);
-  padding-left: 20px;
-}
-@media (max-width: 560px) {
-  .split div + div {
-    border-left: 0;
-    padding-left: 0;
-    border-top: 1px solid var(--rule);
-  }
-}
-.split dt {
-  font-family: var(--font-display);
-  font-size: 22px;
-  margin-bottom: 6px;
-}
-.split dd {
-  margin: 0;
-}
-
 /* how timelines work: numbers between vertical rules, like the brochure's "By the numbers" */
 .how {
   display: grid;
@@ -561,13 +520,12 @@ h1,
 h2,
 h3,
 .rules b,
-.split dt,
+.print-boxes h3,
 .how b,
 .steps b {
   text-wrap: balance;
 }
 p,
-dd,
 .steps small {
   text-wrap: pretty;
 }
@@ -583,12 +541,6 @@ h2 {
     min-height: 1.2em;
   }
 }
-@media (min-width: 801px) {
-  /* The two columns beside "Designed to spec" start level with its heading, not its label. */
-  .print .split {
-    margin-top: 44px;
-  }
-}
 .time .u {
   text-transform: none;
   font-size: 13px;
@@ -600,4 +552,48 @@ h2 {
 .steps li {
   display: flex;
   flex-direction: column;
+}
+
+/* Printing (owner, 30 Dec 2026): an intro, then three boxes of equal height whose top edges line up. */
+h2 {
+  line-height: 1.12;
+}
+.print-intro {
+  max-width: 760px;
+  margin-bottom: 28px;
+}
+.print-intro h2 {
+  max-width: 24ch;
+}
+.print-boxes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.print-boxes li {
+  background: #f4f8d0;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 20px 22px 18px;
+  display: flex;
+  flex-direction: column;
+}
+.print-boxes .tag {
+  font: 700 12px var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 0 0 10px;
+  color: var(--soft);
+}
+.print-boxes h3 {
+  font-size: 24px;
+  margin: 0 0 8px;
+}
+.print-boxes p:last-child {
+  margin: 0;
+  font-size: 16px;
 }

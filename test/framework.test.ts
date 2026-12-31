@@ -55,7 +55,23 @@ describe('flows', () => {
     for (const t of TYPES)
       for (const st of (FLOWS as any)[t.id].steps)
         expect(/print portal|order prints|vendor produces the large|vendors produce/i.test(st.title), `${t.id}.${st.id}`).toBe(false);
-    expect(stepsFor('print_signage', { items: ['Banners'] }).map((s: any) => s.id)).toEqual(['confirm', 'design', 'proof', 'final']);
+    // Marketing is accountable for large pieces: the requester sends the files to the printer, Brand approves the proof.
+    expect(stepsFor('print_signage', { items: ['Banners'] }).map((s: any) => `${s.team}:${s.id}`)).toEqual([
+      'B:confirm',
+      'B:design',
+      'Q:proof',
+      'B:final',
+      'Q:printing',
+      'B:print_proof',
+    ]);
+    expect(stepsFor('print_signage', { items: ['Posters'] }).map((s: any) => s.id)).toEqual(['confirm', 'design', 'proof', 'final']);
+    expect(
+      stepsFor('trade_show', {})
+        .slice(-2)
+        .map((s: any) => `${s.team}:${s.id}`),
+    ).toEqual(['Q:printing', 'B:print_proof']);
+    // Merchandise: marketing places the order.
+    expect(stepsFor('swag', {}).find((s: any) => s.id === 'order')?.team).toBe('B');
     const show = stepsFor('trade_show', { kit_items: ['Handouts or one-pagers'] });
     expect(show.map((s: any) => s.id)).toContain('handouts');
     expect(show.some((s: any) => s.team === 'G')).toBe(false);
@@ -96,7 +112,7 @@ describe('flows', () => {
         .map((f: any) => f.id);
     expect(asked('collateral')).not.toContain('print_qty');
     expect(asked('collateral')).toContain('print_size');
-    expect(asked('print_signage')).toEqual(['items', 'items_other', 'quantities']);
+    expect(asked('print_signage')).toEqual(['items', 'items_other', 'quantities', 'printer']);
     expect(asked('trade_show')).toEqual(expect.arrayContaining(['booth_size', 'exhibitor_manual', 'kit_items']));
     for (const f of ['handout_qty', 'swag_qty', 'ship_to', 'ship_by', 'return_shipping', 'staff'])
       expect(asked('trade_show')).not.toContain(f);

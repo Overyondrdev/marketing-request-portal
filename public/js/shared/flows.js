@@ -11,9 +11,11 @@
 //   when   the brief answers that switch the step on (see applies()); no `when` = always
 //   team 'O' the request's owning team (see ownerFor; a flow with `ownerIf` has an owner that depends on the brief)
 //
-// Printing (owner, 28 Dec 2026, revised the same day): nobody prints through the portal. Marketing designs to the print
-// specs (size, bleed, the printer's or the exhibitor's template) when they shape the asset, e.g. a trade show booth, and
-// delivers print-ready files; ordering, printing and shipping happen outside the portal.
+// Printing (owner, 30 Dec 2026): nothing is printed through the portal, and marketing designs to the print specs.
+//   Most printing: the requester orders it outside the portal; marketing isn't involved.
+//   Trade show and large presentation pieces (booths, backdrops, banners, pull-ups, large signs): marketing is
+//     accountable, not responsible: in the loop, with a say, and approves the printer's proof (printProof steps).
+//   Merchandise: marketing is accountable and responsible: Brand orders it, approves the proofs and ships it.
 //
 // The days and hours are a first proposal for the team to correct (owner: "we'll likely fine tune").
 
@@ -30,6 +32,29 @@ export const SPECIALTIES = ['P', 'G', 'B'];
 
 /** Hours of focused work a marketer is counted for in a working day (the rest is meetings, email, reviews). */
 export const DEFAULT_DAILY_HOURS = 6;
+
+/** Large presentation pieces in Print, signage or packaging: marketing approves the printer's proof. */
+export const LARGE_PIECES = ['Banners', 'Pull-up / retractable', 'Signs for entrances'];
+/** The two steps where marketing is accountable but not responsible for printing (trade show and large pieces). */
+const printProof = (when) => [
+  {
+    id: 'printing',
+    team: 'Q',
+    title: 'Send the files to the printer and share their proof',
+    detail: 'You or the vendor arrange the printing, outside the portal.',
+    days: 2,
+    ...(when ? { when } : {}),
+  },
+  {
+    id: 'print_proof',
+    team: 'B',
+    title: 'Approve the printer’s proof',
+    detail: 'Marketing is accountable: colour, size, materials and logo use are checked before anything is printed.',
+    days: 1,
+    hours: 1,
+    ...(when ? { when } : {}),
+  },
+];
 
 export const FLOWS = {
   copywriting: {
@@ -249,7 +274,7 @@ export const FLOWS = {
   },
   print_signage: {
     owner: 'B',
-    why: 'Brand designs every piece to the printer’s specs and delivers print-ready files; printing happens outside the portal.',
+    why: 'Brand designs every piece to spec; you print it, and marketing approves the printer’s proof for banners, pull-ups and large signs.',
     steps: [
       {
         id: 'confirm',
@@ -269,6 +294,7 @@ export const FLOWS = {
         days: 0.5,
         hours: 1,
       },
+      ...printProof({ f: 'items', any: LARGE_PIECES }),
     ],
   },
   brand_assets: {
@@ -400,7 +426,7 @@ export const FLOWS = {
   },
   trade_show: {
     owner: 'B',
-    why: 'Brand designs the booth and the kit to the exhibitor’s specs; printing, ordering and shipping happen outside the portal.',
+    why: 'Brand designs the booth and kit to the exhibitor’s specs; you or the vendor print it, and marketing approves the proof.',
     steps: [
       {
         id: 'confirm',
@@ -436,6 +462,7 @@ export const FLOWS = {
         days: 1,
         hours: 2,
       },
+      ...printProof(),
     ],
   },
   event_support: {
@@ -480,12 +507,20 @@ export const FLOWS = {
   },
   swag: {
     owner: 'B',
-    why: 'Swag is merchandise: Brand owns products, vendors and logo use.',
+    why: 'Merchandise is printed by marketing: Brand chooses the products, approves the proofs, places the order and ships it.',
     steps: [
       { id: 'confirm', team: 'B', title: 'Confirm items, quantity, recipients and budget', days: 0.5, hours: 0.5 },
       { id: 'quotes', team: 'B', title: 'Choose products and get quotes', days: 2, hours: 2 },
       { id: 'proof', team: 'B', title: 'Apply the design and get proofs', days: 2, hours: 2 },
       { id: 'approve', team: 'Q', title: 'Approve the proof', days: 1 },
+      {
+        id: 'order',
+        team: 'B',
+        title: 'Place the order and manage production',
+        detail: 'Marketing is accountable and responsible for merch printing.',
+        days: 0.5,
+        hours: 1,
+      },
       { id: 'produce', team: 'X', title: 'Vendor produces', days: 7 },
       { id: 'ship', team: 'B', title: 'Ship to recipients', days: 2, hours: 1 },
     ],
