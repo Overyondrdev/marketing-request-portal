@@ -109,7 +109,9 @@ and follow it to delivery: copy, decks, one-pagers, ads, landing pages, video, t
   **A department's own org chart** (owner, 2 Jan 2027): clicking a department (its pill, its name on a leader's card, a
   person's card or the Departments view) opens that department's chart: boxes joined by lines, top down, from its top
   people with who they report to above them (a manager of individual contributors has them as a column); every box
-  opens that person's card; _← Whole company_ goes back.
+  opens that person's card; _← Whole company_ goes back. Rows follow job titles (owner, 2 Jan 2027: `public/js/shared/ranks.js`):
+  C-suite, SVP / EVP, VP, Director (incl. Head of), Manager (incl. Lead), Team; everyone sits on their title's row and
+  at least one row below their own manager, with the lines running down to them.
 
 ## Emails
 
