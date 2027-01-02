@@ -2,6 +2,17 @@
 // sign-in check in src/index.ts. Unknown app paths get index.html so /requests/MR-1001 etc. work on reload.
 import FILES from '../generated/static.js';
 
+/**
+ * Does the browser's If-None-Match name this ETag? Cloudflare turns a strong ETag into a weak one (W/"…") when it
+ * compresses a response, and the browser sends that back, so compare without the W/ (RFC 9110 weak comparison; a list
+ * or * allowed). An exact string match never matched a compressed file: every revalidation downloaded it again.
+ */
+export function etagMatches(header: string | null, etag: string | null | undefined): boolean {
+  if (!header || !etag) return false;
+  const bare = (t: string) => t.trim().replace(/^W\//, '');
+  return header.split(',').some((t) => t.trim() === '*' || bare(t) === bare(etag));
+}
+
 type File = { type: string; etag: string; text?: string; b64?: string };
 const files = FILES as Record<string, File>;
 const decoded = new Map<string, Uint8Array>();
@@ -29,6 +40,6 @@ export function serveStatic(request: Request, pathname: string): Response {
   // Fonts and brand files rarely change; everything else revalidates (cheap, thanks to the ETag).
   const cache = /^\/brand\//.test(path) ? 'private, max-age=86400' : 'private, no-cache';
   const headers = { 'content-type': f.type, etag: f.etag, 'cache-control': cache };
-  if (request.headers.get('if-none-match') === f.etag) return new Response(null, { status: 304, headers });
+  if (etagMatches(request.headers.get('if-none-match'), f.etag)) return new Response(null, { status: 304, headers });
   return new Response(request.method === 'HEAD' ? null : bodyOf(path, f), { headers });
 }
