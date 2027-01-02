@@ -357,7 +357,14 @@ function trendChart(rows) {
   const colW = rows.length > 1 ? (W - L - R) / (rows.length - 1) : W - L - R;
   const svg = `<svg viewBox="0 0 ${W} ${H}" class="trend-svg" role="img" aria-label="Line chart of requests per week. ${total('submitted')} submitted and ${total('completed')} completed across ${rows.length} weeks. A table view follows.">
     ${ticks.map((v) => `<g class="gl"><line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text></g>`).join('')}
-    ${rows.map((r, i) => (i % every === 0 ? `<text class="xl" x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(fmtDate(r.week))}</text>` : '')).join('')}
+    ${rows
+      .map((r, i) =>
+        i % every === 0
+          ? // The first and last labels sit at the chart's edges: align them inwards so they stay inside the card.
+            `<text class="xl" x="${x(i)}" y="${H - 8}" text-anchor="${rows.length > 1 && i === 0 ? 'start' : rows.length > 1 && i === rows.length - 1 ? 'end' : 'middle'}">${esc(fmtDate(r.week))}</text>`
+          : '',
+      )
+      .join('')}
     ${rows.map((r, i) => `<line class="hover-line" data-i="${i}" x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/>`).join('')}
     ${['submitted', 'completed'].map((k) => `<path d="${line(k)}" fill="none" stroke="${SERIES[k].color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}
     ${rows.length > 16 ? '' : ['submitted', 'completed'].map((k) => rows.map((r, i) => `<circle cx="${x(i)}" cy="${y(r[k])}" r="4" fill="${SERIES[k].color}" stroke="#fff" stroke-width="2"/>`).join('')).join('')}
