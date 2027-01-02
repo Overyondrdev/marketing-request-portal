@@ -218,7 +218,7 @@ function leaderCard(l) {
 // a 20-person department stays readable; a wide one scrolls inside its frame, never the page.
 // Rows by seniority (owner, 2 Jan 2027: "put people on the same horizontal lines as their titles outline… Managers and
 // directors are still under VPs and SVPs"): each person sits on their title's row, and always below their own manager.
-const OC = { col: 212, boxW: 188, boxH: 124, gap: 50, smallH: 50, smallGap: 8, gutter: 104, band: 12 };
+const OC = { col: 212, boxW: 188, boxH: 124, gap: 50, smallH: 50, smallGap: 8, gutter: 112, band: 12 };
 function ocBox(p, x, y, cls = '') {
   const otherDept = state.dept !== 'all' && deptOf(p) !== state.dept;
   return `<button type="button" class="ocx-box${cls}" data-open="${esc(p.email)}" data-oc="${esc(p.email)}" style="--c:${colour(p)};left:${x}px;top:${y}px" title="${esc(p.name)}: ${esc(p.title || '')}">
@@ -602,20 +602,12 @@ function renderBar() {
       ? `<button type="button" class="wh-btn-sm" data-all="open">Expand all</button><button type="button" class="wh-btn-sm" data-all="close">Collapse all</button>`
       : '';
 }
-/** A wide department chart starts centred in its frame. */
-function centreFrame() {
-  requestAnimationFrame(() => {
-    const f = document.querySelector('.oc-scroll');
-    if (f && f.scrollWidth > f.clientWidth) f.scrollLeft = (f.scrollWidth - f.clientWidth) / 2;
-  });
-}
 function render() {
   renderBar();
   const main = $('wh-main');
   main.innerHTML =
     state.view === 'depts' ? renderDepts() : state.view === 'sales' ? renderSales() : state.view === 'list' ? renderList() : renderChart();
   A.paint(main);
-  if (state.view === 'chart' && state.dept !== 'all') centreFrame();
 }
 function stats() {
   const depts = new Set(data.people.map((p) => p.department).filter(Boolean));
@@ -714,7 +706,6 @@ function wire() {
           block: 'start',
           behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
         });
-        centreFrame();
       }
       return;
     }
