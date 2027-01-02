@@ -98,6 +98,9 @@ and follow it to delivery: copy, decks, one-pagers, ads, landing pages, video, t
   department and reporting level: **Who's who** (`/team`) then shows that department (the Inside Team groups follow it)
   and the chart's title instead of the directory's, and `org_level` is in `/api/team`. Request routing keeps the portal's
   own Department list (`users.department`).
+  **Departments** (a tab on Who's who, beside Map, Sales and Inside Team): the whole company, one section per department
+  (the org chart's, where imported) with its headcount, who leads it and its reporting lines (owner, 1 Jan 2027: "keep the
+  people organized by department").
 - **Region defaults.** "Which regions will it be used in?" is pre-selected from the requester's region
   (`REGION_DEFAULTS`/`regionsFor` in `public/js/shared/catalog.js`; "South/Central US", "Western US" → United States),
   and from their territory when the region alone doesn't say: a territory made only of US states (upper-case codes such
