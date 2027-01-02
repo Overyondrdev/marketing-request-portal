@@ -256,10 +256,10 @@ function renderDeptChart(dept) {
   const trees = [...byBoss]
     .map(([boss, rs]) => {
       const b = boss && byEmail.get(boss);
-      const body = `<ul>${rs.map((r) => ocNode(r, inDept, seen)).join('')}</ul>`;
+      const nodes = rs.map((r) => ocNode(r, inDept, seen)).join('');
       return b
-        ? `<div class="oc-group"><p class="oc-above">Reports to</p><ul class="oc-root"><li>${ocBox(b, ' oc-box-out')}${body}</li></ul></div>`
-        : `<div class="oc-group"><ul class="oc-root">${rs.map((r) => ocNode(r, inDept, seen)).join('')}</ul></div>`;
+        ? `<div class="oc-group"><p class="oc-above">Reports to</p><ul class="oc-root"><li>${ocBox(b, ' oc-box-out')}<ul>${nodes}</ul></li></ul></div>`
+        : `<div class="oc-group"><ul class="oc-root">${nodes}</ul></div>`;
     })
     .join('');
   // Everyone in the department is on its chart, even where reporting lines loop or point outside the data: anyone not
