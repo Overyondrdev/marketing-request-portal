@@ -19,7 +19,12 @@ describe('rankOf', () => {
     expect(row('Product Manager, Sr Director')).toBe('Director');
     expect(row('Head of Show Operations')).toBe('Director');
     expect(row('Sales Manager, Central')).toBe('Manager');
-    expect(row('Senior Manager, Demand Generation')).toBe('Manager');
+    expect(row('Senior Manager, Demand Generation')).toBe('Sr Manager');
+    expect(row('Sr. Manager, Supply Chain & Logistics')).toBe('Sr Manager');
+    expect(row('Sr Accounting Manager')).toBe('Sr Manager');
+    expect(row('Senior Product Marketing Manager')).toBe('Sr Manager');
+    expect(row('Manager, Commercial')).toBe('Manager');
+    expect(row('Sr Account Executive')).toBe('Team');
     expect(row('Logistics Lead')).toBe('Manager');
     expect(row('Account Executive')).toBe('Team');
     expect(row('Sr Account Executive')).toBe('Team');
