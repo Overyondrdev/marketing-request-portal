@@ -27,7 +27,7 @@ export const TEAMS = {
   Q: { name: 'Requester', short: 'Requester', marketing: false },
   X: { name: 'Outside marketing', short: 'Outside', marketing: false },
   L: { name: 'Marketing lead', short: 'Lead', marketing: true },
-  O: { name: 'The owning team', short: 'Owner', marketing: true },
+  O: { name: 'The owner’s team', short: 'Owner', marketing: true },
 };
 export const SPECIALTIES = ['P', 'G', 'B'];
 
@@ -86,7 +86,7 @@ export const FLOWS = {
   },
   blog_article: {
     owner: 'G',
-    why: 'Articles exist to be found and read: Growth owns search, distribution and results.',
+    why: 'Articles exist to be found and read: Growth Marketing leads search, distribution and results.',
     steps: [
       {
         id: 'angle',
@@ -165,7 +165,7 @@ export const FLOWS = {
   },
   internal_comms: {
     owner: 'B',
-    why: 'Brand owns internal comms; no approval step (unchanged).',
+    why: 'Brand Marketing leads internal comms; no approval step (unchanged).',
     steps: [
       { id: 'confirm', team: 'B', title: 'Confirm channel, sender and date', days: 0.5, hours: 0.5 },
       { id: 'write', team: 'B', title: 'Write or edit', detail: 'Starting from the draft if there is one.', days: 0.5, hours: 1.5 },
@@ -189,18 +189,18 @@ export const FLOWS = {
       { id: 'adapt', team: 'P', title: 'Start from the existing deck', days: 0.5, hours: 1, when: { f: 'adapt_existing', is: 'yes' } },
       { id: 'design', team: 'B', title: 'Design the slides', days: 2, hours: 6 },
       { id: 'review', team: 'Q', title: 'Review the draft', days: 1 },
-      { id: 'final', team: 'B', title: 'Revise, polish and brand check', days: 1, hours: 2 },
+      { id: 'final', team: 'B', title: 'Revise, polish and brand review', days: 1, hours: 2 },
     ],
   },
   collateral: {
     owner: 'P',
-    why: 'A leave-behind sells the product: Product Marketing owns what it says.',
+    why: 'A leave-behind explains the product: Product Marketing shapes what it says.',
     steps: [
       { id: 'confirm', team: 'P', title: 'Confirm piece and use', detail: 'Digital or print, size, sections.', days: 0.5, hours: 0.5 },
       { id: 'copy', team: 'P', title: 'Write the copy', days: 1, hours: 3, when: { f: 'content_ready', not: 'ready' } },
       { id: 'design', team: 'B', title: 'Design the layout', detail: 'Or adapt the existing piece.', days: 2, hours: 4 },
       { id: 'review', team: 'Q', title: 'Review the draft', days: 1 },
-      { id: 'final', team: 'B', title: 'Brand check and final files', days: 0.5, hours: 1 },
+      { id: 'final', team: 'B', title: 'Brand review and final files', days: 0.5, hours: 1 },
       {
         id: 'library',
         team: 'P',
@@ -229,7 +229,7 @@ export const FLOWS = {
       },
       { id: 'design', team: 'B', title: 'Design every piece', days: 3, hours: 10 },
       { id: 'review', team: 'Q', title: 'Sales leader reviews', days: 2 },
-      { id: 'final', team: 'B', title: 'Brand check and final files', days: 1, hours: 2 },
+      { id: 'final', team: 'B', title: 'Brand review and final files', days: 1, hours: 2 },
       { id: 'launch', team: 'P', title: 'Launch and train the reps', detail: 'Where the kit lives, how to use it.', days: 1, hours: 3 },
     ],
   },
@@ -249,10 +249,10 @@ export const FLOWS = {
         hours: 3,
         when: { f: 'help_needed', any: ['Design and layout'] },
       },
-      { id: 'terms', team: 'Q', title: 'Sales owner checks pricing and terms', days: 1 },
+      { id: 'terms', team: 'Q', title: 'The account’s salesperson confirms pricing and terms', days: 1 },
       { id: 'legal', team: 'X', title: 'Legal or finance reviews', days: 1, when: { f: 'help_needed', any: ['Pricing pages'] } },
       { id: 'check', team: 'P', title: 'Check against every requirement', days: 0.5, hours: 1 },
-      { id: 'submit', team: 'Q', title: 'Submit', detail: 'The sales owner submits it.', days: 0 },
+      { id: 'submit', team: 'Q', title: 'Submit', detail: 'The account’s salesperson submits it.', days: 0 },
     ],
   },
   graphic_design: {
@@ -317,7 +317,7 @@ export const FLOWS = {
   },
   paid_ads: {
     owner: 'G',
-    why: 'Paid media is spend against a goal: Growth owns budget, targeting and results.',
+    why: 'Paid media is spend against a goal: Growth Marketing manages budget, targeting and results.',
     steps: [
       { id: 'confirm', team: 'G', title: 'Confirm goal, budget, flight and targeting', days: 0.5, hours: 1 },
       { id: 'message', team: 'P', title: 'Supply message and offer', days: 1, hours: 1 },
@@ -347,7 +347,7 @@ export const FLOWS = {
   },
   email_campaign: {
     owner: 'G',
-    why: 'Email is a channel: Growth owns lists, sending and results.',
+    why: 'Email is a channel: Growth Marketing manages lists, sending and results.',
     steps: [
       { id: 'confirm', team: 'G', title: 'Confirm kind, list and send date', days: 0.5, hours: 0.5 },
       { id: 'message', team: 'P', title: 'Supply the message', days: 1, hours: 1, when: { f: 'email_kind', any: ['single', 'sequence'] } },
@@ -362,7 +362,7 @@ export const FLOWS = {
   web_page: {
     // Landing pages (owner, 30 Dec 2026: the website is Brand's; this request is for landing pages, which convert).
     owner: 'G',
-    why: 'Landing pages exist to convert: Growth owns the build, forms and results; Product writes it, Brand designs it.',
+    why: 'Landing pages exist to convert: Growth Marketing leads the build, forms and results; Product Marketing writes it and Brand Marketing designs it.',
     steps: [
       { id: 'confirm', team: 'G', title: 'Confirm goal, audience and live date', days: 0.5, hours: 0.5 },
       { id: 'copy', team: 'P', title: 'Write the page copy', days: 2, hours: 4 },
@@ -387,7 +387,7 @@ export const FLOWS = {
     owner: 'P',
     ownerIf: [{ when: { f: 'social_kind', any: ['campaign'] }, owner: 'G', label: 'campaigns' }],
     ownerLabel: 'posts',
-    why: 'Product Marketing owns posts (what we say); Growth owns campaigns and runs the channels; Brand designs.',
+    why: 'Product Marketing leads posts (what we say); Growth Marketing leads campaigns and runs the channels; Brand Marketing designs.',
     steps: [
       { id: 'confirm', team: 'O', title: 'Confirm platforms, dates and the ask', days: 0.5, hours: 0.25 },
       {
@@ -471,7 +471,7 @@ export const FLOWS = {
     owner: 'B',
     ownerIf: [{ when: { f: 'event_kind', any: ['sponsor'] }, owner: 'P', label: 'sponsorships' }],
     ownerLabel: 'events',
-    why: 'Brand owns events; Product owns sponsorships; Growth promotes and follows up; Product writes any talk.',
+    why: 'Brand Marketing leads events and Product Marketing leads sponsorships; Growth Marketing promotes and follows up; Product Marketing writes any talk.',
     steps: [
       { id: 'confirm', team: 'O', title: 'Confirm kind, goal, guests and budget', days: 0.5, hours: 1 },
       {
@@ -541,7 +541,7 @@ export const FLOWS = {
   },
   video: {
     owner: 'B',
-    why: 'Video is brand craft: Brand owns production and edit.',
+    why: 'Video is brand craft: Brand Marketing leads production and editing.',
     steps: [
       { id: 'confirm', team: 'B', title: 'Confirm kind, length, format and where shown', days: 0.5, hours: 1 },
       { id: 'script', team: 'P', title: 'Write the script or key messages', days: 2, hours: 3, when: { f: 'script', empty: true } },
@@ -563,7 +563,7 @@ export const FLOWS = {
   },
   photography: {
     owner: 'B',
-    why: 'Brand owns the photo library and its style.',
+    why: 'Brand Marketing looks after the photo library and its style.',
     steps: [
       { id: 'confirm', team: 'B', title: 'Confirm kind, date, place and shot list', days: 0.5, hours: 1 },
       {
@@ -600,7 +600,7 @@ export const FLOWS = {
   },
   media_pr: {
     owner: 'B',
-    why: 'Brand owns media relationships and Yondr’s public story.',
+    why: 'Brand Marketing leads media relationships and Yondr’s public story.',
     steps: [
       { id: 'confirm', team: 'B', title: 'Confirm outlet, deadline and angle', days: 0.5, hours: 0.5 },
       { id: 'facts', team: 'P', title: 'Supply facts and proof points', days: 0.5, hours: 1 },
@@ -704,7 +704,7 @@ export function alertsFor(step, owner) {
       escalate: null,
     };
   }
-  if (step.team === 'X') return { turn: `${cap(ownerName)}, who chases it`, late: cap(ownerName), escalate: null };
+  if (step.team === 'X') return { turn: `${cap(ownerName)}, who follows it up`, late: cap(ownerName), escalate: null };
   return {
     turn: `The ${t.name} person on it`,
     late: `Them, and ${ownerName}`,
@@ -717,12 +717,12 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export const REQUEST_ALERTS = [
   {
     when: 'The request is approved',
-    who: 'The owner chosen for it; the person on the first step',
+    who: 'The request’s owner; the person on the first step',
     how: 'Email and bell (owner); bell in Yondr Tasks',
   },
   {
     when: 'The team can’t make the requested date',
-    who: 'The owner and the owning team’s lead; the requester sees the earliest realistic date on the brief and the request',
+    who: 'The owner and their team lead; the requester sees the earliest realistic date on the brief and the request',
     how: 'Email and bell',
   },
   { when: 'A step is done', who: 'The person on the next step (“your turn”)', how: 'Bell in Yondr Tasks' },
