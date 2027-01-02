@@ -164,7 +164,7 @@ function approvalText(p) {
 function row(p, depth) {
   const ks = kids(p.email);
   const open = opened.has(p.email);
-  const dim = state.dept !== 'all' && deptOf(p) !== state.dept;
+  const dim = false;
   const lead = byEmail.get(divisionOf.get(p.email));
   const otherDept = lead && deptOf(p) !== deptOf(lead);
   return `<li class="wh-node${dim ? ' is-dim' : ''}" data-node="${esc(p.email)}">
@@ -190,18 +190,16 @@ function leaderCard(l) {
     kids(p.email).forEach(walk);
   };
   walk(l);
-  const matches = state.dept === 'all' ? team : depts.get(state.dept) || 0;
-  if (!matches) return '';
   const ks = kids(l.email);
   return `<section class="wh-div" style="--c:${colourOf.get(l.email)}" aria-label="${esc(deptOf(l))}: ${esc(l.name)}">
     <header class="wh-div-head">
-      <p class="wh-div-dept">${esc(deptOf(l))}<span>${plural(team, 'person', 'people')}</span></p>
+      <p class="wh-div-dept"><button type="button" class="wh-deptlink" data-dept="${esc(deptOf(l))}" title="Open the ${esc(deptOf(l))} org chart">${esc(deptOf(l))}</button><span>${plural(team, 'person', 'people')}</span></p>
       <button type="button" class="wh-lead" data-open="${esc(l.email)}">${avatar(l, 'lg')}<span class="wh-txt"><span class="wh-name">${esc(l.name)}</span><span class="wh-title">${esc(l.title || '')}</span></span></button>
       ${
         depts.size > 1
           ? `<p class="wh-div-also">${[...depts]
               .filter(([d]) => d !== deptOf(l))
-              .map(([d, n]) => `${esc(d)} ${n}`)
+              .map(([d, n]) => `<button type="button" class="wh-deptlink" data-dept="${esc(d)}">${esc(d)}</button> ${n}`)
               .join(' · ')}</p>`
           : ''
       }
@@ -210,7 +208,72 @@ function leaderCard(l) {
   </section>`;
 }
 
+/* ------------------------------------------------------------------ one department's org chart */
+// Owner, 2 Jan 2027: "clicking on each department should show the actual org chart for that department. Each person is
+// then clickable". Boxes joined by lines, top down, from the department's people whose manager is outside it (shown
+// above them: who they report to). A manager whose team is all individual contributors shows them as a column, so even
+// a 20-person department stays readable; a wide one scrolls inside its frame, never the page.
+function ocBox(p, extra = '') {
+  const otherDept = state.dept !== 'all' && deptOf(p) !== state.dept;
+  return `<button type="button" class="oc-box${extra}" data-open="${esc(p.email)}" data-oc="${esc(p.email)}" style="--c:${colour(p)}">
+    ${avatar(p, 'md')}<span class="oc-name">${esc(p.name)}</span><span class="oc-title">${esc(p.title || 'Role not set')}</span>${
+      otherDept ? `<span class="oc-dept">${esc(deptOf(p))}</span>` : ''
+    }</button>`;
+}
+function ocNode(p, inDept, seen) {
+  if (seen.has(p.email)) return '';
+  seen.add(p.email);
+  const ks = kids(p.email).filter((k) => inDept(k));
+  if (!ks.length) return `<li>${ocBox(p)}</li>`;
+  const leaves = ks.every((k) => !kids(k.email).some((g) => inDept(g)));
+  if (leaves && ks.length > 2)
+    return `<li>${ocBox(p)}<ul class="oc-stack">${ks
+      .map((k) => {
+        seen.add(k.email);
+        return `<li>${ocBox(k, ' oc-box-sm')}</li>`;
+      })
+      .join('')}</ul></li>`;
+  return `<li>${ocBox(p)}<ul>${ks.map((k) => ocNode(k, inDept, seen)).join('')}</ul></li>`;
+}
+function renderDeptChart(dept) {
+  const members = data.people.filter((p) => deptOf(p) === dept);
+  if (!members.length) return `<p class="wh-empty">Nobody in ${esc(dept)} yet.</p>`;
+  const set = new Set(members.map((p) => p.email));
+  const inDept = (p) => set.has(p.email);
+  const roots = members
+    .filter((p) => !p.manager || !set.has(p.manager))
+    .sort((a, b) => sizeOf.get(b.email) - sizeOf.get(a.email) || a.name.localeCompare(b.name));
+  // Group the department's top people by who they report to (outside the department).
+  const byBoss = new Map();
+  for (const r of roots) {
+    const k = r.manager && byEmail.has(r.manager) ? r.manager : '';
+    if (!byBoss.has(k)) byBoss.set(k, []);
+    byBoss.get(k).push(r);
+  }
+  const seen = new Set();
+  const trees = [...byBoss]
+    .map(([boss, rs]) => {
+      const b = boss && byEmail.get(boss);
+      const body = `<ul>${rs.map((r) => ocNode(r, inDept, seen)).join('')}</ul>`;
+      return b
+        ? `<div class="oc-group"><p class="oc-above">Reports to</p><ul class="oc-root"><li>${ocBox(b, ' oc-box-out')}${body}</li></ul></div>`
+        : `<div class="oc-group"><ul class="oc-root">${rs.map((r) => ocNode(r, inDept, seen)).join('')}</ul></div>`;
+    })
+    .join('');
+  const head = roots.length === 1 ? roots[0] : null;
+  const c = colour(members[0]);
+  return `<section class="oc" style="--c:${c}" aria-label="${esc(dept)} org chart">
+    <header class="oc-head">
+      <button type="button" class="wh-btn-sm" data-dept="all">← Whole company</button>
+      <div><h2>${esc(dept)} <span class="wh-count">${plural(members.length, 'person', 'people')}</span></h2>
+      <p class="wh-muted">${head ? `Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}. ` : ''}Click anyone to see their card.</p></div>
+    </header>
+    <div class="oc-frame" tabindex="0" role="region" aria-label="${esc(dept)} org chart: scroll sideways if it’s wide">${trees}</div>
+  </section>`;
+}
+
 function renderChart() {
+  if (state.dept !== 'all') return renderDeptChart(state.dept);
   const topCards = top
     .map(
       (t) =>
@@ -261,7 +324,7 @@ function renderDepts() {
       const list = groups.get(d).sort(byLevel);
       const head = list.find((p) => !p.manager || deptOf(byEmail.get(p.manager) || {}) !== d);
       return `<section class="wh-section" style="--c:${colour(list[0])}" id="wh-d-${slug(d)}">
-        <header><h2>${esc(d)} <span class="wh-count">${list.length}</span></h2>${head ? `<p class="wh-muted">Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}</p>` : ''}</header>
+        <header><h2>${esc(d)} <span class="wh-count">${list.length}</span> <button type="button" class="wh-btn-sm" data-dept="${esc(d)}" data-chart>See the org chart</button></h2>${head ? `<p class="wh-muted">Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}</p>` : ''}</header>
         <ul class="wh-grid">${list.map((p) => `<li>${card(p, p.manager && byEmail.get(p.manager) ? `Reports to ${esc(byEmail.get(p.manager).name)}` : '')}</li>`).join('')}</ul>
       </section>`;
     })
@@ -386,7 +449,7 @@ function openPerson(email, push = true) {
   $('wh-sheet-in').innerHTML = `
     <div class="wh-sheet-top" style="--c:${colour(p)}">
       ${avatar(p, 'xl')}
-      <div><p class="wh-sheet-dept">${esc(deptOf(p))}</p><h2 id="wh-sheet-name">${esc(p.name)}</h2><p class="wh-sheet-title">${esc(p.title || 'Role not set')}</p>
+      <div><p class="wh-sheet-dept"><button type="button" class="wh-deptlink" data-dept="${esc(deptOf(p))}" title="Open the ${esc(deptOf(p))} org chart">${esc(deptOf(p))}</button></p><h2 id="wh-sheet-name">${esc(p.name)}</h2><p class="wh-sheet-title">${esc(p.title || 'Role not set')}</p>
       <p><a href="mailto:${esc(p.email)}">${esc(p.email)}</a></p></div>
       <button type="button" class="wh-close" data-close aria-label="Close">×</button>
     </div>
@@ -442,9 +505,16 @@ function renderBar() {
       )
       .join('');
   $('wh-tools').innerHTML =
-    state.view === 'chart'
+    state.view === 'chart' && state.dept === 'all'
       ? `<button type="button" class="wh-btn-sm" data-all="open">Expand all</button><button type="button" class="wh-btn-sm" data-all="close">Collapse all</button>`
       : '';
+}
+/** A wide department chart starts centred in its frame. */
+function centreFrame() {
+  requestAnimationFrame(() => {
+    const f = document.querySelector('.oc-frame');
+    if (f && f.scrollWidth > f.clientWidth) f.scrollLeft = (f.scrollWidth - f.clientWidth) / 2;
+  });
 }
 function render() {
   renderBar();
@@ -452,6 +522,7 @@ function render() {
   main.innerHTML =
     state.view === 'depts' ? renderDepts() : state.view === 'sales' ? renderSales() : state.view === 'list' ? renderList() : renderChart();
   A.paint(main);
+  if (state.view === 'chart' && state.dept !== 'all') centreFrame();
 }
 function stats() {
   const depts = new Set(data.people.map((p) => p.department).filter(Boolean));
@@ -540,12 +611,18 @@ function wire() {
     const dept = t.closest('[data-dept]');
     if (dept) {
       state.dept = /** @type {HTMLElement} */ (dept).dataset.dept || 'all';
-      if (state.view === 'chart' && state.dept !== 'all') {
-        // Unfold the way down to everyone in that department, so the chart shows them.
-        for (const p of data.people) if (deptOf(p) === state.dept) for (const m of chain(p)) opened.add(m.email);
-      }
+      // A department name anywhere (a card, a section, a person's card) opens that department's org chart.
+      if (!t.closest('#wh-depts')) state.view = 'chart';
+      closePerson();
       writeHash();
       render();
+      if (state.dept !== 'all' && state.view === 'chart') {
+        $('wh-main').scrollIntoView({
+          block: 'start',
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        });
+        centreFrame();
+      }
       return;
     }
     const all = t.closest('[data-all]');
