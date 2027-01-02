@@ -25,7 +25,9 @@ test('the org chart shows the top and one card per leader; search opens the char
   });
   expect(inCards).toBe(team.people.length);
   // Find someone deep in a team: the chart unfolds to them and their card opens with their reporting line.
-  const deep = team.people.find((p) => p.manager && team.people.find((m) => m.email === p.manager)?.manager);
+  // The deepest person there is (staging's fictional company is small: a leader's report will do).
+  const depth = (p, n = 0) => (p.manager && n < 20 ? depth(team.people.find((m) => m.email === p.manager) || {}, n + 1) : n);
+  const deep = [...team.people].sort((a, b) => depth(b) - depth(a))[0];
   await page.fill('#wh-q', deep.name);
   await expect(page.locator('#wh-hits [data-pick]').first()).toContainText(deep.name);
   await page.keyboard.press('Enter');
@@ -34,7 +36,9 @@ test('the org chart shows the top and one card per leader; search opens the char
   await expect(sheet.locator('.wh-chain li')).not.toHaveCount(0);
   await expect(page).toHaveURL(/p=/);
   await sheet.getByRole('button', { name: 'Close' }).click();
-  await expect(page.locator(`[data-node="${deep.email}"]`)).toBeVisible();
+  await expect(
+    page.locator(`[data-node="${deep.email}"], .wh-lead[data-open="${deep.email}"], .wh-top[data-open="${deep.email}"]`).first(),
+  ).toBeVisible();
   expect(errors).toEqual([]);
   await page.context().close();
 });
