@@ -647,10 +647,6 @@ function stats() {
   $('wh-stats').innerHTML = [
     [data.people.length, 'people'],
     [depts.size, 'departments'],
-    [
-      leaders.length,
-      top.length ? `leaders reporting to ${esc(top.find((t) => kids(t.email).length)?.name.split(' ')[0] || 'the top')}` : 'leaders',
-    ],
   ]
     .map(([n, l]) => `<div><dt>${l}</dt><dd>${n}</dd></div>`)
     .join('');
