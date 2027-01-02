@@ -21,7 +21,7 @@ import { directoryPeople } from '../lib/profile';
 import { audit, ensureUser, isAdmin, nameFromEmail, owners, type Me } from '../lib/users';
 
 const MAX_ROWS = 500;
-const FIELDS = ['person', 'manager', 'vertical', 'region', 'title', 'territory', 'department'] as const;
+const FIELDS = ['person', 'manager', 'vertical', 'region', 'title', 'territory', 'department', 'org_department', 'level'] as const;
 type Field = (typeof FIELDS)[number];
 const HEADERS: Record<string, Field> = {
   name: 'person',
@@ -38,6 +38,11 @@ const HEADERS: Record<string, Field> = {
   approver: 'manager',
   vertical: 'vertical',
   department: 'department',
+  // The org chart's own department and reporting level (Who's who; migration 0022), not the portal's Department list.
+  'org department': 'org_department',
+  'org chart department': 'org_department',
+  level: 'level',
+  'reporting level': 'level',
   dept: 'department',
   team: 'department',
   region: 'region',
@@ -101,7 +106,18 @@ export function parseRows(text: string): InputRow[] {
     lines.shift();
   }
   return lines.map(({ l, n }) => {
-    const row = { line: n, person: '', manager: '', vertical: '', region: '', title: '', territory: '', department: '' } as InputRow;
+    const row = {
+      line: n,
+      person: '',
+      manager: '',
+      vertical: '',
+      region: '',
+      title: '',
+      territory: '',
+      department: '',
+      org_department: '',
+      level: '',
+    } as InputRow;
     cells(l, sep).forEach((v, i) => {
       const f = order[i];
       if (f && !row[f]) row[f] = v;
@@ -258,6 +274,15 @@ async function plan(env: Env, me: Me, text: string) {
       }
       want('region', str(r.region, 60));
       want('title', str(r.title, 80));
+      want('org_department', str(r.org_department, 80));
+      if (r.level.trim()) {
+        const lv = Number(r.level.replace(/^level\s*/i, ''));
+        if (Number.isInteger(lv) && lv >= 0 && lv <= 12) {
+          if ((cur?.org_level ?? null) !== lv) changes.org_level = { from: cur?.org_level ?? null, to: lv };
+        } else problems.push(`“${r.level}” isn’t a reporting level (0, 1, 2…).`);
+      }
+      // Anything from the org chart (title, department, level) is dated, so Who's who knows the chart set it.
+      if (changes.title || changes.org_department || changes.org_level) changes.org_at = { from: cur?.org_at ?? null, to: now() };
       want('territory', str(r.territory, 80));
       if (mgr && !canApprove(mgr)) approvers.set(mgr, m.match!.name);
     }

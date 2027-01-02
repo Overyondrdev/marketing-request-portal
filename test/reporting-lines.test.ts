@@ -78,6 +78,8 @@ describe('parsing', () => {
         title: 'AE, East',
         territory: '',
         department: '',
+        org_department: '',
+        level: '',
       },
     ]);
     expect(parseRows('A B\tC D')[0]).toMatchObject({ person: 'A B', manager: 'C D' });
@@ -157,6 +159,30 @@ describe('import reporting lines', () => {
     const again = await call(ADMIN, 'POST', '/api/admin/reporting-lines/preview', { text: CHART });
     expect(again.summary).toMatchObject({ ready: 0, unchanged: 5, unresolved: 3 });
     expect(again.approvers).toEqual([]);
+  });
+
+  it('takes the org chart’s department and level, dates them, and Who’s who shows them with the chart’s title', async () => {
+    const chart = [
+      'Name\tManager\tTitle\tOrg department\tLevel',
+      'Pat Success\tRae Regional\tSenior Partner Success Manager\tPartner Success\t4',
+      'Avery East\tBea Boss\t\t\tLevel x',
+    ].join('\n');
+    const pre = await call(ADMIN, 'POST', '/api/admin/reporting-lines/preview', { text: chart });
+    expect(pre.status).toBe(200);
+    expect(pre.rows[0].changes).toMatchObject({
+      org_department: { to: 'Partner Success' },
+      org_level: { to: 4 },
+      title: { to: 'Senior Partner Success Manager' },
+    });
+    expect(pre.rows[1].status).toBe('unresolved'); // "Level x" isn't a level
+    const r = await call(ADMIN, 'POST', '/api/admin/reporting-lines/apply', { text: chart, confirm: true });
+    expect(r.applied).toBe(1);
+    expect(await user(PSM)).toMatchObject({ org_department: 'Partner Success', org_level: 4, title: 'Senior Partner Success Manager' });
+    expect((await user(PSM)).org_at).toBeTruthy();
+    const team = await call(ADMIN, 'GET', '/api/team');
+    const pat = team.people.find((x: any) => x.email === PSM);
+    // The chart wins over the directory's title ("Partner Success Manager") and the inferred department.
+    expect(pat).toMatchObject({ title: 'Senior Partner Success Manager', department: 'Partner Success', org_level: 4 });
   });
 
   it('refuses a manager who no longer uses the portal', async () => {

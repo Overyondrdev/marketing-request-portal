@@ -56,6 +56,7 @@ describe('/api/team', () => {
         'manager',
         'marketing',
         'name',
+        'org_level',
         'region',
         'second_approver',
         'territory',
