@@ -33,6 +33,7 @@ export type TeamPerson = {
   title: string;
   vertical: string;
   department: string;
+  org_level: number | null; // the org chart's reporting level (0 = CEO and President), when imported
   region: string;
   territory: string;
   manager: string | null;
@@ -53,7 +54,7 @@ export async function getTeam(env: Env, _me: Me) {
     teamsConfig(env),
     env.DB.prepare(
       `SELECT email, name, title, department, department_source, vertical, vertical_source, region, territory, manager_email,
-              manager_approved_at, approver_email, no_approval, active FROM users`,
+              manager_approved_at, approver_email, no_approval, active, org_department, org_level, org_at FROM users`,
     ).all<any>(),
   ]);
   const byDir = new Map(dir.map((p) => [p.email, p as any]));
@@ -75,9 +76,10 @@ export async function getTeam(env: Env, _me: Me) {
     const d = byDir.get(email) || {};
     const u = byUser.get(email) || {};
     const vertical = decided(u.vertical, u.vertical_source) ? u.vertical : inferred.vertical.get(email)?.value || INSIDE_TEAM;
-    const department = decided(u.department, u.department_source)
-      ? u.department
-      : inferred.department.get(email)?.value || u.department || '';
+    // The org chart's department and title when it set them (migration 0022; owner, 1 Jan 2027), else as before.
+    const department =
+      u.org_department ||
+      (decided(u.department, u.department_source) ? u.department : inferred.department.get(email)?.value || u.department || '');
     const manager = (u.manager_approved_at && u.manager_email ? u.manager_email : d.manager || u.manager_email || '') || null;
     const route = routeApprover({
       requester: email,
@@ -92,9 +94,10 @@ export async function getTeam(env: Env, _me: Me) {
     people.push({
       email,
       name: d.name || u.name || nameFromEmail(email),
-      title: d.title || u.title || '',
+      title: (u.org_at && u.title) || d.title || u.title || '',
       vertical: PERSON_VERTICALS.includes(vertical) ? vertical : INSIDE_TEAM,
       department,
+      org_level: Number.isInteger(u.org_level) ? u.org_level : null,
       region: d.region || u.region || '',
       territory: u.territory || '',
       manager: manager && manager !== email ? manager : null,

@@ -36,7 +36,7 @@ const openedFor = new Set();
 function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   state = {
-    tab: ['sales', 'inside'].includes(h.get('tab') || '') ? /** @type {string} */ (h.get('tab')) : 'map',
+    tab: ['depts', 'sales', 'inside'].includes(h.get('tab') || '') ? /** @type {string} */ (h.get('tab')) : 'map',
     g: h.get('g') || 'all',
     view: h.get('view') || 'chart',
     q: h.get('q') || '',
@@ -57,7 +57,10 @@ function writeHash(replace = false) {
 }
 
 const isSales = (p) => p.vertical !== data.inside_team;
-const groupOf = (p) => (isSales(p) ? p.vertical : p.department || NO_DEPT);
+// Departments (owner, 1 Jan 2027: "keep the people organized by department"): everyone, by the org chart's department.
+const groupOf = (p) => (state.tab !== 'depts' && isSales(p) ? p.vertical : p.department || NO_DEPT);
+const poolOf = (tab) => data.people.filter((p) => (tab === 'depts' ? true : tab === 'sales' ? isSales(p) : !isSales(p)));
+const byName = (a, b) => (a === NO_DEPT) - (b === NO_DEPT) || a.localeCompare(b);
 const nameOf = (email) => byEmail.get(email)?.name || email;
 
 /* ------------------------------------------------------------------ pieces */
@@ -185,8 +188,9 @@ function head(people) {
 
 function section(name, people) {
   const lead = head(people);
-  const va = isSales(people[0]) ? data.vertical_approvers[name] : null;
-  const sa = isSales(people[0]) ? data.second_approvers[name] : null;
+  const asVertical = state.tab === 'sales' && isSales(people[0]);
+  const va = asVertical ? data.vertical_approvers[name] : null;
+  const sa = asVertical ? data.second_approvers[name] : null;
   const leadLine = lead
     ? `<p class="tm-head">Led by ${esc(lead.name)}${lead.title ? `, ${esc(lead.title)}` : ''}${lead.manager ? ` · reports to ${esc(nameOf(lead.manager))}` : ''}</p>`
     : '';
@@ -198,7 +202,7 @@ function section(name, people) {
     .map((t) => `<p class="tm-note">${t}</p>`)
     .join('');
   const body =
-    state.view === 'region' && isSales(people[0])
+    state.view === 'region' && asVertical
       ? byRegion(people)
       : state.view === 'az'
         ? grid(people, (p) => esc(isSales(p) ? p.region : ''))
@@ -509,13 +513,10 @@ function renderBar() {
     return;
   }
   $('tm-groups').hidden = false;
-  const pool = data.people.filter((p) => (state.tab === 'sales' ? isSales(p) : !isSales(p)));
+  const pool = poolOf(state.tab);
   const counts = new Map();
   for (const p of pool) counts.set(groupOf(p), (counts.get(groupOf(p)) || 0) + 1);
-  const names =
-    state.tab === 'sales'
-      ? data.verticals.filter((v) => counts.has(v))
-      : [...counts.keys()].sort((a, b) => (a === NO_DEPT) - (b === NO_DEPT) || a.localeCompare(b));
+  const names = state.tab === 'sales' ? data.verticals.filter((v) => counts.has(v)) : [...counts.keys()].sort(byName);
   if (state.g !== 'all' && !names.includes(state.g)) state.g = 'all';
   $('tm-groups').innerHTML = [
     ['all', state.tab === 'sales' ? 'All verticals' : 'All departments', pool.length],
@@ -553,7 +554,7 @@ function render() {
   } else if (state.q) {
     main.innerHTML = results(state.q);
   } else {
-    const pool = data.people.filter((p) => (state.tab === 'sales' ? isSales(p) : !isSales(p)));
+    const pool = poolOf(state.tab);
     const groups = new Map();
     for (const p of pool) {
       const g = groupOf(p);
@@ -561,10 +562,7 @@ function render() {
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(p);
     }
-    const order =
-      state.tab === 'sales'
-        ? data.verticals.filter((v) => groups.has(v))
-        : [...groups.keys()].sort((a, b) => (a === NO_DEPT) - (b === NO_DEPT) || a.localeCompare(b));
+    const order = state.tab === 'sales' ? data.verticals.filter((v) => groups.has(v)) : [...groups.keys()].sort(byName);
     main.innerHTML = order.length ? order.map((g) => section(g, groups.get(g))).join('') : `<p class="tm-empty">Nobody here yet.</p>`;
   }
   A.paint(main);
@@ -705,11 +703,11 @@ function wire() {
     }
     if (t.closest('[data-close]')) closePerson();
   });
-  // Arrow keys move between the two tabs.
+  // Arrow keys move between the tabs.
   $('tm-tab-sales').parentElement?.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const order = ['map', 'sales', 'inside'];
-    const next = order[(order.indexOf(state.tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+    const order = ['map', 'depts', 'sales', 'inside'];
+    const next = order[(order.indexOf(state.tab) + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
     state = { ...state, tab: next, g: 'all', q: '' };
     q.value = '';
     writeHash();

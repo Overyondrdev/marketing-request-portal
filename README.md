@@ -94,6 +94,13 @@ and follow it to delivery: copy, decks, one-pagers, ads, landing pages, video, t
   (`manager_approved_at`, wins over the directory), drafts waiting on the old manager move to the new one, managers who
   can't approve yet are marked as approvers, people who haven't signed in get their row (as _Add person_ does), and every
   change is audited (`person_updated` with the `source` label, plus one `reporting_lines_imported`). No emails are sent.
+  Optional columns **Org department** and **Level** (owner, 1 Jan 2027; migration 0022) take the company org chart's own
+  department and reporting level: **Who's who** (`/team`) then shows that department (the Inside Team groups follow it)
+  and the chart's title instead of the directory's, and `org_level` is in `/api/team`. Request routing keeps the portal's
+  own Department list (`users.department`).
+  **Departments** (a tab on Who's who, beside Map, Sales and Inside Team): the whole company, one section per department
+  (the org chart's, where imported) with its headcount, who leads it and its reporting lines (owner, 1 Jan 2027: "keep the
+  people organized by department").
 - **Region defaults.** "Which regions will it be used in?" is pre-selected from the requester's region
   (`REGION_DEFAULTS`/`regionsFor` in `public/js/shared/catalog.js`; "South/Central US", "Western US" → United States),
   and from their territory when the region alone doesn't say: a territory made only of US states (upper-case codes such
