@@ -20,9 +20,9 @@ const days = (d) => (d === 0 ? 'Same day' : d < 1 ? '½ day' : `${String(d).repl
 const range = ({ min, max }) => (min === max ? `${min}` : `${min}–${max}`);
 
 const TEAM_TEXT = {
-  P: 'Owns the message and the product truth: positioning, sales enablement, customer proof, research, social posts and sponsorships.',
-  G: 'Owns the channels and the numbers: ads, email, landing pages, social campaigns and webinars, and measuring all of it.',
-  B: 'Owns how Yondr looks and sounds: the website, design, voice, video and photo, events, merchandise, trade show kits, PR and internal comms.',
+  P: 'Leads on the message and product accuracy: positioning, sales enablement, customer stories, research, social posts and sponsorships.',
+  G: 'Leads on channels and results: ads, email, landing pages, social campaigns and webinars, and how they perform.',
+  B: 'Leads on how Yondr looks and sounds: the website, design, voice, video and photo, events, merchandise, trade show kits, PR and internal comms.',
 };
 /** The request types a team owns: by default, or for a kind of request (e.g. sponsorships), named after the type. */
 const owned = (k) =>
@@ -35,7 +35,7 @@ const owned = (k) =>
   });
 $('teams').innerHTML = SPECIALTIES.map(
   (k) =>
-    `<div class="team"><div class="n">${owned(k).length}</div><h3>${esc(TEAMS[k].name)}</h3><p>${esc(TEAM_TEXT[k])}</p><div class="owns">Owns: ${owned(
+    `<div class="team"><div class="n">${owned(k).length}</div><h3>${esc(TEAMS[k].name)}</h3><p>${esc(TEAM_TEXT[k])}</p><div class="owns">Leads: ${owned(
       k,
     )
       .map((t) => esc(t.name))
@@ -43,19 +43,34 @@ $('teams').innerHTML = SPECIALTIES.map(
 ).join('');
 
 const RULES = [
-  ['One owner per request', 'From the team that owns the outcome. They run the project and deliver; other teams do steps.'],
   [
-    'Message before making',
-    'Anything about the product, pricing or results gets its message from Product Marketing before copy or design starts.',
+    'One owner per request',
+    'Each request has one owner, from the team closest to the outcome. They coordinate the work and deliver it, with other teams contributing their steps.',
   ],
-  ['Brand checks everything external', 'Nothing leaves Yondr without Brand’s check of look, voice and logo use. Internal pieces skip it.'],
-  ['Growth owns what goes to a channel', 'If it is sent, posted, advertised or published, Growth sets it up, tracks it and reports on it.'],
+  [
+    'Message first',
+    'Work about the product, pricing or results starts from Product Marketing’s agreed message, so copy and design build on the same facts.',
+  ],
+  [
+    'A brand review for external work',
+    'Pieces that go outside Yondr get a Brand Marketing review of look, voice and logo use. Internal pieces don’t need one.',
+  ],
+  [
+    'Growth Marketing runs the channels',
+    'Anything sent, posted, advertised or published is set up, tracked and reported on by Growth Marketing.',
+  ],
   [
     'Only the steps the brief needs',
     'A ready-made design skips design; no handouts skips handout design; no partner skips partner approval.',
   ],
-  ['Two review rounds', 'The requester reviews a draft and the final. More rounds go back to the owner to rescope.'],
-  ['Dates follow the workload', 'Each step is booked into the free time of the person doing it, so a date is one the team can keep.'],
+  [
+    'Two review rounds',
+    'The requester reviews a draft and the final version. If more changes are needed, the owner agrees the scope with them.',
+  ],
+  [
+    'Dates follow the workload',
+    'Each step is booked into the available time of the person doing it, so the dates are ones the team can keep.',
+  ],
 ];
 $('rules').innerHTML = RULES.map(([b, t]) => `<li><b>${esc(b)}</b>${esc(t)}</li>`).join('');
 

@@ -597,3 +597,31 @@ h2 {
   margin: 0;
   font-size: 16px;
 }
+
+/* Working together (owner, 2 Jan 2027): how work is shared, asked for and agreed */
+.principles {
+  list-style: none;
+  margin: 22px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 10px 28px;
+}
+.principles li {
+  position: relative;
+  padding-left: 22px;
+  max-width: 62ch;
+}
+.principles li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.55em;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.principles b {
+  font-weight: 700;
+}
