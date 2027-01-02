@@ -43,6 +43,28 @@ test('the org chart shows the top and one card per leader; search opens the char
   await page.context().close();
 });
 
+test('clicking a department opens its own org chart; everyone in it is there and opens their card', async ({ browser }) => {
+  const page = await pageAs(browser, P.sam);
+  await page.goto('/team');
+  const link = page.locator('.wh-div-dept .wh-deptlink').first();
+  const dept = (await link.textContent()).trim();
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`dept=${encodeURIComponent(dept).replace(/%20/g, '(%20|\\+)')}`));
+  const chart = page.getByRole('region', { name: new RegExp(`${dept} org chart`) });
+  await expect(page.getByRole('heading', { level: 2, name: new RegExp(dept) })).toBeVisible();
+  const team = await (await page.request.get('/api/team', { headers: H })).json();
+  const members = team.people.filter((p) => (p.department || 'No department yet') === dept);
+  for (const m of members) await expect(chart.locator(`[data-oc="${m.email}"]`)).toHaveCount(1);
+  await chart.locator(`[data-oc="${members[0].email}"]`).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: members[0].name })).toBeVisible();
+  // The department name on a person's card opens the chart too; "Whole company" goes back.
+  await page.getByRole('dialog').locator('.wh-deptlink').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.getByRole('button', { name: '← Whole company' }).click();
+  await expect(page.locator('.wh-top').first()).toBeVisible();
+  await page.context().close();
+});
+
 test('departments with headcounts, the department filter, the directory, and the keyboard', async ({ browser }) => {
   const page = await pageAs(browser, P.sam);
   await page.goto('/team#view=depts');
