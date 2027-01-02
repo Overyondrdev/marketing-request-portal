@@ -70,6 +70,8 @@ export async function getTeam(env: Env, _me: Me) {
   // Everyone active in the directory, and everyone active in the portal.
   const emails = new Set<string>([...dir.map((p) => p.email), ...users.filter((u) => u.active !== 0).map((u) => u.email)]);
   for (const u of users) if (u.active === 0) emails.delete(u.email);
+  // Test sign-ins (plus addresses like name+admin@) aren't people at Yondr (owner, 2 Jan 2027: nobody unlinked but the CEO).
+  for (const e of [...emails]) if (e.split('@')[0].includes('+')) emails.delete(e);
 
   const people: TeamPerson[] = [];
   for (const email of emails) {

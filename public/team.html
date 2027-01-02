@@ -10,67 +10,67 @@
     <link rel="stylesheet" href="/css/team.css" />
   </head>
   <body>
-    <a class="tm-skip" href="#tm-main">Skip to the people</a>
+    <a class="tm-skip" href="#wh-main">Skip to the org chart</a>
 
-    <header class="tm-hero">
-      <div class="tm-wrap">
-        <p class="tm-eyebrow">Yondr · Who’s who</p>
-        <h1>Who’s who at Yondr</h1>
-        <p class="tm-lede">
-          Who everyone reports to, and who approves their marketing requests. Sales by vertical and region, the Inside Team by department.
-        </p>
-        <div class="tm-search">
-          <label for="tm-q">Find a person</label>
-          <div class="tm-search-box">
+    <header class="wh-hero">
+      <div class="tm-wrap wh-hero-in">
+        <div>
+          <p class="tm-eyebrow">Yondr · Who’s who</p>
+          <h1>Who’s who at Yondr</h1>
+          <p class="wh-lede">
+            The whole company: who leads each part, who reports to whom, and who approves each person’s marketing requests.
+          </p>
+          <dl class="wh-stats" id="wh-stats" aria-live="polite"></dl>
+        </div>
+        <div class="wh-search" role="search">
+          <label for="wh-q">Find anyone</label>
+          <div class="wh-search-box">
             <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20">
               <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" />
               <path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
             <input
-              id="tm-q"
+              id="wh-q"
               type="search"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="wh-hits"
+              aria-expanded="false"
               autocomplete="off"
               spellcheck="false"
-              placeholder="Name, role, team or region"
-              aria-describedby="tm-q-hint"
+              placeholder="Name, role or department"
             />
-            <kbd id="tm-q-hint" title="Press / to search">/</kbd>
+            <kbd title="Press / to search">/</kbd>
           </div>
-          <ul class="tm-hits" id="tm-hits" hidden aria-label="Matching people"></ul>
+          <ul class="wh-hits" id="wh-hits" role="listbox" hidden aria-label="Matching people"></ul>
+          <p class="wh-hint">Pick someone to open the org chart at them.</p>
         </div>
-        <dl class="tm-stats" id="tm-stats" aria-live="polite"></dl>
       </div>
     </header>
 
-    <nav class="tm-bar" aria-label="Views">
-      <div class="tm-wrap tm-bar-in">
-        <div class="tm-tabs" role="tablist" aria-label="Part of the company">
-          <button role="tab" id="tm-tab-map" aria-controls="tm-main" data-tab="map">Map</button>
-          <button role="tab" id="tm-tab-depts" aria-controls="tm-main" data-tab="depts">Departments</button>
-          <button role="tab" id="tm-tab-sales" aria-controls="tm-main" data-tab="sales">Sales</button>
-          <button role="tab" id="tm-tab-inside" aria-controls="tm-main" data-tab="inside">Inside Team</button>
-        </div>
-        <div class="tm-view" role="group" aria-label="Show as" id="tm-view"></div>
+    <nav class="wh-bar" aria-label="Views and departments">
+      <div class="tm-wrap wh-bar-in">
+        <div class="wh-views" id="wh-views" role="tablist" aria-label="Show"></div>
+        <div class="wh-tools" id="wh-tools"></div>
       </div>
       <div class="tm-wrap">
-        <div class="tm-groups" id="tm-groups" role="group" aria-label="Filter"></div>
+        <div class="wh-depts" id="wh-depts" role="group" aria-label="Department"></div>
       </div>
     </nav>
 
-    <main id="tm-main" class="tm-wrap tm-main" tabindex="-1">
-      <p class="tm-loading">Loading the team…</p>
+    <main id="wh-main" class="tm-wrap wh-main" tabindex="-1">
+      <p class="wh-empty">Loading the team…</p>
     </main>
 
     <footer class="tm-foot tm-wrap">
       <p>
-        Names, roles and reporting lines come from the Yondr Team Contact List (People keep it up to date). Marketing approvers come from
-        People &amp; routing in <a href="/">Marketing Requests</a>. A request made <em>for</em> another vertical goes to that vertical’s
-        approver. See also <a href="/process">how marketing work gets made</a>.
+        Names, titles, departments and reporting lines come from the company org chart and the Yondr staff directory. Marketing approvers
+        come from People &amp; routing in <a href="/">Marketing Requests</a>. See also <a href="/process">how marketing work gets made</a>.
       </p>
     </footer>
 
-    <dialog class="tm-sheet" id="tm-sheet" aria-labelledby="tm-sheet-name">
-      <div class="tm-sheet-in" id="tm-sheet-in"></div>
+    <dialog class="wh-sheet" id="wh-sheet" aria-labelledby="wh-sheet-name">
+      <div class="wh-sheet-in" id="wh-sheet-in"></div>
     </dialog>
 
     <script type="module" src="/js/team.js"></script>

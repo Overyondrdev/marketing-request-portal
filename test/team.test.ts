@@ -66,4 +66,12 @@ describe('/api/team', () => {
     );
     await call(OWNER, 'PUT', `/api/admin/people/${HEAD}`, { approver_email: null });
   });
+
+  it('leaves test sign-ins (plus addresses) off the page', async () => {
+    await call('alex.owner+tester@overyondr.com', 'GET', '/api/me');
+    const t = await call(OWNER, 'GET', '/api/team');
+    expect(t.status).toBe(200);
+    expect(t.people.some((p: any) => p.email === 'alex.owner+tester@overyondr.com')).toBe(false);
+    expect(t.people.some((p: any) => p.email === OWNER)).toBe(true);
+  });
 });
