@@ -106,6 +106,10 @@ and follow it to delivery: copy, decks, one-pagers, ads, landing pages, video, t
   Also **Departments** (everyone by department, with headcounts and who leads each), **Sales** (by vertical and
   region) and an A–Z **Directory**. Test sign-ins (plus addresses) are left out; people in the directory but not on the
   org chart are listed as _Not on the org chart yet_.
+  **A department's own org chart** (owner, 2 Jan 2027): clicking a department (its pill, its name on a leader's card, a
+  person's card or the Departments view) opens that department's chart: boxes joined by lines, top down, from its top
+  people with who they report to above them (a manager of individual contributors has them as a column); every box
+  opens that person's card; _← Whole company_ goes back.
 
 ## Emails
 
