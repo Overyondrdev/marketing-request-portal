@@ -69,7 +69,9 @@ export async function getTeam(env: Env, _me: Me) {
 
   // Everyone active in the directory, and everyone active in the portal.
   const emails = new Set<string>([...dir.map((p) => p.email), ...users.filter((u) => u.active !== 0).map((u) => u.email)]);
-  for (const u of users) if (u.active === 0) emails.delete(u.email);
+  // Switched off in the portal takes someone off Who's who only if they aren't in the staff directory either: the company
+  // org chart shows everyone who works here (owner, 2 Jan 2027: a manager switched off by mistake hid her whole team).
+  for (const u of users) if (u.active === 0 && !byDir.has(u.email)) emails.delete(u.email);
   // Test sign-ins (plus addresses like name+admin@) aren't people at Yondr (owner, 2 Jan 2027: nobody unlinked but the CEO).
   for (const e of [...emails]) if (e.split('@')[0].includes('+')) emails.delete(e);
 

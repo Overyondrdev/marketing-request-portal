@@ -926,10 +926,7 @@ button {
   --c: var(--moss);
 }
 .oc-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
+  display: block;
   border-left: 6px solid var(--c);
   padding-left: 14px;
   margin-bottom: 18px;
@@ -1312,4 +1309,182 @@ button {
 }
 .ocx-labels .ocx-row {
   left: 12px;
+}
+
+/* the Department menu (owner, 2 Jan 2027: filters expandable and organised) */
+.wh-depts:empty {
+  display: none;
+}
+.wh-bar-in {
+  padding-bottom: 12px;
+}
+.wh-tools {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.wh-tools-sep {
+  width: 1px;
+  height: 24px;
+  background: var(--line);
+  margin: 0 4px;
+}
+.wh-deptpick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wh-deptbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 999px;
+  padding: 7px 12px 7px 16px;
+  cursor: pointer;
+  font-size: 15px;
+}
+.wh-deptbtn-l {
+  color: var(--soft);
+  font-size: 13px;
+}
+.wh-deptbtn svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.wh-deptbtn[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.wh-deptbtn.is-on {
+  background: var(--ink);
+  color: var(--lime);
+  border-color: var(--ink);
+}
+.wh-deptbtn.is-on .wh-deptbtn-l {
+  color: rgba(218, 253, 107, 0.75);
+}
+.wh-deptpanel {
+  position: absolute;
+  z-index: 40;
+  right: 0;
+  top: calc(100% + 8px);
+  width: min(880px, calc(100vw - 32px));
+  max-height: 72vh;
+  overflow: auto;
+  background: #fffef4;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18);
+  padding: 16px;
+}
+.wh-deptpanel-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.wh-deptpanel-top p {
+  margin: 0;
+}
+.wh-deptgroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+.wh-deptgroups section {
+  --c: var(--moss);
+  border-top: 4px solid var(--c);
+  padding-top: 8px;
+}
+.wh-deptgroups h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  font: 700 12.5px var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--c);
+}
+.wh-deptgroups h3 span {
+  font: 400 12.5px var(--font-text);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--soft);
+}
+.wh-deptgroups section div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* the org charts in a leader's part of the company */
+.wh-teams {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.wh-teams-l {
+  font-size: 12.5px;
+  color: var(--soft);
+  margin-right: 2px;
+}
+.wh-team {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, var(--line));
+  background: #fff;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wh-team span {
+  font-weight: 500;
+  color: var(--soft);
+  font-size: 12px;
+}
+.wh-team:hover,
+.wh-team:focus-visible {
+  background: var(--c);
+  border-color: var(--c);
+  color: #fff;
+}
+.wh-team:hover span,
+.wh-team:focus-visible span {
+  color: rgba(255, 255, 255, 0.85);
+}
+/* where you are on a department's chart */
+.oc-crumbs {
+  font-size: 14px;
+  color: var(--soft);
+  margin-bottom: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.oc-crumbs strong {
+  color: var(--ink);
+}
+@media (max-width: 560px) {
+  .wh-deptpanel {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    top: 80px;
+    width: auto;
+  }
+  .wh-tools-sep {
+    display: none;
+  }
 }

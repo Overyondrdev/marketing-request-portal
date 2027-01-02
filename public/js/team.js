@@ -57,6 +57,7 @@ let unplaced = [];
 const divisionOf = new Map(); // email -> leader email
 const colourOf = new Map(); // leader email -> colour
 const sizeOf = new Map(); // email -> people under them, themselves included
+const deptDivision = new Map(); // department -> the leader whose part of the company most of it is in
 
 let state = { view: 'chart', dept: 'all', q: '', p: '' };
 const opened = new Set(); // managers whose team is unfolded in the chart
@@ -145,6 +146,15 @@ function prepare() {
     for (const k of kids(e)) mark(k.email, lead, seen);
   };
   for (const l of leaders) mark(l.email, l.email);
+  const tally = new Map();
+  for (const p of data.people) {
+    const lead = divisionOf.get(p.email);
+    if (!lead) continue;
+    const k = deptOf(p);
+    if (!tally.has(k)) tally.set(k, new Map());
+    tally.get(k).set(lead, (tally.get(k).get(lead) || 0) + 1);
+  }
+  for (const [d, m] of tally) deptDivision.set(d, [...m].sort((a, b) => b[1] - a[1])[0][0]);
   // Anyone the chart can't reach from the top (a reporting line that loops) is listed with the people not on it yet.
   for (const p of data.people) if (!top.includes(p) && !divisionOf.has(p.email) && !unplaced.includes(p)) unplaced.push(p);
 }
@@ -196,16 +206,15 @@ function leaderCard(l) {
   const ks = kids(l.email);
   return `<section class="wh-div" style="--c:${colourOf.get(l.email)}" aria-label="${esc(deptOf(l))}: ${esc(l.name)}">
     <header class="wh-div-head">
-      <p class="wh-div-dept"><button type="button" class="wh-deptlink" data-dept="${esc(deptOf(l))}" title="Open the ${esc(deptOf(l))} org chart">${esc(deptOf(l))}</button><span>${plural(team, 'person', 'people')}</span></p>
+      <p class="wh-div-dept">${esc(deptOf(l))}<span>${plural(team, 'person', 'people')}</span></p>
       <button type="button" class="wh-lead" data-open="${esc(l.email)}">${avatar(l, 'lg')}<span class="wh-txt"><span class="wh-name">${esc(l.name)}</span><span class="wh-title">${esc(l.title || '')}</span></span></button>
-      ${
-        depts.size > 1
-          ? `<p class="wh-div-also">${[...depts]
-              .filter(([d]) => d !== deptOf(l))
-              .map(([d, n]) => `<button type="button" class="wh-deptlink" data-dept="${esc(d)}">${esc(d)}</button> ${n}`)
-              .join(' · ')}</p>`
-          : ''
-      }
+      <div class="wh-teams"><span class="wh-teams-l">Org chart${depts.size > 1 ? 's' : ''}:</span>${[...depts]
+        .sort((a, b) => (a[0] === deptOf(l) ? -1 : b[0] === deptOf(l) ? 1 : b[1] - a[1]))
+        .map(
+          ([d, n]) =>
+            `<button type="button" class="wh-team" data-dept="${esc(d)}" title="Open the ${esc(d)} org chart">${esc(d)} <span>${n}</span></button>`,
+        )
+        .join('')}</div>
     </header>
     ${ks.length ? `<ul class="wh-tree wh-tree-top">${ks.map((k) => row(k, 0)).join('')}</ul>` : `<p class="wh-muted wh-solo">No one reports to ${esc(l.name.split(' ')[0])} yet.</p>`}
   </section>`;
@@ -218,7 +227,7 @@ function leaderCard(l) {
 // a 20-person department stays readable; a wide one scrolls inside its frame, never the page.
 // Rows by seniority (owner, 2 Jan 2027: "put people on the same horizontal lines as their titles outline… Managers and
 // directors are still under VPs and SVPs"): each person sits on their title's row, and always below their own manager.
-const OC = { col: 212, boxW: 188, boxH: 124, gap: 50, smallH: 50, smallGap: 8, gutter: 112, band: 12 };
+const OC = { col: 212, boxW: 188, boxH: 124, gap: 50, smallH: 58, smallGap: 8, gutter: 112, band: 12 };
 function ocBox(p, x, y, cls = '') {
   const otherDept = state.dept !== 'all' && deptOf(p) !== state.dept;
   return `<button type="button" class="ocx-box${cls}" data-open="${esc(p.email)}" data-oc="${esc(p.email)}" style="--c:${colour(p)};left:${x}px;top:${y}px" title="${esc(p.name)}: ${esc(p.title || '')}">
@@ -345,12 +354,17 @@ function renderDeptChart(dept) {
     .map((lv, i) => (i % 2 ? '' : `<div class="ocx-band" style="top:${rowY(lv) - OC.gap / 2}px;height:${OC.boxH + OC.gap}px"></div>`))
     .join('');
   const head = roots.length === 1 ? roots[0] : null;
+  const part = byEmail.get(deptDivision.get(dept));
   const c = colour(members[0]);
   return `<section class="oc" style="--c:${c}" aria-label="${esc(dept)} org chart">
     <header class="oc-head">
-      <button type="button" class="wh-btn-sm" data-dept="all">← Whole company</button>
-      <div><h2>${esc(dept)} <span class="wh-count">${plural(members.length, 'person', 'people')}</span></h2>
-      <p class="wh-muted">${head ? `Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}. ` : ''}Rows follow job titles. Click anyone to see their card.</p></div>
+      <nav class="oc-crumbs" aria-label="Where you are"><button type="button" class="wh-link" data-dept="all">Whole company</button>${
+        part && deptOf(part) !== dept ? ` <span aria-hidden="true">›</span> <span>${esc(deptOf(part))} · ${esc(part.name)}</span>` : ''
+      } <span aria-hidden="true">›</span> <strong>${esc(dept)}</strong></nav>
+      <h2>${esc(dept)} org chart <span class="wh-count">${plural(members.length, 'person', 'people')}</span></h2>
+      <p class="wh-muted">${head ? `Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}. ` : ''}Everyone in ${esc(dept)}, in rows by job title${
+        hasBoss ? `; the dark boxes at the top are who they report to outside ${esc(dept)}` : ''
+      }. Click anyone to see their card.</p>
     </header>
     <div class="oc-frame">
       <div class="ocx-labels" aria-hidden="true">${labels}</div>
@@ -589,18 +603,37 @@ function renderBar() {
   const groups = groupBy(data.people, deptOf);
   const names = [...groups.keys()].sort((a, b) => (a === NO_DEPT) - (b === NO_DEPT) || a.localeCompare(b));
   if (state.dept !== 'all' && !groups.has(state.dept)) state.dept = 'all';
-  $('wh-depts').innerHTML =
-    `<button type="button" class="wh-pill" data-dept="all" aria-pressed="${state.dept === 'all'}">Everyone <span>${data.people.length}</span></button>` +
-    names
-      .map(
-        (d) =>
-          `<button type="button" class="wh-pill" data-dept="${esc(d)}" aria-pressed="${state.dept === d}" style="--c:${colour(groups.get(d)[0])}">${esc(d)} <span>${groups.get(d).length}</span></button>`,
-      )
-      .join('');
-  $('wh-tools').innerHTML =
-    state.view === 'chart' && state.dept === 'all'
-      ? `<button type="button" class="wh-btn-sm" data-all="open">Expand all</button><button type="button" class="wh-btn-sm" data-all="close">Collapse all</button>`
-      : '';
+  // One compact Department button (owner, 2 Jan 2027: "the filters need to be expandable and better organized"): its
+  // panel lists the departments under the part of the company they belong to, with headcounts.
+  const chipFor = (d) =>
+    `<button type="button" class="wh-pill" data-dept="${esc(d)}" aria-pressed="${state.dept === d}" style="--c:${colour(groups.get(d)[0])}">${esc(d)} <span>${groups.get(d).length}</span></button>`;
+  const parts = leaders.map((l) => ({ l, depts: names.filter((d) => deptDivision.get(d) === l.email) })).filter((x) => x.depts.length);
+  const other = names.filter((d) => !deptDivision.get(d));
+  const current = state.dept === 'all' ? 'Everyone' : state.dept;
+  $('wh-depts').innerHTML = '';
+  $('wh-tools').innerHTML = `<div class="wh-deptpick">
+      <button type="button" class="wh-deptbtn${state.dept === 'all' ? '' : ' is-on'}" data-deptmenu aria-expanded="false" aria-controls="wh-deptpanel">
+        <span class="wh-deptbtn-l">Department</span> <b>${esc(current)}</b>${state.dept === 'all' ? '' : ` <span class="wh-count">${groups.get(state.dept).length}</span>`}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></button>
+      ${state.dept === 'all' ? '' : `<button type="button" class="wh-btn-sm" data-dept="all" aria-label="Show everyone">Show everyone</button>`}
+      <div class="wh-deptpanel" id="wh-deptpanel" hidden role="dialog" aria-label="Choose a department">
+        <div class="wh-deptpanel-top"><button type="button" class="wh-pill" data-dept="all" aria-pressed="${state.dept === 'all'}">Everyone <span>${data.people.length}</span></button>
+        <p class="wh-muted">Pick a department to see its own org chart.</p></div>
+        <div class="wh-deptgroups">${parts
+          .map(
+            ({ l, depts }) =>
+              `<section style="--c:${colourOf.get(l.email)}"><h3>${esc(deptOf(l))}<span>${esc(l.name)}</span></h3><div>${depts.map(chipFor).join('')}</div></section>`,
+          )
+          .join(
+            '',
+          )}${other.length ? `<section><h3>Elsewhere<span>Not under one leader</span></h3><div>${other.map(chipFor).join('')}</div></section>` : ''}</div>
+      </div>
+    </div>
+    ${
+      state.view === 'chart' && state.dept === 'all'
+        ? `<span class="wh-tools-sep"></span><button type="button" class="wh-btn-sm" data-all="open">Expand all</button><button type="button" class="wh-btn-sm" data-all="close">Collapse all</button>`
+        : ''
+    }`;
 }
 function render() {
   renderBar();
@@ -650,6 +683,14 @@ function wire() {
     }
   });
   document.addEventListener('keydown', (e) => {
+    const panel = document.getElementById('wh-deptpanel');
+    if (e.key === 'Escape' && panel && !panel.hidden) {
+      panel.hidden = true;
+      const b = /** @type {HTMLElement | null} */ (document.querySelector('[data-deptmenu]'));
+      b?.setAttribute('aria-expanded', 'false');
+      b?.focus();
+      return;
+    }
     if (e.key === '/' && document.activeElement !== q && !(/** @type {HTMLDialogElement} */ ($('wh-sheet')).open)) {
       e.preventDefault();
       q.focus();
@@ -693,11 +734,24 @@ function wire() {
       render();
       return;
     }
+    const menu = t.closest('[data-deptmenu]');
+    const panel = document.getElementById('wh-deptpanel');
+    if (menu && panel) {
+      const open = panel.hidden;
+      panel.hidden = !open;
+      menu.setAttribute('aria-expanded', String(open));
+      if (open) /** @type {HTMLElement | null} */ (panel.querySelector('[aria-pressed="true"]') || panel.querySelector('button'))?.focus();
+      return;
+    }
+    if (panel && !panel.hidden && !t.closest('#wh-deptpanel')) {
+      panel.hidden = true;
+      document.querySelector('[data-deptmenu]')?.setAttribute('aria-expanded', 'false');
+    }
     const dept = t.closest('[data-dept]');
     if (dept) {
       state.dept = /** @type {HTMLElement} */ (dept).dataset.dept || 'all';
       // A department name anywhere (a card, a section, a person's card) opens that department's org chart.
-      if (!t.closest('#wh-depts')) state.view = 'chart';
+      if (!t.closest('.wh-deptpick')) state.view = 'chart';
       closePerson();
       writeHash();
       render();
@@ -711,10 +765,11 @@ function wire() {
     }
     const all = t.closest('[data-all]');
     if (all) {
-      if (/** @type {HTMLElement} */ (all).dataset.all === 'open')
-        for (const p of data.people)
-          if (kids(p.email).length) opened.add(p.email);
-          else opened.clear();
+      if (/** @type {HTMLElement} */ (all).dataset.all === 'open') {
+        for (const p of data.people) if (kids(p.email).length) opened.add(p.email);
+      } else {
+        opened.clear();
+      }
       render();
     }
   });

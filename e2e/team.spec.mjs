@@ -46,8 +46,16 @@ test('the org chart shows the top and one card per leader; search opens the char
 test('clicking a department opens its own org chart; everyone in it is there and opens their card', async ({ browser }) => {
   const page = await pageAs(browser, P.sam);
   await page.goto('/team');
-  const link = page.locator('.wh-div-dept .wh-deptlink').first();
-  const dept = (await link.textContent()).trim();
+  // Expand all and Collapse all work.
+  const rows = page.locator('.wh-node');
+  const before = await rows.count();
+  await page.getByRole('button', { name: 'Expand all' }).click();
+  expect(await rows.count()).toBeGreaterThanOrEqual(before);
+  await page.getByRole('button', { name: 'Collapse all' }).click();
+  expect(await rows.count()).toBe(before);
+  // A leader card's org chart buttons open that department's chart.
+  const link = page.locator('.wh-team').first();
+  const dept = (await link.textContent()).replace(/\s*\d+\s*$/, '').trim();
   await link.click();
   await expect(page).toHaveURL(new RegExp(`dept=${encodeURIComponent(dept).replace(/%20/g, '(%20|\\+)')}`));
   const chart = page.getByRole('region', { name: new RegExp(`${dept} org chart`) });
@@ -60,7 +68,7 @@ test('clicking a department opens its own org chart; everyone in it is there and
   // The department name on a person's card opens the chart too; "Whole company" goes back.
   await page.getByRole('dialog').locator('.wh-deptlink').click();
   await expect(page.getByRole('dialog')).toBeHidden();
-  await page.getByRole('button', { name: '← Whole company' }).click();
+  await page.locator('.oc-crumbs').getByRole('button', { name: 'Whole company' }).click();
   await expect(page.locator('.wh-top').first()).toBeVisible();
   await page.context().close();
 });
@@ -71,8 +79,13 @@ test('departments with headcounts, the department filter, the directory, and the
   const team = await (await page.request.get('/api/team', { headers: H })).json();
   const counts = await page.locator('.wh-section h2 .wh-count').allTextContents();
   expect(counts.reduce((n, t) => n + Number(t), 0)).toBe(team.people.length);
-  await page.locator('#wh-depts [data-dept]').nth(1).click();
+  // The Department menu: one button, departments grouped by part of the company; it filters this view.
+  await page.locator('[data-deptmenu]').click();
+  await expect(page.locator('#wh-deptpanel')).toBeVisible();
+  await page.locator('#wh-deptpanel .wh-deptgroups [data-dept]').first().click();
+  await expect(page.locator('#wh-deptpanel')).toBeHidden();
   await expect(page.locator('.wh-section')).toHaveCount(1);
+  await expect(page).toHaveURL(/view=depts/);
   await page.getByRole('tab', { name: 'Directory' }).click();
   await expect(page.locator('.wh-table tbody tr').first()).toBeVisible();
   await page.getByRole('tab', { name: 'Directory' }).focus();
