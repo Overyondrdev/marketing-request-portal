@@ -1,24 +1,66 @@
-// Who's who (/team): everyone organized by department (owner, 1 Jan 2027: "keep the people organized by department"):
-// the Departments tab lists the whole company, one section per department with its headcount. Fictional people only.
+// Who's who (/team; owner, 2 Jan 2027: "easy to visually see the company's org and find people"), in a real browser
+// against staging's fictional people: the org chart (the top, one card per leader, folding teams), finding someone
+// (search opens the chart at them and their card), departments with headcounts, the directory, and no sideways scroll
+// at 375 px.
 import { expect, test } from '@playwright/test';
 import { P, pageAs } from './helpers.mjs';
 
-test('Departments: the whole company, one section per department, each with its headcount', async ({ browser }) => {
+const H = { 'x-requested-with': 'mrp' };
+
+test('the org chart shows the top and one card per leader; search opens the chart at a person', async ({ browser }) => {
   const page = await pageAs(browser, P.sam);
-  await page.goto('/team#tab=depts');
-  await expect(page.getByRole('tab', { name: 'Departments' })).toHaveAttribute('aria-selected', 'true');
-  const sections = page.locator('#tm-main .tm-section');
-  await expect(sections.first()).toBeVisible();
-  // Every person is in exactly one department section; the counts add up to the whole company.
-  const team = await (await page.request.get('/api/team', { headers: { 'x-requested-with': 'mrp' } })).json();
-  const counts = await sections.locator('h2 .tm-count').allTextContents();
-  const total = counts.reduce((n, t) => n + Number(t.match(/\d+/)[0]), 0);
-  expect(total).toBe(team.people.length);
-  // The department pills filter to one section; the keyboard moves between tabs.
-  await page.locator('#tm-groups [data-g]').nth(1).click();
-  await expect(sections).toHaveCount(1);
-  await page.getByRole('tab', { name: 'Departments' }).focus();
-  await page.keyboard.press('ArrowRight');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/team');
+  await expect(page.getByRole('tab', { name: 'Org chart' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.wh-top').first()).toBeVisible();
+  const team = await (await page.request.get('/api/team', { headers: H })).json();
+  // No test sign-ins (plus addresses) on the page.
+  expect(team.people.some((p) => p.email.split('@')[0].includes('+'))).toBe(false);
+  // Everyone is somewhere: the top, a leader's card (the leader or inside their team), or "Not on the org chart yet".
+  const inCards = await page.evaluate(() => {
+    const n = (s) => Number((s || '').match(/\d+/)?.[0] || 0);
+    const cards = [...document.querySelectorAll('.wh-div-dept span')].reduce((a, el) => a + n(el.textContent), 0);
+    return cards + document.querySelectorAll('.wh-top').length + document.querySelectorAll('.wh-unplaced .wh-card').length;
+  });
+  expect(inCards).toBe(team.people.length);
+  // Find someone deep in a team: the chart unfolds to them and their card opens with their reporting line.
+  const deep = team.people.find((p) => p.manager && team.people.find((m) => m.email === p.manager)?.manager);
+  await page.fill('#wh-q', deep.name);
+  await expect(page.locator('#wh-hits [data-pick]').first()).toContainText(deep.name);
+  await page.keyboard.press('Enter');
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByRole('heading', { name: deep.name })).toBeVisible();
+  await expect(sheet.locator('.wh-chain li')).not.toHaveCount(0);
+  await expect(page).toHaveURL(/p=/);
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator(`[data-node="${deep.email}"]`)).toBeVisible();
+  expect(errors).toEqual([]);
+  await page.context().close();
+});
+
+test('departments with headcounts, the department filter, the directory, and the keyboard', async ({ browser }) => {
+  const page = await pageAs(browser, P.sam);
+  await page.goto('/team#view=depts');
+  const team = await (await page.request.get('/api/team', { headers: H })).json();
+  const counts = await page.locator('.wh-section h2 .wh-count').allTextContents();
+  expect(counts.reduce((n, t) => n + Number(t), 0)).toBe(team.people.length);
+  await page.locator('#wh-depts [data-dept]').nth(1).click();
+  await expect(page.locator('.wh-section')).toHaveCount(1);
+  await page.getByRole('tab', { name: 'Directory' }).click();
+  await expect(page.locator('.wh-table tbody tr').first()).toBeVisible();
+  await page.getByRole('tab', { name: 'Directory' }).focus();
+  await page.keyboard.press('ArrowLeft');
   await expect(page.getByRole('tab', { name: 'Sales' })).toHaveAttribute('aria-selected', 'true');
+  await page.context().close();
+});
+
+test('no sideways scroll at 375 px', async ({ browser }) => {
+  const page = await pageAs(browser, P.sam, { viewport: { width: 375, height: 800 } });
+  for (const view of ['chart', 'depts', 'sales', 'list']) {
+    await page.goto(`/team#view=${view}`);
+    await page.waitForSelector('#wh-main :is(.wh-div, .wh-section, .wh-table, .wh-empty)');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), view).toBeLessThanOrEqual(0);
+  }
   await page.context().close();
 });
