@@ -144,6 +144,8 @@ function prepare() {
     for (const k of kids(e)) mark(k.email, lead, seen);
   };
   for (const l of leaders) mark(l.email, l.email);
+  // Anyone the chart can't reach from the top (a reporting line that loops) is listed with the people not on it yet.
+  for (const p of data.people) if (!top.includes(p) && !divisionOf.has(p.email) && !unplaced.includes(p)) unplaced.push(p);
 }
 
 /* ------------------------------------------------------------------ pieces */
@@ -260,6 +262,16 @@ function renderDeptChart(dept) {
         : `<div class="oc-group"><ul class="oc-root">${rs.map((r) => ocNode(r, inDept, seen)).join('')}</ul></div>`;
     })
     .join('');
+  // Everyone in the department is on its chart, even where reporting lines loop or point outside the data: anyone not
+  // reached yet starts a group of their own (the one with the biggest team first).
+  let extra = '';
+  for (;;) {
+    const left = members
+      .filter((p) => !seen.has(p.email))
+      .sort((a, b) => sizeOf.get(b.email) - sizeOf.get(a.email) || a.name.localeCompare(b.name));
+    if (!left.length) break;
+    extra += `<div class="oc-group"><ul class="oc-root">${ocNode(left[0], inDept, seen)}</ul></div>`;
+  }
   const head = roots.length === 1 ? roots[0] : null;
   const c = colour(members[0]);
   return `<section class="oc" style="--c:${c}" aria-label="${esc(dept)} org chart">
@@ -268,7 +280,7 @@ function renderDeptChart(dept) {
       <div><h2>${esc(dept)} <span class="wh-count">${plural(members.length, 'person', 'people')}</span></h2>
       <p class="wh-muted">${head ? `Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}. ` : ''}Click anyone to see their card.</p></div>
     </header>
-    <div class="oc-frame" tabindex="0" role="region" aria-label="${esc(dept)} org chart: scroll sideways if it’s wide">${trees}</div>
+    <div class="oc-frame" tabindex="0" role="region" aria-label="${esc(dept)} org chart: scroll sideways if it’s wide">${trees}${extra}</div>
   </section>`;
 }
 
