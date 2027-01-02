@@ -10,6 +10,7 @@
 //   sales   the sales teams by vertical and region
 //   list    an A–Z directory: name, title, department, reports to, marketing approval
 import './lib/yondr-avatar.js';
+import { RANKS, rankOf } from './shared/ranks.js';
 
 const A = /** @type {any} */ (globalThis).YondrAvatar;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -215,72 +216,152 @@ function leaderCard(l) {
 // then clickable". Boxes joined by lines, top down, from the department's people whose manager is outside it (shown
 // above them: who they report to). A manager whose team is all individual contributors shows them as a column, so even
 // a 20-person department stays readable; a wide one scrolls inside its frame, never the page.
-function ocBox(p, extra = '') {
+// Rows by seniority (owner, 2 Jan 2027: "put people on the same horizontal lines as their titles outline… Managers and
+// directors are still under VPs and SVPs"): each person sits on their title's row, and always below their own manager.
+const OC = { col: 212, boxW: 188, boxH: 124, gap: 50, smallH: 50, smallGap: 8, gutter: 104, band: 12 };
+function ocBox(p, x, y, cls = '') {
   const otherDept = state.dept !== 'all' && deptOf(p) !== state.dept;
-  return `<button type="button" class="oc-box${extra}" data-open="${esc(p.email)}" data-oc="${esc(p.email)}" style="--c:${colour(p)}">
-    ${avatar(p, 'md')}<span class="oc-name">${esc(p.name)}</span><span class="oc-title">${esc(p.title || 'Role not set')}</span>${
-      otherDept ? `<span class="oc-dept">${esc(deptOf(p))}</span>` : ''
+  return `<button type="button" class="ocx-box${cls}" data-open="${esc(p.email)}" data-oc="${esc(p.email)}" style="--c:${colour(p)};left:${x}px;top:${y}px" title="${esc(p.name)}: ${esc(p.title || '')}">
+    ${avatar(p, 'sm')}<span class="ocx-name">${esc(p.name)}</span><span class="ocx-title">${esc(p.title || 'Role not set')}</span>${
+      otherDept ? `<span class="ocx-dept">${esc(deptOf(p))}</span>` : ''
     }</button>`;
-}
-function ocNode(p, inDept, seen) {
-  if (seen.has(p.email)) return '';
-  seen.add(p.email);
-  const ks = kids(p.email).filter((k) => inDept(k));
-  if (!ks.length) return `<li>${ocBox(p)}</li>`;
-  const leaves = ks.every((k) => !kids(k.email).some((g) => inDept(g)));
-  if (leaves && ks.length > 2)
-    return `<li>${ocBox(p)}<ul class="oc-stack">${ks
-      .map((k) => {
-        seen.add(k.email);
-        return `<li>${ocBox(k, ' oc-box-sm')}</li>`;
-      })
-      .join('')}</ul></li>`;
-  return `<li>${ocBox(p)}<ul>${ks.map((k) => ocNode(k, inDept, seen)).join('')}</ul></li>`;
 }
 function renderDeptChart(dept) {
   const members = data.people.filter((p) => deptOf(p) === dept);
   if (!members.length) return `<p class="wh-empty">Nobody in ${esc(dept)} yet.</p>`;
   const set = new Set(members.map((p) => p.email));
-  const inDept = (p) => set.has(p.email);
-  const roots = members
-    .filter((p) => !p.manager || !set.has(p.manager))
-    .sort((a, b) => sizeOf.get(b.email) - sizeOf.get(a.email) || a.name.localeCompare(b.name));
-  // Group the department's top people by who they report to (outside the department).
-  const byBoss = new Map();
+  const inKids = (e) => kids(e).filter((k) => set.has(k.email));
+  const bySize = (a, b) => sizeOf.get(b.email) - sizeOf.get(a.email) || a.name.localeCompare(b.name);
+  // The department's top people (their manager is outside it), grouped by who that manager is; anyone not reached from
+  // them (a reporting line that loops) starts a group of their own, so everyone in the department is on its chart.
+  const roots = members.filter((p) => !p.manager || !set.has(p.manager)).sort(bySize);
+  const groups = new Map();
   for (const r of roots) {
     const k = r.manager && byEmail.has(r.manager) ? r.manager : '';
-    if (!byBoss.has(k)) byBoss.set(k, []);
-    byBoss.get(k).push(r);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
   }
-  const seen = new Set();
-  const trees = [...byBoss]
-    .map(([boss, rs]) => {
-      const b = boss && byEmail.get(boss);
-      const nodes = rs.map((r) => ocNode(r, inDept, seen)).join('');
-      return b
-        ? `<div class="oc-group"><p class="oc-above">Reports to</p><ul class="oc-root"><li>${ocBox(b, ' oc-box-out')}<ul>${nodes}</ul></li></ul></div>`
-        : `<div class="oc-group"><ul class="oc-root">${nodes}</ul></div>`;
-    })
+  const level = new Map();
+  const place = (p, parent) => {
+    if (level.has(p.email)) return;
+    level.set(p.email, Math.max(rankOf(p.title), parent + 1));
+    for (const k of inKids(p.email)) place(k, level.get(p.email));
+  };
+  for (const r of roots) place(r, -1);
+  for (const p of [...members].sort(bySize))
+    if (!level.has(p.email)) {
+      groups.set(`~${p.email}`, [p]);
+      place(p, -1);
+    }
+  // A manager whose team are all individual contributors on one row gets them as a column (keeps wide teams narrow).
+  const stacked = (p) => {
+    const ks = inKids(p.email);
+    return ks.length > 2 && ks.every((k) => !inKids(k.email).length) && new Set(ks.map((k) => level.get(k.email))).size === 1;
+  };
+  const width = new Map();
+  const measure = (p) => {
+    const ks = inKids(p.email);
+    const w = !ks.length || stacked(p) ? 1 : ks.reduce((a, k) => a + measure(k), 0);
+    width.set(p.email, w);
+    return w;
+  };
+  // Rows: only the levels this department uses, in order; the "Reports to" band above them.
+  const used = [...new Set([...level.values()])].sort((a, b) => a - b);
+  const hasBoss = [...groups.keys()].some((k) => k && !k.startsWith('~'));
+  const top0 = hasBoss ? OC.band + OC.boxH + OC.gap : 8;
+  const rowY = (lv) => top0 + used.indexOf(lv) * (OC.boxH + OC.gap);
+  const boxes = [];
+  const lines = [];
+  const pos = new Map();
+  let bottom = 0;
+  const cx = (col) => OC.gutter + col * OC.col + OC.col / 2;
+  const lay = (p, col) => {
+    const w = width.get(p.email);
+    const x = cx(col + w / 2 - 0.5);
+    const y = rowY(level.get(p.email));
+    pos.set(p.email, { x, y });
+    boxes.push(ocBox(p, x - OC.boxW / 2, y));
+    bottom = Math.max(bottom, y + OC.boxH);
+    const ks = inKids(p.email).sort(bySize);
+    if (!ks.length) return;
+    const busY = y + OC.boxH + OC.gap / 2;
+    if (stacked(p)) {
+      const top = rowY(level.get(ks[0].email));
+      const left = x - OC.boxW / 2 + 16;
+      const rail = left - 10;
+      lines.push(`M${x} ${y + OC.boxH}V${busY}H${rail}`);
+      ks.forEach((k, i) => {
+        const ky = top + i * (OC.smallH + OC.smallGap);
+        boxes.push(ocBox(k, left, ky, ' ocx-small'));
+        pos.set(k.email, { x: left, y: ky });
+        lines.push(`M${rail} ${busY}V${ky + OC.smallH / 2}H${left}`);
+        bottom = Math.max(bottom, ky + OC.smallH);
+      });
+      return;
+    }
+    let c = col;
+    const xs = [];
+    for (const k of ks) {
+      lay(k, c);
+      xs.push(pos.get(k.email));
+      c += width.get(k.email);
+    }
+    lines.push(`M${x} ${y + OC.boxH}V${busY}`);
+    if (xs.length > 1) lines.push(`M${Math.min(...xs.map((q) => q.x))} ${busY}H${Math.max(...xs.map((q) => q.x))}`);
+    for (const q of xs) lines.push(`M${q.x} ${busY}V${q.y}`);
+  };
+  let col = 0;
+  const bosses = [];
+  for (const [boss, rs] of groups) {
+    rs.sort(bySize);
+    const start = col;
+    const xs = [];
+    for (const r of rs) {
+      measure(r);
+      lay(r, col);
+      xs.push(pos.get(r.email));
+      col += width.get(r.email);
+    }
+    const b = boss && !boss.startsWith('~') && byEmail.get(boss);
+    if (b) {
+      const bx = cx(start + (col - start) / 2 - 0.5);
+      const by = OC.band;
+      bosses.push(ocBox(b, bx - OC.boxW / 2, by, ' ocx-out'));
+      const busY = by + OC.boxH + OC.gap / 2;
+      lines.push(`M${bx} ${by + OC.boxH}V${busY}`);
+      const all = [...xs.map((q) => q.x), bx];
+      lines.push(`M${Math.min(...all)} ${busY}H${Math.max(...all)}`);
+      for (const q of xs) lines.push(`M${q.x} ${busY}V${q.y}`);
+    }
+    col += 0.35; // a little air between groups
+  }
+  const W = Math.ceil(OC.gutter + col * OC.col + 8);
+  const H = Math.ceil(bottom + 16);
+  const labels = [
+    hasBoss ? `<span class="ocx-row ocx-row-out" style="top:${OC.band + OC.boxH / 2}px">Reports to</span>` : '',
+    ...used.map((lv) => `<span class="ocx-row" style="top:${rowY(lv) + OC.boxH / 2}px">${RANKS[Math.min(lv, RANKS.length - 1)]}</span>`),
+  ].join('');
+  const bands = used
+    .map((lv, i) => (i % 2 ? '' : `<div class="ocx-band" style="top:${rowY(lv) - OC.gap / 2}px;height:${OC.boxH + OC.gap}px"></div>`))
     .join('');
-  // Everyone in the department is on its chart, even where reporting lines loop or point outside the data: anyone not
-  // reached yet starts a group of their own (the one with the biggest team first).
-  let extra = '';
-  for (;;) {
-    const left = members
-      .filter((p) => !seen.has(p.email))
-      .sort((a, b) => sizeOf.get(b.email) - sizeOf.get(a.email) || a.name.localeCompare(b.name));
-    if (!left.length) break;
-    extra += `<div class="oc-group"><ul class="oc-root">${ocNode(left[0], inDept, seen)}</ul></div>`;
-  }
   const head = roots.length === 1 ? roots[0] : null;
   const c = colour(members[0]);
   return `<section class="oc" style="--c:${c}" aria-label="${esc(dept)} org chart">
     <header class="oc-head">
       <button type="button" class="wh-btn-sm" data-dept="all">← Whole company</button>
       <div><h2>${esc(dept)} <span class="wh-count">${plural(members.length, 'person', 'people')}</span></h2>
-      <p class="wh-muted">${head ? `Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}. ` : ''}Click anyone to see their card.</p></div>
+      <p class="wh-muted">${head ? `Led by ${esc(head.name)}${head.title ? `, ${esc(head.title)}` : ''}. ` : ''}Rows follow job titles. Click anyone to see their card.</p></div>
     </header>
-    <div class="oc-frame" tabindex="0" role="region" aria-label="${esc(dept)} org chart: scroll sideways if it’s wide">${trees}${extra}</div>
+    <div class="oc-frame">
+      <div class="ocx-labels" aria-hidden="true">${labels}</div>
+      <div class="oc-scroll" tabindex="0" role="region" aria-label="${esc(dept)} org chart: scroll sideways if it’s wide">
+        <div class="ocx" style="width:${W}px;height:${H}px">
+          ${bands}
+          <svg class="ocx-lines" width="${W}" height="${H}" aria-hidden="true"><path d="${lines.join('')}"/></svg>
+          ${bosses.join('')}${boxes.join('')}
+        </div>
+      </div>
+    </div>
   </section>`;
 }
 
@@ -524,7 +605,7 @@ function renderBar() {
 /** A wide department chart starts centred in its frame. */
 function centreFrame() {
   requestAnimationFrame(() => {
-    const f = document.querySelector('.oc-frame');
+    const f = document.querySelector('.oc-scroll');
     if (f && f.scrollWidth > f.clientWidth) f.scrollLeft = (f.scrollWidth - f.clientWidth) / 2;
   });
 }
